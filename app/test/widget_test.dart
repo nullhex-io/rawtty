@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -414,9 +415,9 @@ void main() {
   });
 
   test('LayoutTraits enforces split hysteresis, hinge clearance, and iPhone Duo rail geometry', () {
-    // Hysteresis: 680pt stays compact if previously compact, stays wide if previously wide.
+    // Hysteresis around 620pt: stays compact if previously compact, stays wide if previously wide.
     final compact = LayoutTraits.compute(
-      windowSize: const Size(680, 900),
+      windowSize: const Size(620, 900),
       viewPadding: EdgeInsets.zero,
       viewInsets: EdgeInsets.zero,
       displayFeatures: const [],
@@ -425,7 +426,7 @@ void main() {
     expect(compact.isWideSplit, isFalse);
 
     final stayedWide = LayoutTraits.compute(
-      windowSize: const Size(680, 900),
+      windowSize: const Size(620, 900),
       viewPadding: EdgeInsets.zero,
       viewInsets: EdgeInsets.zero,
       displayFeatures: const [],
@@ -485,14 +486,16 @@ void main() {
     expect(duoUnfoldedH.duoRailAxis, equals(DuoRailAxis.verticalRight));
     expect(duoUnfoldedH.duoRailMaxSlots, equals(5));
 
-    // Unfolded vertical Duo (2007x2853 = 669x951pt): horizontal top-left rail beside top-right clock/Island!
+    // Unfolded vertical Duo (2007x2853 = 669x951pt): wide split EVEN when opened straight into vertical,
+    // plus horizontal top-left rail beside top-right clock/Island!
     final duoUnfoldedV = LayoutTraits.compute(
       windowSize: const Size(669, 951),
       viewPadding: const EdgeInsets.only(top: 82, bottom: 20),
       viewInsets: EdgeInsets.zero,
       displayFeatures: const [],
-      wasWideSplit: true,
+      wasWideSplit: false,
     );
+    expect(duoUnfoldedV.isWideSplit, isTrue);
     expect(duoUnfoldedV.hasDuoRail, isTrue);
     expect(duoUnfoldedV.duoRailAxis, equals(DuoRailAxis.horizontalTop));
     expect(duoUnfoldedV.duoRailRect!.right, equals(445.0));
@@ -550,6 +553,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: ChatActivityView(
+              store: store,
               controller: controller,
               onSwitchToVt: () {},
               onBackToSessions: () {},
@@ -583,6 +587,96 @@ void main() {
       expect(find.text('Open Raw VT'), findsOneWidget);
       expect(find.text('Enter'), findsOneWidget);
       expect(find.text('Esc'), findsOneWidget);
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  testWidgets(
+    'HostController image paste formats shell paths safely and inserts uploaded image path in ChatActivityView',
+    (tester) async {
+      expect(
+        HostController.formatShellPathForPaste('/tmp/hc-1/paste.png'),
+        equals('/tmp/hc-1/paste.png'),
+      );
+      expect(
+        HostController.formatShellPathForPaste("/tmp/my pics/a'b.png"),
+        equals(r"'/tmp/my pics/a'\''b.png'"),
+      );
+
+      final tmp = Directory.systemTemp.createTempSync('rawtty_img_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final vault = InMemoryNativeVault(tmp.path)
+        ..nextClipboardImage = NativeImagePayload(
+          name: 'clip.png',
+          bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 1, 2, 3]),
+        );
+      final store = AppStateStore(vault: vault);
+      await tester.runAsync(() => store.load());
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+
+      String? uploadedName;
+      int? uploadedBytes;
+      controller.putFileOverride = (hostId, tid, name, bytes) async {
+        uploadedName = name;
+        uploadedBytes = bytes.length;
+        return '/tmp/hc-t1/clip.png';
+      };
+
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        activeHost: const SavedHost(
+          id: 'h1',
+          name: 'dex',
+          routes: ['192.0.2.10:22'],
+          username: 'dev',
+          hostKeyPins: ['SHA256:abc'],
+          remoteCommand: 'herdr-core connect',
+          sshKeyRef: 'k1',
+        ),
+        selectedTerminalId: 't1',
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'claude',
+            reported: true,
+            statusState: 'idle',
+            statusMsg: 'Ready',
+            turn: 2,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChatActivityView(
+              store: store,
+              controller: controller,
+              onSwitchToVt: () {},
+              onBackToSessions: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.add_photo_alternate_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paste clipboard image'));
+      await tester.pumpAndSettle();
+
+      expect(uploadedName, equals('clip.png'));
+      expect(uploadedBytes, equals(7));
+      final tf = tester.widget<TextField>(find.byType(TextField));
+      expect(tf.controller?.text, contains('/tmp/hc-t1/clip.png '));
 
       controller.dispose();
       push.dispose();

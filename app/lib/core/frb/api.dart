@@ -146,6 +146,18 @@ Future<void> hostKillTerminal({
   terminalId: terminalId,
 );
 
+Future<PutFileOutcome> hostPutFile({
+  required String hostId,
+  required String terminalId,
+  required String name,
+  required List<int> data,
+}) => RustLib.instance.api.crateApiHostPutFile(
+  hostId: hostId,
+  terminalId: terminalId,
+  name: name,
+  data: data,
+);
+
 /// Generates a fresh Ed25519 SSH keypair for on-device Keychain/Keystore storage.
 Future<GeneratedSshKeypair> generateSshKeypair({required String comment}) =>
     RustLib.instance.api.crateApiGenerateSshKeypair(comment: comment);

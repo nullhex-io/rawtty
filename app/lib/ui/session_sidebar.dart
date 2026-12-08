@@ -21,6 +21,7 @@ class SessionSidebar extends StatelessWidget {
     required this.onOpenManualHost,
     required this.onOpenPushDrawer,
     this.isInDrawer = false,
+    this.onCollapseSidebar,
   });
 
   final AppStateStore store;
@@ -30,6 +31,7 @@ class SessionSidebar extends StatelessWidget {
   final void Function([SavedHost? existing]) onOpenManualHost;
   final VoidCallback onOpenPushDrawer;
   final bool isInDrawer;
+  final VoidCallback? onCollapseSidebar;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +57,7 @@ class SessionSidebar extends StatelessWidget {
                 onOpenManualHost: onOpenManualHost,
                 onOpenPushDrawer: onOpenPushDrawer,
                 onNewSession: () => _showNewSessionSheet(context),
+                onCollapseSidebar: isInDrawer ? null : onCollapseSidebar,
               ),
               const Divider(height: 1, color: Color(0xFF1F2736)),
               // Filter bar: Agents | Terminals | All
@@ -524,6 +527,7 @@ class _HostHeader extends StatelessWidget {
     required this.onOpenManualHost,
     required this.onOpenPushDrawer,
     required this.onNewSession,
+    this.onCollapseSidebar,
   });
 
   final AppStateStore store;
@@ -532,6 +536,7 @@ class _HostHeader extends StatelessWidget {
   final void Function([SavedHost? existing]) onOpenManualHost;
   final VoidCallback onOpenPushDrawer;
   final VoidCallback onNewSession;
+  final VoidCallback? onCollapseSidebar;
 
   Color _dotColor(String state) {
     switch (state) {
@@ -743,6 +748,17 @@ class _HostHeader extends StatelessWidget {
             onPressed: onOpenPushDrawer,
             icon: const Icon(Icons.notifications_outlined, size: 18, color: Color(0xFF9AA7B8)),
           ),
+          if (onCollapseSidebar != null)
+            IconButton(
+              tooltip: 'Hide session list',
+              visualDensity: VisualDensity.compact,
+              onPressed: onCollapseSidebar,
+              icon: const Icon(
+                Icons.keyboard_double_arrow_left,
+                size: 18,
+                color: Color(0xFF9AA7B8),
+              ),
+            ),
         ],
       ),
     );

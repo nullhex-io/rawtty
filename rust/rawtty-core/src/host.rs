@@ -22,6 +22,7 @@ use crate::protocol::{
 use crate::session::runtime;
 use crate::ssh::{connect_raced_strict, HostConfig, SshConnectError};
 use crate::vt::{TerminalSnapshot, VtEngine};
+use base64::Engine as _;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -38,8 +39,10 @@ const CMD_QUEUE_CAP: usize = 128;
 const FRAME_COALESCE_INTERVAL: Duration = Duration::from_millis(16);
 const RESIZE_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(120);
 const RPC_TIMEOUT: Duration = Duration::from_secs(12);
+const PUT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_RPC_TIMEOUT: Duration = Duration::from_secs(75);
 const PING_TIMEOUT: Duration = Duration::from_secs(4);
+pub const MAX_PUT_FILE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct HostSpaceInfo {
@@ -133,6 +136,12 @@ pub struct PromptSendOutcome {
     pub status: Option<String>,
     pub turn: u64,
     pub detail: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PutFileOutcome {
+    pub path: String,
+    pub bytes: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -646,6 +655,84 @@ pub fn host_kill_terminal(host_id: &str, terminal_id: &str) -> Result<(), String
         RPC_TIMEOUT,
     )?;
     Ok(())
+}
+
+pub(crate) fn sanitize_put_filename(raw: &str) -> String {
+    let base = raw
+        .trim()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else if c.is_whitespace() {
+                '_'
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_start_matches('.').trim_matches(['_', '-']);
+    if trimmed.is_empty() {
+        return "paste.png".to_string();
+    }
+    if trimmed.len() <= 64 {
+        return trimmed.to_string();
+    }
+    if let Some((stem, ext)) = trimmed.rsplit_once('.') {
+        if !ext.is_empty() && ext.len() <= 10 {
+            let max_stem = 63usize.saturating_sub(ext.len()).max(1);
+            let stem_cut: String = stem.chars().take(max_stem).collect();
+            return format!("{stem_cut}.{ext}");
+        }
+    }
+    trimmed.chars().take(64).collect()
+}
+
+/// Uploads raw file bytes (<= 8 MiB) beside a live terminal via `herdr-core`'s `terminal.put` RPC.
+/// Returns the remote path as the terminal's machine sees it (types nothing into the PTY).
+pub fn host_put_file(
+    host_id: &str,
+    terminal_id: &str,
+    name: &str,
+    data: Vec<u8>,
+) -> Result<PutFileOutcome, String> {
+    if data.is_empty() {
+        return Err("Cannot upload empty file".into());
+    }
+    if data.len() > MAX_PUT_FILE_BYTES {
+        return Err(format!(
+            "File size {} bytes exceeds 8 MiB limit",
+            data.len()
+        ));
+    }
+    let safe_name = sanitize_put_filename(name);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&data);
+    let val = call_host_rpc_blocking(
+        host_id,
+        "terminal.put",
+        json!({
+            "terminal": terminal_id,
+            "name": safe_name,
+            "data": encoded,
+        }),
+        false,
+        PUT_RPC_TIMEOUT,
+    )?;
+    let path = val
+        .get("path")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .ok_or_else(|| "terminal.put reply missing path".to_string())?;
+    let bytes = val
+        .get("bytes")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(data.len() as u64);
+    Ok(PutFileOutcome { path, bytes })
 }
 
 // =============================================================================

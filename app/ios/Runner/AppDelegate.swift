@@ -1,8 +1,10 @@
 import AVFoundation
 import CryptoKit
 import Flutter
+import PhotosUI
 import Security
 import UIKit
+import UniformTypeIdentifiers
 import UserNotifications
 
 @main
@@ -20,6 +22,7 @@ import UserNotifications
   private var apnsTokenHex: String?
   private var pendingTerminalId: String?
   private var dartPushReady = false
+  private var activePhotoPickerDelegate: RawttyPhotoPickerDelegate?
 
   override func application(
     _ application: UIApplication,
@@ -168,6 +171,10 @@ import UserNotifications
       result(true)
     case "scanQrCode":
       presentNativeQrScanner(result: result)
+    case "getClipboardImage":
+      readClipboardImage(result: result)
+    case "pickImage":
+      presentNativePhotoPicker(result: result)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -253,6 +260,144 @@ import UserNotifications
       scanner.modalPresentationStyle = .fullScreen
       rootVc.present(scanner, animated: true)
     }
+  }
+
+  private func readClipboardImage(result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      let pb = UIPasteboard.general
+      // Check `hasImages` first so plain-text pastes never trigger an iOS paste prompt.
+      guard pb.hasImages else {
+        result(nil)
+        return
+      }
+      let pngData = pb.data(forPasteboardType: UTType.png.identifier)
+      let jpgData = pngData == nil ? pb.data(forPasteboardType: UTType.jpeg.identifier) : nil
+      let rawData = pngData ?? jpgData
+      let extHint: String? = pngData != nil ? "png" : (jpgData != nil ? "jpg" : nil)
+      let fallbackImage: UIImage? = rawData == nil ? pb.image : nil
+
+      DispatchQueue.global(qos: .userInitiated).async {
+        let normalized = Self.normalizeImageForUpload(
+          rawData: rawData,
+          fallbackImage: fallbackImage,
+          preferredStem: "paste",
+          preferredExt: extHint
+        )
+        DispatchQueue.main.async {
+          guard let normalized else {
+            result(nil)
+            return
+          }
+          result([
+            "name": normalized.name,
+            "bytes": FlutterStandardTypedData(bytes: normalized.data),
+          ])
+        }
+      }
+    }
+  }
+
+  private func presentNativePhotoPicker(result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      if self.activePhotoPickerDelegate != nil {
+        result(FlutterError(code: "BUSY", message: "Photo picker already open", details: nil))
+        return
+      }
+      guard let rootVc = self.topViewController() else {
+        result(FlutterError(code: "NO_UI", message: "No active view controller", details: nil))
+        return
+      }
+      var config = PHPickerConfiguration()
+      config.filter = .images
+      config.selectionLimit = 1
+      config.preferredAssetRepresentationMode = .compatible
+
+      let picker = PHPickerViewController(configuration: config)
+      let delegate = RawttyPhotoPickerDelegate { [weak self] payload, errMsg in
+        self?.activePhotoPickerDelegate = nil
+        if let errMsg {
+          result(FlutterError(code: "IMAGE_PICK_FAILED", message: errMsg, details: nil))
+        } else if let payload {
+          result([
+            "name": payload.name,
+            "bytes": FlutterStandardTypedData(bytes: payload.data),
+          ])
+        } else {
+          result(nil)
+        }
+      }
+      self.activePhotoPickerDelegate = delegate
+      picker.delegate = delegate
+      picker.presentationController?.delegate = delegate
+      rootVc.present(picker, animated: true)
+    }
+  }
+
+  static func normalizeImageForUpload(
+    rawData: Data?,
+    fallbackImage: UIImage?,
+    preferredStem: String,
+    preferredExt: String?
+  ) -> (name: String, data: Data)? {
+    let maxUploadBytes = 6 * 1024 * 1024
+    let hardCapBytes = 8 * 1024 * 1024
+    let pngMaxBytes = 2 * 1024 * 1024
+    let maxDim: CGFloat = 2048.0
+
+    let stem = preferredStem.isEmpty ? "paste" : preferredStem
+    let cleanStem = stem.replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "\\", with: "_")
+
+    // Fast path: already PNG/JPEG, upright, <= 4 MiB, and <= 2048px on longest side.
+    if let raw = rawData,
+       let ext = preferredExt,
+       (ext == "png" || ext == "jpg"),
+       raw.count <= 4 * 1024 * 1024,
+       let img = UIImage(data: raw),
+       img.imageOrientation == .up {
+      let pxW = img.size.width * img.scale
+      let pxH = img.size.height * img.scale
+      if pxW > 0, pxH > 0, max(pxW, pxH) <= maxDim {
+        return ("\(cleanStem).\(ext)", raw)
+      }
+    }
+
+    guard let source = fallbackImage ?? rawData.flatMap({ UIImage(data: $0) }) else {
+      return nil
+    }
+    let pxW = source.size.width * source.scale
+    let pxH = source.size.height * source.scale
+    guard pxW > 0, pxH > 0 else { return nil }
+
+    let ratio = min(1.0, maxDim / max(pxW, pxH))
+    let targetSize = CGSize(
+      width: max(1.0, floor(pxW * ratio)),
+      height: max(1.0, floor(pxH * ratio))
+    )
+
+    let rendered: UIImage
+    if ratio < 1.0 || source.imageOrientation != .up {
+      let fmt = UIGraphicsImageRendererFormat()
+      fmt.scale = 1.0
+      fmt.opaque = false
+      rendered = UIGraphicsImageRenderer(size: targetSize, format: fmt).image { _ in
+        source.draw(in: CGRect(origin: .zero, size: targetSize))
+      }
+    } else {
+      rendered = source
+    }
+
+    // Prefer lossless PNG for crisp screenshots when compact enough; otherwise JPEG.
+    if preferredExt != "jpg", let png = rendered.pngData(), png.count <= pngMaxBytes {
+      return ("\(cleanStem).png", png)
+    }
+    if let jpg = rendered.jpegData(compressionQuality: 0.86), jpg.count <= maxUploadBytes {
+      return ("\(cleanStem).jpg", jpg)
+    }
+    if let smaller = rendered.jpegData(compressionQuality: 0.68), smaller.count <= hardCapBytes {
+      return ("\(cleanStem).jpg", smaller)
+    }
+    return nil
   }
 
   private func topViewController() -> UIViewController? {
@@ -608,6 +753,94 @@ private final class RawttyQrScannerViewController: UIViewController, AVCaptureMe
     }
     dismiss(animated: true) {
       self.onFinish(value, denied)
+    }
+  }
+}
+
+private final class RawttyPhotoPickerDelegate: NSObject,
+  PHPickerViewControllerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
+  private let onFinish: ((name: String, data: Data)?, String?) -> Void
+  private var didReceivePickerCallback = false
+  private var completed = false
+
+  init(onFinish: @escaping ((name: String, data: Data)?, String?) -> Void) {
+    self.onFinish = onFinish
+    super.init()
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    if !didReceivePickerCallback {
+      finish(payload: nil, error: nil)
+    }
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    didReceivePickerCallback = true
+    picker.dismiss(animated: true)
+    guard let first = results.first else {
+      finish(payload: nil, error: nil)
+      return
+    }
+    let provider = first.itemProvider
+    let rawStem = (provider.suggestedName ?? "photo")
+    let stem = (rawStem as NSString).deletingPathExtension
+    let effectiveStem = stem.isEmpty ? "photo" : stem
+
+    if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+      let isPng = provider.hasItemConformingToTypeIdentifier(UTType.png.identifier)
+      let isJpg = provider.hasItemConformingToTypeIdentifier(UTType.jpeg.identifier)
+      let extHint: String? = isPng ? "png" : (isJpg ? "jpg" : nil)
+      provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, err in
+        guard let self else { return }
+        guard let data, !data.isEmpty else {
+          self.finish(payload: nil, error: err?.localizedDescription ?? "Failed to read selected image")
+          return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+          if let normalized = AppDelegate.normalizeImageForUpload(
+            rawData: data,
+            fallbackImage: nil,
+            preferredStem: effectiveStem,
+            preferredExt: extHint
+          ) {
+            self.finish(payload: normalized, error: nil)
+          } else {
+            self.finish(payload: nil, error: "Could not decode selected image")
+          }
+        }
+      }
+    } else if provider.canLoadObject(ofClass: UIImage.self) {
+      provider.loadObject(ofClass: UIImage.self) { [weak self] object, err in
+        guard let self else { return }
+        guard let img = object as? UIImage else {
+          self.finish(payload: nil, error: err?.localizedDescription ?? "Failed to load image")
+          return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+          if let normalized = AppDelegate.normalizeImageForUpload(
+            rawData: nil,
+            fallbackImage: img,
+            preferredStem: effectiveStem,
+            preferredExt: nil
+          ) {
+            self.finish(payload: normalized, error: nil)
+          } else {
+            self.finish(payload: nil, error: "Could not encode selected image")
+          }
+        }
+      }
+    } else {
+      finish(payload: nil, error: "Selected item is not an image")
+    }
+  }
+
+  private func finish(payload: (name: String, data: Data)?, error: String?) {
+    DispatchQueue.main.async {
+      guard !self.completed else { return }
+      self.completed = true
+      self.onFinish(payload, error)
     }
   }
 }

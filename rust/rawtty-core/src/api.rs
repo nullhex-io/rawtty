@@ -1,7 +1,7 @@
 //! Public API exposed to Flutter via `flutter_rust_bridge`.
 
 use crate::frb_generated::StreamSink;
-use crate::host::{self, HostEvent, PromptSendOutcome, RemoteTemplateInfo};
+use crate::host::{self, HostEvent, PromptSendOutcome, PutFileOutcome, RemoteTemplateInfo};
 use crate::session::{self, RemoteTerminalInfo, TerminalEvent};
 use crate::ssh::{
     self, GeneratedSshKeypair, HostConfig, ProbedRouteKey,
@@ -12,7 +12,7 @@ use std::time::Duration;
 pub use crate::host::{
     HostEvent as FrbHostEvent, HostSpaceInfo as FrbHostSpaceInfo,
     HostTerminalInfo as FrbHostTerminalInfo, PromptSendOutcome as FrbPromptSendOutcome,
-    RemoteTemplateInfo as FrbRemoteTemplateInfo,
+    PutFileOutcome as FrbPutFileOutcome, RemoteTemplateInfo as FrbRemoteTemplateInfo,
 };
 pub use crate::session::{RemoteTerminalInfo as FrbTerminalInfo, TerminalEvent as FrbTerminalEvent};
 pub use crate::ssh::{
@@ -132,6 +132,15 @@ pub fn host_create_terminal(
 
 pub fn host_kill_terminal(host_id: String, terminal_id: String) -> Result<(), String> {
     host::host_kill_terminal(&host_id, &terminal_id)
+}
+
+pub fn host_put_file(
+    host_id: String,
+    terminal_id: String,
+    name: String,
+    data: Vec<u8>,
+) -> Result<PutFileOutcome, String> {
+    host::host_put_file(&host_id, &terminal_id, &name, data)
 }
 
 /// Generates a fresh Ed25519 SSH keypair for on-device Keychain/Keystore storage.

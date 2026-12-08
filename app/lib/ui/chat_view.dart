@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/rust_bridge.dart';
 import '../state/host_controller.dart';
+import '../storage/app_state_store.dart';
+import '../storage/native_vault.dart';
 import '../terminal/terminal_view_model.dart';
 
 /// Pluggable data-source contract for Chat View (Option 3C):
@@ -65,11 +67,13 @@ class HerdrActivityDataSource implements ChatDataSource {
 class ChatActivityView extends StatefulWidget {
   const ChatActivityView({
     super.key,
+    required this.store,
     required this.controller,
     required this.onSwitchToVt,
     required this.onBackToSessions,
   });
 
+  final AppStateStore store;
   final HostController controller;
   final VoidCallback onSwitchToVt;
   final VoidCallback onBackToSessions;
@@ -112,6 +116,91 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     final h = dt.hour.toString().padLeft(2, '0');
     final m = dt.minute.toString().padLeft(2, '0');
     return '$h:$m';
+  }
+
+  void _insertUploadedPathIntoComposer(String remotePath) {
+    final token = HostController.formatShellPathForPaste(remotePath);
+    if (token.isEmpty) return;
+    final current = _composerCtrl.text;
+    final needsSpace = current.isNotEmpty && !current.endsWith(' ') && !current.endsWith('\n');
+    final next = '$current${needsSpace ? ' ' : ''}$token ';
+    _composerCtrl.text = next;
+    _composerCtrl.selection = TextSelection.collapsed(offset: next.length);
+    final tid = widget.controller.selectedTerminalId;
+    if (tid != null) {
+      widget.controller.setDraft(tid, next);
+    }
+  }
+
+  Future<void> _attachImage(NativeImagePayload img) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final remotePath = await widget.controller.putImageToActiveTerminal(
+        name: img.name,
+        bytes: img.bytes,
+      );
+      if (!mounted) return;
+      _insertUploadedPathIntoComposer(remotePath);
+      messenger?.showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text('Attached image: ${img.name}'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Image upload failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _pasteClipboardImage() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final img = await widget.store.vault.getClipboardImage();
+      if (img == null) {
+        if (!mounted) return;
+        messenger?.showSnackBar(
+          const SnackBar(content: Text('No image found on clipboard')),
+        );
+        return;
+      }
+      await _attachImage(img);
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Clipboard image failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _pickPhotoImage() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final img = await widget.store.vault.pickImage();
+      if (img == null) return;
+      await _attachImage(img);
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Image pick failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _onKeyboardInsertedImage(KeyboardInsertedContent content) async {
+    final data = content.data;
+    if (data == null || data.isEmpty) return;
+    final mime = content.mimeType.toLowerCase();
+    final ext = mime.contains('png')
+        ? 'png'
+        : mime.contains('webp')
+            ? 'webp'
+            : mime.contains('gif')
+                ? 'gif'
+                : 'jpg';
+    await _attachImage(NativeImagePayload(name: 'paste.$ext', bytes: data));
   }
 
   @override
@@ -315,6 +404,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
               _SafeComposerBar(
                 controller: _composerCtrl,
                 sending: ctrl.sendingPrompt,
+                uploadingImage: ctrl.uploadingImage,
                 onChanged: (v) {
                   if (tid != null) ctrl.setDraft(tid, v);
                 },
@@ -327,6 +417,10 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                   }
                 },
                 onInterrupt: () => unawaited(ctrl.interruptActiveTerminal()),
+                onPasteImage: () => unawaited(_pasteClipboardImage()),
+                onPickImage: () => unawaited(_pickPhotoImage()),
+                onKeyboardContentInserted: (c) =>
+                    unawaited(_onKeyboardInsertedImage(c)),
               ),
           ],
         );
@@ -558,31 +652,98 @@ class _SafeComposerBar extends StatelessWidget {
   const _SafeComposerBar({
     required this.controller,
     required this.sending,
+    required this.uploadingImage,
     required this.onChanged,
     required this.onSend,
     required this.onInterrupt,
+    required this.onPasteImage,
+    required this.onPickImage,
+    required this.onKeyboardContentInserted,
   });
 
   final TextEditingController controller;
   final bool sending;
+  final bool uploadingImage;
   final ValueChanged<String> onChanged;
   final VoidCallback onSend;
   final VoidCallback onInterrupt;
+  final VoidCallback onPasteImage;
+  final VoidCallback onPickImage;
+  final ValueChanged<KeyboardInsertedContent> onKeyboardContentInserted;
 
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Container(
-      padding: EdgeInsets.fromLTRB(10, 8, 10, kbOpen ? 8 : (8 + bottomInset)),
+      padding: EdgeInsets.fromLTRB(6, 8, 10, kbOpen ? 8 : (8 + bottomInset)),
       color: const Color(0xFF131822),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           IconButton(
             tooltip: 'Stop / Interrupt',
+            visualDensity: VisualDensity.compact,
             onPressed: onInterrupt,
             icon: const Icon(Icons.stop_circle_outlined, color: Color(0xFFF87171)),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Paste or pick image',
+            enabled: !uploadingImage && !sending,
+            color: const Color(0xFF171D28),
+            onSelected: (choice) {
+              if (choice == 'clipboard') {
+                onPasteImage();
+              } else if (choice == 'photos') {
+                onPickImage();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'clipboard',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.content_paste, size: 16, color: Color(0xFF7DD3FC)),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Paste clipboard image',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: Color(0xFFE6EAF0)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'photos',
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.photo_library_outlined, size: 16, color: Color(0xFF7DD3FC)),
+                    SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Choose from Photos',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, color: Color(0xFFE6EAF0)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            icon: uploadingImage
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(
+                    Icons.add_photo_alternate_outlined,
+                    color: Color(0xFF9AA7B8),
+                  ),
           ),
           Expanded(
             child: TextField(
@@ -591,6 +752,15 @@ class _SafeComposerBar extends StatelessWidget {
               minLines: 1,
               maxLines: 4,
               onChanged: onChanged,
+              contentInsertionConfiguration: ContentInsertionConfiguration(
+                allowedMimeTypes: const [
+                  'image/png',
+                  'image/jpeg',
+                  'image/webp',
+                  'image/gif',
+                ],
+                onContentInserted: onKeyboardContentInserted,
+              ),
               style: const TextStyle(fontSize: 13.5, color: Color(0xFFE6EAF0)),
               decoration: InputDecoration(
                 hintText: 'Message agent...',

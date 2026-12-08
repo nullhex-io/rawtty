@@ -149,6 +149,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PromptSendOutcome dco_decode_prompt_send_outcome(dynamic raw);
 
   @protected
+  PutFileOutcome dco_decode_put_file_outcome(dynamic raw);
+
+  @protected
   RemoteTemplateInfo dco_decode_remote_template_info(dynamic raw);
 
   @protected
@@ -319,6 +322,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PromptSendOutcome sse_decode_prompt_send_outcome(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PutFileOutcome sse_decode_put_file_outcome(SseDeserializer deserializer);
 
   @protected
   RemoteTemplateInfo sse_decode_remote_template_info(
@@ -528,6 +534,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_prompt_send_outcome(
     PromptSendOutcome self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_put_file_outcome(
+    PutFileOutcome self,
     SseSerializer serializer,
   );
 

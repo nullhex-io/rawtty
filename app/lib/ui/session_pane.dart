@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../core/terminal_input_adapter.dart';
 import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
+import '../storage/native_vault.dart';
 import '../terminal/terminal_canvas.dart';
 import 'chat_view.dart';
 
@@ -19,15 +20,17 @@ class SessionPane extends StatefulWidget {
     super.key,
     required this.store,
     required this.controller,
-    required this.showDrawerButton,
-    required this.onOpenDrawer,
+    required this.isWideSplit,
+    required this.isSidebarCollapsed,
+    required this.onToggleSidebar,
     required this.onOpenRepairHost,
   });
 
   final AppStateStore store;
   final HostController controller;
-  final bool showDrawerButton;
-  final VoidCallback onOpenDrawer;
+  final bool isWideSplit;
+  final bool isSidebarCollapsed;
+  final VoidCallback onToggleSidebar;
   final VoidCallback onOpenRepairHost;
 
   @override
@@ -62,10 +65,65 @@ class _SessionPaneState extends State<SessionPane> {
   }
 
   Future<void> _pasteFromClipboard() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final img = await widget.store.vault.getClipboardImage();
+      if (img != null) {
+        await _uploadAndPasteImage(img);
+        return;
+      }
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Clipboard image failed: $e')),
+      );
+      return;
+    }
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text;
     if (text != null && text.isNotEmpty) {
       _input.sendPasteText(text);
+    }
+  }
+
+  Future<void> _pickAndPasteImage() async {
+    if (widget.controller.uploadingImage) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final img = await widget.store.vault.pickImage();
+      if (img == null) return;
+      await _uploadAndPasteImage(img);
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Image pick failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _uploadAndPasteImage(NativeImagePayload img) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final remotePath = await widget.controller.putImageToActiveTerminal(
+        name: img.name,
+        bytes: img.bytes,
+      );
+      if (!mounted) return;
+      final token = HostController.formatShellPathForPaste(remotePath);
+      if (token.isNotEmpty) {
+        _input.sendPasteText('$token ');
+        messenger?.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 2),
+            content: Text('Pasted image: ${img.name}'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Image upload failed: $e')),
+      );
     }
   }
 
@@ -108,8 +166,9 @@ class _SessionPaneState extends State<SessionPane> {
 
         if (ctrl.selectedTerminalId == null) {
           return _EmptySessionPlaceholder(
-            showDrawerButton: widget.showDrawerButton,
-            onOpenDrawer: widget.onOpenDrawer,
+            showToggleButton: !widget.isWideSplit || widget.isSidebarCollapsed,
+            isWideSplit: widget.isWideSplit,
+            onToggleSidebar: widget.onToggleSidebar,
             connectionState: ctrl.connectionState,
             connectionDetail: ctrl.connectionDetail,
             onRetry: ctrl.retryConnection,
@@ -129,20 +188,33 @@ class _SessionPaneState extends State<SessionPane> {
               color: const Color(0xFF131822),
               child: Row(
                 children: [
-                  if (widget.showDrawerButton) ...[
-                    GestureDetector(
-                      onTap: widget.onOpenDrawer,
+                  Tooltip(
+                    message: widget.isWideSplit
+                        ? (widget.isSidebarCollapsed
+                            ? 'Show session list'
+                            : 'Hide session list')
+                        : 'Open sessions',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onToggleSidebar,
                       child: Padding(
-                        padding: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(
-                              Icons.menu,
+                            Icon(
+                              !widget.isWideSplit
+                                  ? Icons.menu
+                                  : (widget.isSidebarCollapsed
+                                      ? Icons.view_sidebar_outlined
+                                      : Icons.keyboard_double_arrow_left),
                               size: 16,
-                              color: Color(0xFF9AA7B8),
+                              color: (!widget.isWideSplit || widget.isSidebarCollapsed)
+                                  ? const Color(0xFFCBD5E1)
+                                  : const Color(0xFF9AA7B8),
                             ),
-                            if (ctrl.totalAttentionCount > 0)
+                            if ((!widget.isWideSplit || widget.isSidebarCollapsed) &&
+                                ctrl.totalAttentionCount > 0)
                               Container(
                                 margin: const EdgeInsets.only(left: 2),
                                 padding: const EdgeInsets.symmetric(
@@ -166,7 +238,7 @@ class _SessionPaneState extends State<SessionPane> {
                         ),
                       ),
                     ),
-                  ],
+                  ),
                   Container(
                     width: 7,
                     height: 7,
@@ -304,11 +376,12 @@ class _SessionPaneState extends State<SessionPane> {
                 children: [
                   if (isChat)
                     ChatActivityView(
+                      store: widget.store,
                       controller: ctrl,
                       onSwitchToVt: () => widget.store.updatePrefs(
                         (p) => p.copyWith(viewMode: SessionViewMode.vt),
                       ),
-                      onBackToSessions: widget.onOpenDrawer,
+                      onBackToSessions: widget.onToggleSidebar,
                     )
                   else
                     Focus(
@@ -394,6 +467,11 @@ class _SessionPaneState extends State<SessionPane> {
                                   ),
                                   _KeyChip(label: 'Paste', onTap: _pasteFromClipboard),
                                   _KeyChip(
+                                    label: ctrl.uploadingImage ? 'Img…' : 'Img',
+                                    active: ctrl.uploadingImage,
+                                    onTap: _pickAndPasteImage,
+                                  ),
+                                  _KeyChip(
                                     label: _input.isAttached ? 'KB▼' : 'KB▲',
                                     onTap: () {
                                       if (_input.isAttached) {
@@ -424,7 +502,7 @@ class _SessionPaneState extends State<SessionPane> {
                               ? ctrl.connectionDetail
                               : 'Connection closed'),
                       exitCode: ctrl.terminalEndedExitCode,
-                      onOpenSessions: widget.onOpenDrawer,
+                      onOpenSessions: widget.onToggleSidebar,
                       onRetry: ctrl.retryConnection,
                       onRepairHost: widget.onOpenRepairHost,
                     ),
@@ -636,15 +714,17 @@ class _TerminalStateOverlay extends StatelessWidget {
 
 class _EmptySessionPlaceholder extends StatelessWidget {
   const _EmptySessionPlaceholder({
-    required this.showDrawerButton,
-    required this.onOpenDrawer,
+    required this.showToggleButton,
+    required this.isWideSplit,
+    required this.onToggleSidebar,
     required this.connectionState,
     required this.connectionDetail,
     required this.onRetry,
   });
 
-  final bool showDrawerButton;
-  final VoidCallback onOpenDrawer;
+  final bool showToggleButton;
+  final bool isWideSplit;
+  final VoidCallback onToggleSidebar;
   final String connectionState;
   final String connectionDetail;
   final VoidCallback onRetry;
@@ -653,7 +733,7 @@ class _EmptySessionPlaceholder extends StatelessWidget {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        if (showDrawerButton)
+        if (showToggleButton)
           Container(
             height: 32,
             padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -661,8 +741,12 @@ class _EmptySessionPlaceholder extends StatelessWidget {
             child: Row(
               children: [
                 GestureDetector(
-                  onTap: onOpenDrawer,
-                  child: const Icon(Icons.menu, size: 18, color: Color(0xFF9AA7B8)),
+                  onTap: onToggleSidebar,
+                  child: Icon(
+                    isWideSplit ? Icons.view_sidebar_outlined : Icons.menu,
+                    size: 18,
+                    color: const Color(0xFF9AA7B8),
+                  ),
                 ),
                 const SizedBox(width: 8),
                 const Text(
@@ -693,12 +777,15 @@ class _EmptySessionPlaceholder extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 13, color: Color(0xFF8B98AB)),
                   ),
-                  if (showDrawerButton) ...[
+                  if (showToggleButton) ...[
                     const SizedBox(height: 14),
                     FilledButton.tonalIcon(
-                      onPressed: onOpenDrawer,
-                      icon: const Icon(Icons.menu, size: 16),
-                      label: const Text('Open Sessions'),
+                      onPressed: onToggleSidebar,
+                      icon: Icon(
+                        isWideSplit ? Icons.view_sidebar_outlined : Icons.menu,
+                        size: 16,
+                      ),
+                      label: Text(isWideSplit ? 'Show Session List' : 'Open Sessions'),
                     ),
                   ],
                 ],

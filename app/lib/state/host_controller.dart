@@ -263,8 +263,17 @@ class HostController extends ChangeNotifier {
   String? _pendingSeenTid;
   BigInt? _pendingSeenTurn;
   bool _sendingPrompt = false;
+  bool _uploadingImage = false;
   Timer? _seenDwellTimer;
   Timer? _draftWaitTimer;
+
+  @visibleForTesting
+  Future<String> Function(
+    String hostId,
+    String terminalId,
+    String name,
+    Uint8List bytes,
+  )? putFileOverride;
 
   SavedHost? get activeHost => _activeHost;
   String get connectionState => _connectionState;
@@ -280,6 +289,7 @@ class HostController extends ChangeNotifier {
   int get cols => _cols;
   int get rows => _rows;
   bool get sendingPrompt => _sendingPrompt;
+  bool get uploadingImage => _uploadingImage;
   String? get terminalEndedReason => _terminalEndedReason;
   int? get terminalEndedExitCode => _terminalEndedExitCode;
 
@@ -677,6 +687,57 @@ class HostController extends ChangeNotifier {
     await RawttyBridge.hostKillTerminal(hostId: host.id, terminalId: terminalId);
   }
 
+  /// Formats a remote file path so shells and coding-agent CLIs receive a valid single token.
+  static String formatShellPathForPaste(String remotePath) {
+    final trimmed = remotePath.trim();
+    if (trimmed.isEmpty) return '';
+    final safeBare = RegExp(r'^[A-Za-z0-9_./:@%+=,-]+$');
+    if (safeBare.hasMatch(trimmed)) return trimmed;
+    final escaped = trimmed.replaceAll("'", r"'\''");
+    return "'$escaped'";
+  }
+
+  /// Uploads an image beside the active live terminal via `herdr-core`'s `terminal.put` RPC
+  /// and returns its remote path on the terminal's machine (types nothing into the PTY).
+  Future<String> putImageToActiveTerminal({
+    required String name,
+    required Uint8List bytes,
+  }) async {
+    final host = _activeHost;
+    final tid = _selectedTerminalId;
+    if (host == null || tid == null || _connectionState != 'connected') {
+      throw StateError('Not connected to a live session');
+    }
+    if (bytes.isEmpty) {
+      throw ArgumentError('Image is empty');
+    }
+    if (bytes.length > 8 * 1024 * 1024) {
+      throw ArgumentError('Image exceeds 8 MiB limit');
+    }
+    if (_uploadingImage) {
+      throw StateError('Another image upload is already in progress');
+    }
+
+    _uploadingImage = true;
+    notifyListeners();
+    try {
+      final override = putFileOverride;
+      if (override != null) {
+        return await override(host.id, tid, name, bytes);
+      }
+      final outcome = await RawttyBridge.hostPutFile(
+        hostId: host.id,
+        terminalId: tid,
+        name: name,
+        data: bytes,
+      );
+      return outcome.path;
+    } finally {
+      _uploadingImage = false;
+      notifyListeners();
+    }
+  }
+
   Future<bool> syncPushTokenToActiveHost() async {
     final host = _activeHost;
     if (host == null ||
@@ -931,12 +992,16 @@ class HostController extends ChangeNotifier {
   @visibleForTesting
   void debugSeedSession({
     required String connectionState,
+    SavedHost? activeHost,
     List<HostTerminalInfo> terminals = const [],
     List<HostSpaceInfo> spaces = const [],
     String? selectedTerminalId,
     String? terminalEndedReason,
     int? terminalEndedExitCode,
   }) {
+    if (activeHost != null) {
+      _activeHost = activeHost;
+    }
     _connectionState = connectionState;
     _terminals = terminals;
     _spaces = spaces;

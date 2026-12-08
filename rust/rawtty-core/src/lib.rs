@@ -224,6 +224,21 @@ mod tests {
         assert_eq!(rec.labels.get("herdr.seen").map(String::as_str), Some("5"));
     }
 
+    #[test]
+    fn put_file_sanitizes_names_and_enforces_size_bounds() {
+        assert_eq!(crate::host::sanitize_put_filename("../../etc/passwd.png"), "passwd.png");
+        assert_eq!(crate::host::sanitize_put_filename("my screenshot (1).jpg"), "my_screenshot_-1-.jpg");
+        assert_eq!(crate::host::sanitize_put_filename("..."), "paste.png");
+        let long_name = format!("{}.png", "a".repeat(80));
+        let sanitized = crate::host::sanitize_put_filename(&long_name);
+        assert!(sanitized.len() <= 64);
+        assert!(sanitized.ends_with(".png"));
+
+        assert!(crate::host::host_put_file("h1", "t1", "a.png", Vec::new()).is_err());
+        let oversized = vec![0u8; crate::host::MAX_PUT_FILE_BYTES + 1];
+        assert!(crate::host::host_put_file("h1", "t1", "a.png", oversized).is_err());
+    }
+
     #[tokio::test]
     async fn framed_handshake_over_duplex_stream() {
         let (mut client, mut server) = tokio::io::duplex(4096);

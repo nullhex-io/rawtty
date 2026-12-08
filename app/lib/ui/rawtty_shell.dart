@@ -162,10 +162,6 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     _scaffoldKey.currentState?.openEndDrawer();
   }
 
-  void _openSessionsDrawer() {
-    _scaffoldKey.currentState?.openDrawer();
-  }
-
   void _toggleSessionsDrawer() {
     final st = _scaffoldKey.currentState;
     if (st == null) return;
@@ -204,10 +200,11 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
           child: SessionPane(
             store: widget.store,
             controller: widget.controller,
-            showDrawerButton: !traits.isWideSplit || _sidebarCollapsed,
-            onOpenDrawer: traits.isWideSplit
-                ? () => setState(() => _sidebarCollapsed = false)
-                : _openSessionsDrawer,
+            isWideSplit: traits.isWideSplit,
+            isSidebarCollapsed: _sidebarCollapsed,
+            onToggleSidebar: traits.isWideSplit
+                ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)
+                : _toggleSessionsDrawer,
             onOpenRepairHost: () =>
                 _openManualHost(widget.controller.activeHost),
           ),
@@ -217,6 +214,9 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
           store: widget.store,
           controller: widget.controller,
           isInDrawer: inDrawer,
+          onCollapseSidebar: !inDrawer
+              ? () => setState(() => _sidebarCollapsed = true)
+              : null,
           onSelectTerminal: (tid) {
             if (inDrawer) {
               _scaffoldKey.currentState?.closeDrawer();
@@ -426,10 +426,14 @@ class _DuoQuickRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final isHorizontal = axis == DuoRailAxis.horizontalTop;
     final items = <Widget>[
-      // Slot 1: Tabs drawer toggle (folded) OR Sidebar collapse/expand toggle (unfolded)
+      // Slot 1: Tabs drawer toggle (folded) OR Sidebar hide/show toggle (unfolded)
       _DuoRailButton(
-        icon: isWideSplit ? Icons.view_sidebar_outlined : Icons.layers_outlined,
-        label: isWideSplit ? 'Sidebar' : 'Tabs',
+        icon: isWideSplit
+            ? (isTabsActive
+                ? Icons.keyboard_double_arrow_left
+                : Icons.view_sidebar_outlined)
+            : Icons.layers_outlined,
+        label: isWideSplit ? (isTabsActive ? 'Hide' : 'List') : 'Tabs',
         active: isTabsActive,
         badgeCount: attentionCount,
         compactHorizontal: isHorizontal,

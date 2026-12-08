@@ -263,6 +263,24 @@ class PromptSendOutcome {
           detail == other.detail;
 }
 
+class PutFileOutcome {
+  final String path;
+  final BigInt bytes;
+
+  const PutFileOutcome({required this.path, required this.bytes});
+
+  @override
+  int get hashCode => path.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PutFileOutcome &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          bytes == other.bytes;
+}
+
 class RemoteTemplateInfo {
   final String name;
   final String command;

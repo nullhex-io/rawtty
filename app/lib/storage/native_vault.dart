@@ -6,8 +6,16 @@ const MethodChannel kRawttyVaultChannel = MethodChannel(
   'io.nullhex.rawtty/vault',
 );
 
+/// Normalized image payload returned by native clipboard or system photo picker.
+class NativeImagePayload {
+  const NativeImagePayload({required this.name, required this.bytes});
+
+  final String name;
+  final Uint8List bytes;
+}
+
 /// Abstraction over platform-native secret storage (iOS Keychain / Android Keystore),
-/// backup exclusion, app support directory, and native QR scanning.
+/// backup exclusion, app support directory, native QR scanning, and image paste/pick.
 abstract class NativeVault {
   Future<String> getAppSupportDir();
   Future<void> excludeFromBackup(String path);
@@ -17,6 +25,8 @@ abstract class NativeVault {
   Future<void> deleteSecret(String keyRef);
   Future<void> purgeAllSecrets();
   Future<String?> scanQrCode();
+  Future<NativeImagePayload?> getClipboardImage();
+  Future<NativeImagePayload?> pickImage();
 }
 
 class MethodChannelNativeVault implements NativeVault {
@@ -113,6 +123,41 @@ class MethodChannelNativeVault implements NativeVault {
     return kRawttyVaultChannel.invokeMethod<String>('scanQrCode');
   }
 
+  @override
+  Future<NativeImagePayload?> getClipboardImage() async {
+    try {
+      final raw = await kRawttyVaultChannel.invokeMapMethod<String, dynamic>(
+        'getClipboardImage',
+      );
+      return _decodeImageMap(raw);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  @override
+  Future<NativeImagePayload?> pickImage() async {
+    try {
+      final raw = await kRawttyVaultChannel.invokeMapMethod<String, dynamic>(
+        'pickImage',
+      );
+      return _decodeImageMap(raw);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  static NativeImagePayload? _decodeImageMap(Map<String, dynamic>? raw) {
+    if (raw == null) return null;
+    final bytes = raw['bytes'];
+    if (bytes is! Uint8List || bytes.isEmpty) return null;
+    final name = (raw['name'] as String?)?.trim();
+    return NativeImagePayload(
+      name: (name != null && name.isNotEmpty) ? name : 'paste.png',
+      bytes: bytes,
+    );
+  }
+
   static final Map<String, String> _fallbackSecrets = {};
 }
 
@@ -124,6 +169,8 @@ class InMemoryNativeVault implements NativeVault {
   final Map<String, String> secrets = {};
   final List<String> excludedPaths = [];
   String? nextScanResult;
+  NativeImagePayload? nextClipboardImage;
+  NativeImagePayload? nextPickedImage;
 
   @override
   Future<String> getAppSupportDir() async => dirPath;
@@ -157,4 +204,10 @@ class InMemoryNativeVault implements NativeVault {
 
   @override
   Future<String?> scanQrCode() async => nextScanResult;
+
+  @override
+  Future<NativeImagePayload?> getClipboardImage() async => nextClipboardImage;
+
+  @override
+  Future<NativeImagePayload?> pickImage() async => nextPickedImage;
 }

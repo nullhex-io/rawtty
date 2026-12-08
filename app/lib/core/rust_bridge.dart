@@ -228,6 +228,21 @@ class RawttyBridge {
     return frb.hostKillTerminal(hostId: hostId, terminalId: terminalId);
   }
 
+  static Future<PutFileOutcome> hostPutFile({
+    required String hostId,
+    required String terminalId,
+    required String name,
+    required List<int> data,
+  }) async {
+    await ensureInitialized();
+    return frb.hostPutFile(
+      hostId: hostId,
+      terminalId: terminalId,
+      name: name,
+      data: data,
+    );
+  }
+
   static Future<GeneratedSshKeypair> generateSshKeypair(String comment) async {
     await ensureInitialized();
     return frb.generateSshKeypair(comment: comment);

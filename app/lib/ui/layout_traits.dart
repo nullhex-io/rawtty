@@ -11,7 +11,9 @@ enum DuoRailAxis { verticalRight, verticalLeft, horizontalTop }
 /// Guarantees:
 /// - Asymmetric iPhone Duo Dynamic Island/status strip is respected once at root in EVERY
 ///   posture (folded cover, unfolded horizontal `2853x2007`, and unfolded vertical `2007x2853`).
-/// - Hysteresis split-pane threshold (`>= 700pt` open, `<= 660pt` compact) avoids flicker.
+/// - Hysteresis split-pane threshold (`>= 640pt` open, `< 600pt` compact) keeps unfolded
+///   vertical Duo (`669pt`) in wide-split even when opened directly into vertical posture,
+///   while folded cover screens (`~390-440pt`) stay compact.
 /// - Unfolded resizable sidebar snaps clear of physical hinge `displayFeatures`.
 /// - iPhone Duo Quick Rail populates the otherwise-empty system status strip cleanly:
 ///   - Folded cover & unfolded horizontal: vertical rail strictly below Wi-Fi/battery (`top >= 236pt`)
@@ -97,10 +99,11 @@ class LayoutTraits {
       windowSize.width - viewPadding.left - viewPadding.right,
     );
 
-    // Hysteresis around 680pt prevents flicker during small window/inset adjustments.
+    // Hysteresis around 620pt keeps unfolded vertical Duo (669pt) in wide split in either
+    // entry posture while folded cover screens (~390-440pt) remain compact drawer mode.
     final isWideSplit = wasWideSplit
-        ? usableWidth >= 660.0
-        : usableWidth >= 700.0;
+        ? usableWidth >= 600.0
+        : usableWidth >= 640.0;
 
     double? hingeLeft;
     double? hingeRight;
