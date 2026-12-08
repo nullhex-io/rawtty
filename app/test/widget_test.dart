@@ -500,6 +500,26 @@ void main() {
     expect(duoUnfoldedV.duoRailAxis, equals(DuoRailAxis.horizontalTop));
     expect(duoUnfoldedV.duoRailRect!.right, equals(445.0));
     expect(duoUnfoldedV.duoRailMaxSlots, equals(5));
+
+    // Landscape regular iPhone Pro (852x393pt, symmetric left/right safe areas): MUST NOT get Duo rail!
+    final iphoneLandscape = LayoutTraits.compute(
+      windowSize: const Size(852, 393),
+      viewPadding: const EdgeInsets.only(left: 62, right: 62, bottom: 21),
+      viewInsets: EdgeInsets.zero,
+      displayFeatures: const [],
+      wasWideSplit: false,
+    );
+    expect(iphoneLandscape.hasDuoRail, isFalse);
+
+    // Narrow horizontal strip (362pt < 368pt needed for 5x68+4x6) caps at 4 slots without overflowing.
+    final narrowTop = LayoutTraits.compute(
+      windowSize: const Size(596, 900),
+      viewPadding: const EdgeInsets.only(top: 82, bottom: 20),
+      viewInsets: EdgeInsets.zero,
+      displayFeatures: const [],
+      wasWideSplit: false,
+    );
+    expect(narrowTop.duoRailMaxSlots, equals(4));
   });
 
   testWidgets('RawttyApp shows welcome pairing actions when no hosts are saved', (

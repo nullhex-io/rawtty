@@ -55,11 +55,11 @@ class LayoutTraits {
     if (rect == null) return 0;
     if (duoRailAxis == DuoRailAxis.horizontalTop) {
       final w = rect.width;
-      if (w >= 360.0) return 5;
-      if (w >= 290.0) return 4;
+      if (w >= 368.0) return 5;
+      if (w >= 294.0) return 4;
       if (w >= 220.0) return 3;
-      if (w >= 150.0) return 2;
-      if (w >= 80.0) return 1;
+      if (w >= 146.0) return 2;
+      if (w >= 72.0) return 1;
       return 0;
     }
     final h = rect.height;
@@ -124,9 +124,13 @@ class LayoutTraits {
     const statusClusterClearance = 236.0;
     const topRightClusterClearance = 224.0;
 
-    if (viewPadding.right >= 60.0 && viewPadding.top <= 4.0) {
+    if (viewPadding.right >= 60.0 &&
+        viewPadding.left <= 4.0 &&
+        viewPadding.top <= 4.0 &&
+        windowSize.height >= 500.0) {
       // Folded Duo cover (`1398x2034`) AND unfolded horizontal Duo (`2853x2007`):
-      // vertical status/Island column on the right edge; fill dead space below Wi-Fi/battery.
+      // strictly asymmetric right-edge status/Island strip (`left <= 4pt`, tall viewport >= 500pt);
+      // excludes symmetric landscape phones (e.g. iPhone Pro `852x393pt` with left == right == 59-62pt).
       final bottomInset = math.max(viewInsets.bottom, viewPadding.bottom);
       final top = statusClusterClearance;
       final bottom = windowSize.height - bottomInset - 8.0;
@@ -139,8 +143,11 @@ class LayoutTraits {
         );
         duoRailAxis = DuoRailAxis.verticalRight;
       }
-    } else if (viewPadding.left >= 60.0 && viewPadding.top <= 4.0) {
-      // Rotated 180° with status/Island column on the left edge.
+    } else if (viewPadding.left >= 60.0 &&
+        viewPadding.right <= 4.0 &&
+        viewPadding.top <= 4.0 &&
+        windowSize.height >= 500.0) {
+      // Rotated 180° with strictly asymmetric status/Island column on the left edge.
       final bottomInset = math.max(viewInsets.bottom, viewPadding.bottom);
       final top = statusClusterClearance;
       final bottom = windowSize.height - bottomInset - 8.0;

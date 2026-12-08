@@ -162,6 +162,13 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     _scaffoldKey.currentState?.openEndDrawer();
   }
 
+  void _openSessionsDrawer() {
+    final st = _scaffoldKey.currentState;
+    if (st != null && !st.isDrawerOpen) {
+      st.openDrawer();
+    }
+  }
+
   void _toggleSessionsDrawer() {
     final st = _scaffoldKey.currentState;
     if (st == null) return;
@@ -179,6 +186,9 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
       wasWideSplit: _wasWideSplit,
     );
     _wasWideSplit = traits.isWideSplit;
+    if (traits.isWideSplit && _drawerOpen) {
+      _drawerOpen = false;
+    }
 
     return ListenableBuilder(
       listenable: Listenable.merge([widget.store, widget.controller]),
@@ -205,6 +215,9 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
             onToggleSidebar: traits.isWideSplit
                 ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)
                 : _toggleSessionsDrawer,
+            onShowSessions: traits.isWideSplit
+                ? () => setState(() => _sidebarCollapsed = false)
+                : _openSessionsDrawer,
             onOpenRepairHost: () =>
                 _openManualHost(widget.controller.activeHost),
           ),

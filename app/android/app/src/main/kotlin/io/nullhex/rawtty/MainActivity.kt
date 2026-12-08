@@ -117,10 +117,20 @@ class MainActivity : FlutterActivity() {
             Thread {
                 try {
                     val payload = readAndNormalizeImageUri(uri, defaultStem = "photo")
-                    mainHandler.post { cb.success(payload) }
-                } catch (e: Exception) {
+                    if (payload == null) {
+                        mainHandler.post {
+                            cb.error(
+                                "IMAGE_DECODE_FAILED",
+                                "Selected image could not be decoded or exceeds 8 MiB limit",
+                                null,
+                            )
+                        }
+                    } else {
+                        mainHandler.post { cb.success(payload) }
+                    }
+                } catch (t: Throwable) {
                     mainHandler.post {
-                        cb.error("IMAGE_PICK_FAILED", e.message ?: "Failed to read image", null)
+                        cb.error("IMAGE_PICK_FAILED", t.message ?: "Failed to read image", null)
                     }
                 }
             }.start()
@@ -293,6 +303,8 @@ class MainActivity : FlutterActivity() {
         val clipHasImageMime = clip.description.hasMimeType("image/*")
         for (i in 0 until clip.itemCount) {
             val uri = clip.getItemAt(i)?.uri ?: continue
+            // Strictly restrict clipboard image reads to content:// providers (never file://).
+            if (uri.scheme != "content") continue
             val mime = try {
                 contentResolver.getType(uri)
             } catch (_: Exception) {
@@ -311,10 +323,24 @@ class MainActivity : FlutterActivity() {
         Thread {
             try {
                 val payload = readAndNormalizeImageUri(targetUri, defaultStem = "paste")
-                mainHandler.post { result.success(payload) }
-            } catch (e: Exception) {
+                if (payload == null) {
+                    mainHandler.post {
+                        result.error(
+                            "IMAGE_DECODE_FAILED",
+                            "Clipboard image could not be decoded or exceeds 8 MiB limit",
+                            null,
+                        )
+                    }
+                } else {
+                    mainHandler.post { result.success(payload) }
+                }
+            } catch (t: Throwable) {
                 mainHandler.post {
-                    result.error("CLIPBOARD_IMAGE_FAILED", e.message ?: "Failed to read clipboard image", null)
+                    result.error(
+                        "CLIPBOARD_IMAGE_FAILED",
+                        t.message ?: "Failed to read clipboard image",
+                        null,
+                    )
                 }
             }
         }.start()

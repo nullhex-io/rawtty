@@ -285,7 +285,13 @@ import UserNotifications
         )
         DispatchQueue.main.async {
           guard let normalized else {
-            result(nil)
+            result(
+              FlutterError(
+                code: "IMAGE_DECODE_FAILED",
+                message: "Clipboard image could not be decoded or exceeds 8 MiB limit",
+                details: nil
+              )
+            )
             return
           }
           result([
@@ -348,17 +354,17 @@ import UserNotifications
     let cleanStem = stem.replacingOccurrences(of: "/", with: "_")
       .replacingOccurrences(of: "\\", with: "_")
 
-    // Fast path: already PNG/JPEG, upright, <= 4 MiB, and <= 2048px on longest side.
+    // Fast path: sniff actual PNG/JPEG magic bytes (never trust UTType hints for HEIC data),
+    // upright orientation, <= 4 MiB, and <= 2048px on longest side.
     if let raw = rawData,
-       let ext = preferredExt,
-       (ext == "png" || ext == "jpg"),
+       let sniffedExt = Self.sniffPngOrJpegExt(raw),
        raw.count <= 4 * 1024 * 1024,
        let img = UIImage(data: raw),
        img.imageOrientation == .up {
       let pxW = img.size.width * img.scale
       let pxH = img.size.height * img.scale
       if pxW > 0, pxH > 0, max(pxW, pxH) <= maxDim {
-        return ("\(cleanStem).\(ext)", raw)
+        return ("\(cleanStem).\(sniffedExt)", raw)
       }
     }
 
@@ -396,6 +402,22 @@ import UserNotifications
     }
     if let smaller = rendered.jpegData(compressionQuality: 0.68), smaller.count <= hardCapBytes {
       return ("\(cleanStem).jpg", smaller)
+    }
+    return nil
+  }
+
+  private static func sniffPngOrJpegExt(_ data: Data) -> String? {
+    guard data.count >= 4 else { return nil }
+    let i0 = data.startIndex
+    let b0 = data[i0]
+    let b1 = data[data.index(i0, offsetBy: 1)]
+    let b2 = data[data.index(i0, offsetBy: 2)]
+    let b3 = data[data.index(i0, offsetBy: 3)]
+    if b0 == 0x89 && b1 == 0x50 && b2 == 0x4E && b3 == 0x47 {
+      return "png"
+    }
+    if b0 == 0xFF && b1 == 0xD8 && b2 == 0xFF {
+      return "jpg"
     }
     return nil
   }

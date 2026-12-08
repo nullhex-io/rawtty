@@ -85,6 +85,7 @@ class ChatActivityView extends StatefulWidget {
 class _ChatActivityViewState extends State<ChatActivityView> {
   final TextEditingController _composerCtrl = TextEditingController();
   String? _boundTerminalId;
+  bool _pickingImage = false;
 
   @override
   void dispose() {
@@ -133,6 +134,8 @@ class _ChatActivityViewState extends State<ChatActivityView> {
   }
 
   Future<void> _attachImage(NativeImagePayload img) async {
+    final targetTid = widget.controller.selectedTerminalId;
+    if (targetTid == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final remotePath = await widget.controller.putImageToActiveTerminal(
@@ -140,6 +143,15 @@ class _ChatActivityViewState extends State<ChatActivityView> {
         bytes: img.bytes,
       );
       if (!mounted) return;
+      if (widget.controller.selectedTerminalId != targetTid) {
+        messenger?.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 3),
+            content: Text('Uploaded ${img.name} for $targetTid (switched session; not inserted)'),
+          ),
+        );
+        return;
+      }
       _insertUploadedPathIntoComposer(remotePath);
       messenger?.showSnackBar(
         SnackBar(
@@ -176,16 +188,20 @@ class _ChatActivityViewState extends State<ChatActivityView> {
   }
 
   Future<void> _pickPhotoImage() async {
+    if (_pickingImage || widget.controller.uploadingImage) return;
+    _pickingImage = true;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final img = await widget.store.vault.pickImage();
-      if (img == null) return;
+      if (img == null || !mounted) return;
       await _attachImage(img);
     } catch (e) {
       if (!mounted) return;
       messenger?.showSnackBar(
         SnackBar(content: Text('Image pick failed: $e')),
       );
+    } finally {
+      _pickingImage = false;
     }
   }
 

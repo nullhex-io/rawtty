@@ -23,6 +23,7 @@ class SessionPane extends StatefulWidget {
     required this.isWideSplit,
     required this.isSidebarCollapsed,
     required this.onToggleSidebar,
+    required this.onShowSessions,
     required this.onOpenRepairHost,
   });
 
@@ -31,6 +32,7 @@ class SessionPane extends StatefulWidget {
   final bool isWideSplit;
   final bool isSidebarCollapsed;
   final VoidCallback onToggleSidebar;
+  final VoidCallback onShowSessions;
   final VoidCallback onOpenRepairHost;
 
   @override
@@ -40,6 +42,7 @@ class SessionPane extends StatefulWidget {
 class _SessionPaneState extends State<SessionPane> {
   final FocusNode _focusNode = FocusNode();
   late final TerminalInputAdapter _input;
+  bool _pickingImage = false;
 
   @override
   void initState() {
@@ -87,21 +90,26 @@ class _SessionPaneState extends State<SessionPane> {
   }
 
   Future<void> _pickAndPasteImage() async {
-    if (widget.controller.uploadingImage) return;
+    if (_pickingImage || widget.controller.uploadingImage) return;
+    _pickingImage = true;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final img = await widget.store.vault.pickImage();
-      if (img == null) return;
+      if (img == null || !mounted) return;
       await _uploadAndPasteImage(img);
     } catch (e) {
       if (!mounted) return;
       messenger?.showSnackBar(
         SnackBar(content: Text('Image pick failed: $e')),
       );
+    } finally {
+      _pickingImage = false;
     }
   }
 
   Future<void> _uploadAndPasteImage(NativeImagePayload img) async {
+    final targetTid = widget.controller.selectedTerminalId;
+    if (targetTid == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final remotePath = await widget.controller.putImageToActiveTerminal(
@@ -109,6 +117,15 @@ class _SessionPaneState extends State<SessionPane> {
         bytes: img.bytes,
       );
       if (!mounted) return;
+      if (widget.controller.selectedTerminalId != targetTid) {
+        messenger?.showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 3),
+            content: Text('Uploaded ${img.name} for $targetTid (switched session; not pasted)'),
+          ),
+        );
+        return;
+      }
       final token = HostController.formatShellPathForPaste(remotePath);
       if (token.isNotEmpty) {
         _input.sendPasteText('$token ');
@@ -168,7 +185,7 @@ class _SessionPaneState extends State<SessionPane> {
           return _EmptySessionPlaceholder(
             showToggleButton: !widget.isWideSplit || widget.isSidebarCollapsed,
             isWideSplit: widget.isWideSplit,
-            onToggleSidebar: widget.onToggleSidebar,
+            onToggleSidebar: widget.onShowSessions,
             connectionState: ctrl.connectionState,
             connectionDetail: ctrl.connectionDetail,
             onRetry: ctrl.retryConnection,
@@ -381,7 +398,7 @@ class _SessionPaneState extends State<SessionPane> {
                       onSwitchToVt: () => widget.store.updatePrefs(
                         (p) => p.copyWith(viewMode: SessionViewMode.vt),
                       ),
-                      onBackToSessions: widget.onToggleSidebar,
+                      onBackToSessions: widget.onShowSessions,
                     )
                   else
                     Focus(
@@ -502,7 +519,7 @@ class _SessionPaneState extends State<SessionPane> {
                               ? ctrl.connectionDetail
                               : 'Connection closed'),
                       exitCode: ctrl.terminalEndedExitCode,
-                      onOpenSessions: widget.onToggleSidebar,
+                      onOpenSessions: widget.onShowSessions,
                       onRetry: ctrl.retryConnection,
                       onRepairHost: widget.onOpenRepairHost,
                     ),
