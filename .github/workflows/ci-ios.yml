@@ -14,6 +14,7 @@ on:
 jobs:
   ios:
     runs-on: macos-15
+    timeout-minutes: 20
     env:
       FLUTTER_VERSION: "3.50.2"
       APPLE_TEAM_ID: "6V5RB8BBLZ"
@@ -125,14 +126,25 @@ jobs:
           mkdir -p "$HOME/.ssh"
           ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts"
           IOS_SIGNING_STYLE=Manual ruby scripts/wire_nse.rb
-          fastlane run setup_ci
+          KEYCHAIN_PATH="$RUNNER_TEMP/rawtty-ci.keychain-db"
+          KEYCHAIN_PASS="rawtty-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          security default-keychain -s "$KEYCHAIN_PATH"
+
           MATCH_APP_IDENTIFIER="io.nullhex.rawtty,io.nullhex.rawtty.nse" fastlane match appstore \
             --readonly true \
-            --keychain_name fastlane_tmp_keychain \
-            --keychain_password "" \
+            --keychain_name "$KEYCHAIN_PATH" \
+            --keychain_password "$KEYCHAIN_PASS" \
             --team_id "$APPLE_TEAM_ID" \
             --api_key_path "$RUNNER_TEMP/asc/api_key.json" \
             --git_url "$MATCH_GIT_URL"
+
+          # Prevent macOS Sequoia codesign GUI authorization hang on headless runners.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
 
           xcodebuild \
             -workspace Runner.xcworkspace \
