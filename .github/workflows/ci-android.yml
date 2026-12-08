@@ -1,0 +1,111 @@
+name: CI Android
+
+on:
+  push:
+    branches: ["main", "agent/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    env:
+      NDK_VERSION: "27.2.12479018"
+      FLUTTER_VERSION: "3.50.2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Load pinned libghostty-vt and Zig versions
+        id: versions
+        run: |
+          source third_party/libghostty-vt/VERSION
+          echo "zig_version=$ZIG_VERSION" >> "$GITHUB_OUTPUT"
+          echo "vt_version=$LIBGHOSTTY_VT_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK and NDK r27
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK ${{ env.NDK_VERSION }}
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install pinned Zig ${{ steps.versions.outputs.zig_version }}
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ steps.versions.outputs.zig_version }}
+
+      - name: Install Rust toolchain and cargo-ndk
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked --version 4.1.2
+
+      - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - name: Build static libghostty-vt (linux + android)
+        run: |
+          ./scripts/build-libghostty-vt.sh linux
+          ./scripts/build-libghostty-vt.sh android
+
+      - name: Run Rust workspace unit tests
+        working-directory: rust
+        run: cargo test --workspace
+
+      - name: Cross-compile librawtty_core.so (arm64-v8a) and verify 16 KB alignment
+        run: |
+          cd rust
+          RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs build -p rawtty-core --release
+          cd ..
+          ./scripts/check-elf-16k.sh app/android/app/src/main/jniLibs/arm64-v8a/librawtty_core.so
+
+      - name: Decode google-services.json if configured
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "$GOOGLE_SERVICES_JSON_B64" | base64 -d > app/android/app/google-services.json
+          elif [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "::notice::GOOGLE_SERVICES_JSON_B64 secret not available on pull_request; building APK without google-services FCM config."
+          else
+            echo "ERROR: GOOGLE_SERVICES_JSON_B64 secret is required on ${{ github.event_name }} builds." >&2
+            exit 1
+          fi
+
+      - name: Flutter pub get, analyze, and test (generates android/local.properties before Gradle)
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Run Android Kotlin push-v1 crypto unit tests
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Build Android release APK (arm64-v8a) and verify 16 KB zipalign
+        run: |
+          cd app
+          flutter build apk --release --target-platform android-arm64
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 build/app/outputs/flutter-apk/app-release.apk >/dev/null
+          echo "PASS: app-release.apk passed 16 KB zipalign verification."
+
+      - name: Upload release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rawtty-android-arm64-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk

@@ -7,3 +7,24 @@ dist/
 *.log
 .env
 .env.*
+
+# Native / Rust / Zig / Flutter build outputs
+third_party/libghostty-vt/out/
+rust/target/
+app/build/
+app/.dart_tool/
+app/.flutter-plugins*
+app/android/app/google-services.json
+app/android/.gradle/
+app/android/local.properties
+app/android/app/src/main/jniLibs/
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/Flutter/ephemeral/
+app/ios/Frameworks/
+app/ios/RawttyPushCrypto/.build/
+relay-spike/.wrangler/
+relay-spike/node_modules/
+*.p8
+*.p12
+*.mobileprovision

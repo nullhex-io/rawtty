@@ -1,0 +1,218 @@
+name: CI iOS
+
+on:
+  push:
+    branches: ["main", "agent/**"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      upload_testflight:
+        description: "Upload signed IPA to TestFlight (requires Apple CI secrets)"
+        required: false
+        default: "false"
+
+jobs:
+  ios:
+    runs-on: macos-15
+    env:
+      FLUTTER_VERSION: "3.50.2"
+      APPLE_TEAM_ID: "6V5RB8BBLZ"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch verified official libghostty-vt XCFramework
+        run: ./scripts/build-libghostty-vt.sh ios
+
+      - name: Run pure-Swift RawttyPushCrypto tests (including push-v1.json vectors)
+        working-directory: app/ios/RawttyPushCrypto
+        run: swift test
+
+      - name: Setup Rust iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Build Rust rawtty-core staticlib for aarch64-apple-ios
+        working-directory: rust
+        run: cargo build -p rawtty-core --release --target aarch64-apple-ios
+
+      - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+
+      - name: Flutter pub get, analyze, and test
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Wire isolated NotificationServiceExtension into Runner.xcodeproj
+        run: |
+          gem install xcodeproj --no-document
+          ruby app/ios/scripts/wire_nse.rb
+
+      - name: Compute unique monotonic iOS build number
+        id: build_num
+        run: echo "num=$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))" >> "$GITHUB_OUTPUT"
+
+      - name: Generate Flutter iOS config and install CocoaPods (Runner only)
+        working-directory: app
+        run: |
+          flutter build ios --release --no-codesign --build-number=${{ steps.build_num.outputs.num }} --config-only
+          cd ios
+          pod install --repo-update
+
+      - name: Check whether Apple signing secrets are configured
+        id: signing
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_PRIVATE_KEY_B64" ] && [ -n "$MATCH_GIT_URL" ] && [ -n "$MATCH_PASSWORD" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Apple signing secrets not configured yet; running unsigned iphoneos build + NSE otool isolation gate."
+          fi
+
+      - name: Build unsigned iphoneos Runner + NSE (when signing secrets are absent)
+        if: steps.signing.outputs.enabled != 'true'
+        working-directory: app/ios
+        run: |
+          xcodebuild \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            FLUTTER_BUILD_NUMBER=${{ steps.build_num.outputs.num }} \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Build signed archive and export IPA (when signing secrets are configured)
+        if: steps.signing.outputs.enabled == 'true'
+        working-directory: app/ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+          MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+        run: |
+          gem install fastlane --no-document
+          mkdir -p "$RUNNER_TEMP/asc"
+          KEY_PATH="$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          echo "$ASC_PRIVATE_KEY_B64" | base64 -d > "$KEY_PATH"
+          cat > "$RUNNER_TEMP/asc/api_key.json" <<EOF
+          {
+            "key_id": "${ASC_KEY_ID}",
+            "issuer_id": "${ASC_ISSUER_ID}",
+            "key_filepath": "${KEY_PATH}",
+            "in_house": false
+          }
+          EOF
+          mkdir -p "$HOME/.ssh"
+          ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts"
+          IOS_SIGNING_STYLE=Manual ruby scripts/wire_nse.rb
+          fastlane run setup_ci
+          fastlane match appstore \
+            --readonly true \
+            --keychain_name fastlane_tmp_keychain \
+            --keychain_password "" \
+            --app_identifier "io.nullhex.rawtty,io.nullhex.rawtty.nse" \
+            --team_id "$APPLE_TEAM_ID" \
+            --api_key_path "$RUNNER_TEMP/asc/api_key.json" \
+            --git_url "$MATCH_GIT_URL"
+
+          xcodebuild \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -archivePath build/Runner.xcarchive \
+            FLUTTER_BUILD_NUMBER=${{ steps.build_num.outputs.num }} \
+            archive
+
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key>
+            <string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>io.nullhex.rawtty</key>
+              <string>match AppStore io.nullhex.rawtty</string>
+              <key>io.nullhex.rawtty.nse</key>
+              <string>match AppStore io.nullhex.rawtty.nse</string>
+            </dict>
+          </dict>
+          </plist>
+          EOF
+
+          xcodebuild \
+            -exportArchive \
+            -archivePath build/Runner.xcarchive \
+            -exportPath build/ipa \
+            -exportOptionsPlist build/ExportOptions.plist
+
+      - name: NSE binary isolation gate (otool -L + size < 5 MB)
+        working-directory: app/ios
+        run: |
+          NSE_BIN="$(find build -path '*NotificationServiceExtension.appex/NotificationServiceExtension' -type f | head -n 1)"
+          if [ -z "$NSE_BIN" ]; then
+            echo "ERROR: NotificationServiceExtension binary not found under app/ios/build" >&2
+            exit 1
+          fi
+          echo "Inspecting NSE binary: $NSE_BIN"
+          SIZE_BYTES="$(stat -f%z "$NSE_BIN")"
+          echo "NSE binary size: $SIZE_BYTES bytes"
+          if [ "$SIZE_BYTES" -ge 5242880 ]; then
+            echo "FAIL: NSE binary exceeds 5 MB cap ($SIZE_BYTES bytes)" >&2
+            exit 1
+          fi
+          OTOOL_OUT="$(otool -L "$NSE_BIN")"
+          echo "$OTOOL_OUT"
+          if echo "$OTOOL_OUT" | grep -iE 'Flutter|Dart|rawtty_core|ghostty'; then
+            echo "FAIL: NSE links forbidden Flutter/Dart/Rust/ghostty dependency!" >&2
+            exit 1
+          fi
+          # Check both archived binary and unstripped dSYM (if archived) for any statically linked Rust/ghostty symbols.
+          DSYM_BIN="$(find build -path '*NotificationServiceExtension.appex.dSYM/Contents/Resources/DWARF/NotificationServiceExtension' -type f | head -n 1 || true)"
+          NM_TARGET="${DSYM_BIN:-$NSE_BIN}"
+          NM_OUT="$(nm -a "$NM_TARGET")"
+          if echo "$NM_OUT" | grep -iE 'ghostty_|rawtty_core|frb_'; then
+            echo "FAIL: NSE contains forbidden Rust/ghostty symbols in $NM_TARGET!" >&2
+            exit 1
+          fi
+          echo "PASS: NSE binary is pure Swift (<5 MB, zero Flutter/Dart/Rust/ghostty linkage)."
+
+      - name: Upload to TestFlight internal track (explicit workflow_dispatch opt-in only)
+        if: steps.signing.outputs.enabled == 'true' && github.event_name == 'workflow_dispatch' && inputs.upload_testflight == 'true'
+        working-directory: app/ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          IPA_PATH="$(find build/ipa -name '*.ipa' | head -n 1)"
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          cp "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          xcrun altool --upload-app \
+            -f "$IPA_PATH" \
+            -t ios \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID"

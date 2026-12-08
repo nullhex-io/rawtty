@@ -1,0 +1,49 @@
+name: iOS Signing Bootstrap (One-Shot Fastlane Match)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  bootstrap:
+    runs-on: macos-15
+    env:
+      APPLE_TEAM_ID: "6V5RB8BBLZ"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Fastlane
+        run: gem install fastlane --no-document
+
+      - name: Bootstrap App Store distribution certificate and profiles into Match repo
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+          MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          KEY_PATH="$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          echo "$ASC_PRIVATE_KEY_B64" | base64 -d > "$KEY_PATH"
+          cat > "$RUNNER_TEMP/asc/api_key.json" <<EOF
+          {
+            "key_id": "${ASC_KEY_ID}",
+            "issuer_id": "${ASC_ISSUER_ID}",
+            "key_filepath": "${KEY_PATH}",
+            "in_house": false
+          }
+          EOF
+
+          mkdir -p "$HOME/.ssh"
+          ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts"
+          fastlane run setup_ci
+          fastlane match appstore \
+            --readonly false \
+            --keychain_name fastlane_tmp_keychain \
+            --keychain_password "" \
+            --app_identifier "io.nullhex.rawtty,io.nullhex.rawtty.nse" \
+            --team_id "$APPLE_TEAM_ID" \
+            --api_key_path "$RUNNER_TEMP/asc/api_key.json" \
+            --git_url "$MATCH_GIT_URL"

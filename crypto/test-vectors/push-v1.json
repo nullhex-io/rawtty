@@ -1,0 +1,49 @@
+{
+  "protocol": "rawtty-push-v1",
+  "vectors": [
+    {
+      "name": "valid_blocked_ascii",
+      "device_id": "dev-iphone-duo-01",
+      "device_private_key_b64": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+      "device_public_key_b64": "eaYx7t4b-cmPEgMs3q3Q56B5OY_HhriMyEbsia-FpRo",
+      "ephemeral_private_key_b64": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+      "nonce_b64": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3",
+      "ciphertext_b64": "AdieO615Q32-2fhDQYME9GD_Bcf-gf5KlXeoBMuTZ_9moKGio6SlpqeoqaqrrK2ur7CxsrO0tba3U5xsjkjrSncyp3emP19to4ivLKw85L-qlRhX4ZohoCA6bMCJ_0VIZxBdH3QWQBUZnXb18NGLKZ_HABOgVeRPBKUR4wEGdqTS1vkis7fHYODIIsK8n1QCcxKr-i1Hch2FjrkuoAvuHXHA808PNn92JKcfchXFE4lV1zl1jUtc",
+      "expect_ok": true,
+      "expected_plaintext_json": "{\"v\":1,\"terminal_id\":\"t7\",\"title\":\"rawtty\",\"body\":\"Claude Code is Blocked\",\"status\":\"blocked\",\"ts\":1765200000}"
+    },
+    {
+      "name": "valid_done_utf8",
+      "device_id": "dev-honor-v6-02",
+      "device_private_key_b64": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+      "device_public_key_b64": "eaYx7t4b-cmPEgMs3q3Q56B5OY_HhriMyEbsia-FpRo",
+      "ephemeral_private_key_b64": "d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3c",
+      "nonce_b64": "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMz",
+      "ciphertext_b64": "ARz1eaukWhC6HR7wbZH8oqqe0KEVBRVlMVVAXQsYy5pnMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzGC4eULqVtoD1XVjVUq5WATcWMifbXw7Q8PhupgxgFzxwSP4AmP8NBQj1EnXDvUDqYvbgz4HMrz17oRv6KcD6N2hMH4VMchj5qR3-rFX1JVIpj0BMI9WqpLkBIbAfkFFte7DLgGTmozI2vxeVpcmd97kRR0Gh9xe1LoSiBiMOEqXmWmJ9DpQ",
+      "expect_ok": true,
+      "expected_plaintext_json": "{\"v\":1,\"terminal_id\":\"dex/t12\",\"title\":\"rawtty\",\"body\":\"Build finished ✓ 日本語\",\"status\":\"done\",\"ts\":1765200123}"
+    },
+    {
+      "name": "invalid_tampered_tag",
+      "device_id": "dev-iphone-duo-01",
+      "device_private_key_b64": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+      "device_public_key_b64": "eaYx7t4b-cmPEgMs3q3Q56B5OY_HhriMyEbsia-FpRo",
+      "ephemeral_private_key_b64": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+      "nonce_b64": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3",
+      "ciphertext_b64": "AdieO615Q32-2fhDQYME9GD_Bcf-gf5KlXeoBMuTZ_9moKGio6SlpqeoqaqrrK2ur7CxsrO0tba3U5xsjkjrSncyp3emP19to4ivLKw85L-qlRhX4ZohoCA6bMCJ_0VIZxBdH3QWQBUZnXb18NGLKZ_HABOgVeRPBKUR4wEGdqTS1vkis7fHYODIIsK8n1QCcxKr-i1Hch2FjrkuoAvuHXHA808PNn92JKcfchXFE4lV1zl1jUtd",
+      "expect_ok": false,
+      "expected_plaintext_json": null
+    },
+    {
+      "name": "invalid_wrong_device_id_aad",
+      "device_id": "dev-wrong-device",
+      "device_private_key_b64": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+      "device_public_key_b64": "eaYx7t4b-cmPEgMs3q3Q56B5OY_HhriMyEbsia-FpRo",
+      "ephemeral_private_key_b64": "EBESExQVFhcYGRobHB0eHyAhIiMkJSYnKCkqKywtLi8",
+      "nonce_b64": "oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3",
+      "ciphertext_b64": "AdieO615Q32-2fhDQYME9GD_Bcf-gf5KlXeoBMuTZ_9moKGio6SlpqeoqaqrrK2ur7CxsrO0tba3U5xsjkjrSncyp3emP19to4ivLKw85L-qlRhX4ZohoCA6bMCJ_0VIZxBdH3QWQBUZnXb18NGLKZ_HABOgVeRPBKUR4wEGdqTS1vkis7fHYODIIsK8n1QCcxKr-i1Hch2FjrkuoAvuHXHA808PNn92JKcfchXFE4lV1zl1jUtc",
+      "expect_ok": false,
+      "expected_plaintext_json": null
+    }
+  ]
+}
