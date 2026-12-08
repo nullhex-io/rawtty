@@ -124,11 +124,10 @@ jobs:
           ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts"
           IOS_SIGNING_STYLE=Manual ruby scripts/wire_nse.rb
           fastlane run setup_ci
-          fastlane match appstore \
+          MATCH_APP_IDENTIFIER="io.nullhex.rawtty,io.nullhex.rawtty.nse" fastlane match appstore \
             --readonly true \
             --keychain_name fastlane_tmp_keychain \
             --keychain_password "" \
-            --app_identifier "io.nullhex.rawtty,io.nullhex.rawtty.nse" \
             --team_id "$APPLE_TEAM_ID" \
             --api_key_path "$RUNNER_TEMP/asc/api_key.json" \
             --git_url "$MATCH_GIT_URL"
