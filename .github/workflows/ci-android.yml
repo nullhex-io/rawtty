@@ -56,7 +56,15 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
 
+      - name: Cache built libghostty-vt archives (linux + android)
+        id: cache_vt
+        uses: actions/cache@v4
+        with:
+          path: third_party/libghostty-vt/out
+          key: libghostty-vt-linux-android-${{ hashFiles('third_party/libghostty-vt/VERSION', 'scripts/build-libghostty-vt.sh') }}
+
       - name: Build static libghostty-vt (linux + android)
+        if: steps.cache_vt.outputs.cache-hit != 'true'
         run: |
           ./scripts/build-libghostty-vt.sh linux
           ./scripts/build-libghostty-vt.sh android
@@ -93,16 +101,16 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: Run Android Kotlin push-v1 crypto unit tests
-        working-directory: app/android
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
-
       - name: Build Android release APK (arm64-v8a) and verify 16 KB zipalign
         run: |
           cd app
           flutter build apk --release --target-platform android-arm64
           "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 build/app/outputs/flutter-apk/app-release.apk >/dev/null
           echo "PASS: app-release.apk passed 16 KB zipalign verification."
+
+      - name: Run Android Kotlin push-v1 crypto unit tests
+        working-directory: app/android
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
