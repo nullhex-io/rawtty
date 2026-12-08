@@ -25,6 +25,7 @@ raise 'Runner target not found in Runner.xcodeproj' unless runner_target
 # 1. Configure Runner target settings + static native libraries (Runner ONLY, never NSE).
 runner_ldflags = [
   '$(inherited)',
+  '-Wl,-export_dynamic',
   '-force_load',
   '$(PROJECT_DIR)/../../rust/target/aarch64-apple-ios/release/librawtty_core.a',
   '$(PROJECT_DIR)/../../third_party/libghostty-vt/out/ios/ghostty-vt.xcframework/ios-arm64/libghostty-vt-fat.a',
@@ -40,7 +41,8 @@ runner_target.build_configurations.each do |config|
   bs['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
   bs['IPHONEOS_DEPLOYMENT_TARGET'] = DEPLOYMENT_TARGET
   bs['SWIFT_VERSION'] = '5.0'
-  # Preserve global C/FRB symbols in Release/Archive builds for Dart DynamicLibrary.process().
+  # Preserve and export global C/FRB symbols in Release/Archive builds for Dart DynamicLibrary.process().
+  bs['DEAD_CODE_STRIPPING'] = 'NO'
   bs['STRIP_STYLE'] = 'non-global'
   # Only link device static libs for iphoneos builds; simulator uses separate slice if ever built.
   bs['OTHER_LDFLAGS[sdk=iphoneos*]'] = runner_ldflags

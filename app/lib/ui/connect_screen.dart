@@ -309,6 +309,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
           const SizedBox(height: 12),
           TextField(
             controller: _routesCtrl,
+            autocorrect: false,
+            enableSuggestions: false,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
             decoration: const InputDecoration(
               labelText: 'SSH Routes (LAN, Tailscale comma-separated)',
@@ -322,6 +326,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
               Expanded(
                 child: TextField(
                   controller: _userCtrl,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                   decoration: const InputDecoration(
                     labelText: 'SSH Username',
@@ -334,6 +340,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
               Expanded(
                 child: TextField(
                   controller: _hostKeyCtrl,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                   decoration: const InputDecoration(
                     labelText: 'Host Key SHA256 (optional)',
@@ -347,6 +355,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
           const SizedBox(height: 8),
           TextField(
             controller: _keyCtrl,
+            autocorrect: false,
+            enableSuggestions: false,
+            smartDashesType: SmartDashesType.disabled,
+            smartQuotesType: SmartQuotesType.disabled,
             minLines: 2,
             maxLines: 4,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
@@ -373,6 +385,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                 width: 110,
                 child: TextField(
                   controller: _directTermCtrl,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                   decoration: const InputDecoration(
                     hintText: 't7',

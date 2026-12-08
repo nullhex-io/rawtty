@@ -112,6 +112,8 @@ class _PushDebugDrawerState extends State<PushDebugDrawer> {
                 const Divider(height: 20, color: Color(0xFF262E3B)),
                 TextField(
                   controller: _relayCtrl,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(fontSize: 12, color: Colors.white),
                   decoration: const InputDecoration(
                     labelText: 'Relay URL (https://rawtty-push-spike.<subd>.workers.dev)',
@@ -123,6 +125,8 @@ class _PushDebugDrawerState extends State<PushDebugDrawer> {
                 TextField(
                   controller: _tokenCtrl,
                   obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
                   style: const TextStyle(fontSize: 12, color: Colors.white),
                   decoration: const InputDecoration(
                     labelText: 'Seal Bearer Token (Worker secret)',

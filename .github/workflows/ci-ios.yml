@@ -13,7 +13,7 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 20
     env:
       FLUTTER_VERSION: "3.50.2"
@@ -21,13 +21,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Xcode 26+ SDK for App Store Connect compliance
+      - name: Select Xcode 27+ SDK for iPhone Duo native resolution and ASC compliance
         run: |
           ls -d /Applications/Xcode*.app
-          XCODE_APP="$(ls -d /Applications/Xcode_2[67]*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)"
+          XCODE_APP="$(ls -d /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | grep -viE 'beta|rc' | sort -V | tail -n 1)"
+          if [ -z "$XCODE_APP" ]; then
+            echo "FAIL: No stable (non-beta/non-rc) Xcode installation found" >&2
+            exit 1
+          fi
           echo "Selecting Xcode: $XCODE_APP"
           sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
-          xcodebuild -version
+          XCODE_VER="$(xcodebuild -version)"
+          echo "$XCODE_VER"
+          echo "$XCODE_VER" | awk '/^Xcode/{if ($2+0 < 27) exit 1; ok=1} END{if (!ok) exit 1}'
           xcodebuild -showsdks | grep iphoneos
 
       - name: Fetch verified official libghostty-vt XCFramework
@@ -44,6 +50,8 @@ jobs:
 
       - name: Build Rust rawtty-core staticlib for aarch64-apple-ios
         working-directory: rust
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         run: cargo build -p rawtty-core --release --target aarch64-apple-ios
 
       - name: Setup Flutter ${{ env.FLUTTER_VERSION }}
@@ -222,6 +230,44 @@ jobs:
             exit 1
           fi
           echo "PASS: NSE binary is pure Swift (<5 MB, zero Flutter/Dart/Rust/ghostty linkage)."
+
+      - name: Runner FFI export gate (verify FRB symbols survive archive + IPA export)
+        working-directory: app/ios
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+        run: |
+          if [ "$SIGNING_ENABLED" = "true" ]; then
+            IPA_PATH="$(find build/ipa -maxdepth 2 -name '*.ipa' -type f | head -n 1 || true)"
+            if [ -z "$IPA_PATH" ]; then
+              echo "FAIL: Signing was enabled but no exported IPA was found under app/ios/build/ipa" >&2
+              exit 1
+            fi
+            TMP_RUNNER="$RUNNER_TEMP/Runner_ipa_check"
+            unzip -p "$IPA_PATH" "Payload/Runner.app/Runner" > "$TMP_RUNNER"
+            RUNNER_BIN="$TMP_RUNNER"
+            CHECK_LABEL="exported IPA ($IPA_PATH)"
+          else
+            RUNNER_BIN="build/DerivedData/Build/Products/Release-iphoneos/Runner.app/Runner"
+            CHECK_LABEL="unsigned Runner build ($RUNNER_BIN)"
+          fi
+          if [ ! -s "$RUNNER_BIN" ]; then
+            echo "FAIL: Runner binary not found at $RUNNER_BIN for FFI export verification" >&2
+            exit 1
+          fi
+          echo "Inspecting $CHECK_LABEL"
+          EXPORTS="$(xcrun dyld_info -exports "$RUNNER_BIN")"
+          REQUIRED_SYMS="$(nm -gU ../../rust/target/aarch64-apple-ios/release/librawtty_core.a 2>/dev/null | awk 'NF>=2 && $(NF-1)=="T" && $NF ~ /^_frb_/{print $NF}' | sort -u)"
+          if [ -z "$REQUIRED_SYMS" ]; then
+            echo "FAIL: Could not extract exported _frb_* symbols from librawtty_core.a" >&2
+            exit 1
+          fi
+          for sym in _frb_get_rust_content_hash _frb_init_frb_dart_api_dl _frb_pde_ffi_dispatcher_primary _frb_pde_ffi_dispatcher_sync $REQUIRED_SYMS; do
+            if ! printf '%s\n' "$EXPORTS" | grep -Eq "[[:space:]]${sym}([[:space:]]|$)"; then
+              echo "FAIL: $CHECK_LABEL is missing exported FFI symbol $sym (DynamicLibrary.process() would fail at runtime)" >&2
+              exit 1
+            fi
+          done
+          echo "PASS: $CHECK_LABEL exports all required flutter_rust_bridge FFI symbols."
 
       - name: Upload to TestFlight internal track (explicit workflow_dispatch opt-in only)
         if: steps.signing.outputs.enabled == 'true' && github.event_name == 'workflow_dispatch' && inputs.upload_testflight == 'true'
