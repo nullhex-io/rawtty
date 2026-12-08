@@ -13,13 +13,22 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 20
     env:
       FLUTTER_VERSION: "3.50.2"
       APPLE_TEAM_ID: "6V5RB8BBLZ"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Select Xcode 26+ SDK for App Store Connect compliance
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE_APP="$(ls -d /Applications/Xcode_2[67]*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1)"
+          echo "Selecting Xcode: $XCODE_APP"
+          sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          xcodebuild -version
+          xcodebuild -showsdks | grep iphoneos
 
       - name: Fetch verified official libghostty-vt XCFramework
         run: ./scripts/build-libghostty-vt.sh ios
