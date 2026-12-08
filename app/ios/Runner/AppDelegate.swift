@@ -5,7 +5,7 @@ import UIKit
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, UNUserNotificationCenterDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private static let channelName = "io.nullhex.rawtty/push"
   private static let keychainService = "io.nullhex.rawtty.push"
   private static let privKeyAccount = "device_x25519_privkey"
@@ -89,7 +89,7 @@ import UserNotifications
     return super.application(app, open: url, options: options)
   }
 
-  func userNotificationCenter(
+  override func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
@@ -97,7 +97,7 @@ import UserNotifications
     completionHandler([.banner, .sound, .list])
   }
 
-  func userNotificationCenter(
+  override func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
