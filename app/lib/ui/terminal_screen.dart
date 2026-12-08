@@ -218,10 +218,9 @@ class _TerminalScreenState extends State<TerminalScreen>
                 listenable: _viewModel,
                 builder: (context, _) {
                   final pStatus = _viewModel.programStatus;
-                  final displayName =
-                      widget.terminalLabel?.isNotEmpty == true
-                          ? '${widget.terminalId} (${widget.terminalLabel})'
-                          : widget.terminalId;
+                  final displayName = widget.terminalLabel?.isNotEmpty == true
+                      ? '${widget.terminalId} (${widget.terminalLabel})'
+                      : widget.terminalId;
                   return Container(
                     height: 24,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -380,78 +379,86 @@ class _TerminalScreenState extends State<TerminalScreen>
                 ),
               ),
 
-              // 1-row compact 34dp keybar
+              // 1-row compact 34dp keybar (full-bleed, clears home indicator only when keyboard is closed)
               Container(
-                height: 34,
+                width: double.infinity,
                 color: const Color(0xFF151922),
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _KeyBtn(
-                        label: 'Esc',
-                        onTap: () =>
-                            _input.sendSpecialKey(TerminalSpecialKey.escape),
-                      ),
-                      _KeyBtn(
-                        label: 'Tab',
-                        onTap: () =>
-                            _input.sendSpecialKey(TerminalSpecialKey.tab),
-                      ),
-                      _KeyBtn(
-                        label: 'Ctrl',
-                        active: _input.ctrlActive,
-                        onTap: _input.toggleStickyCtrl,
-                      ),
-                      _KeyBtn(
-                        label: '←',
-                        onTap: () =>
-                            _input.sendSpecialKey(TerminalSpecialKey.left),
-                      ),
-                      _KeyBtn(
-                        label: '↓',
-                        onTap: () =>
-                            _input.sendSpecialKey(TerminalSpecialKey.down),
-                      ),
-                      _KeyBtn(
-                        label: '↑',
-                        onTap: () =>
-                            _input.sendSpecialKey(TerminalSpecialKey.up),
-                      ),
-                      _KeyBtn(
-                        label: '→',
-                        onTap: () =>
-                            _input.sendSpecialKey(TerminalSpecialKey.right),
-                      ),
-                      _KeyBtn(
-                        label: '^C',
-                        danger: true,
-                        onTap: () {
-                          // Send channel-0 terminal.interrupt so heavy PTY bursts never delay stop.
-                          if (_started &&
-                              _viewModel.connectionState == 'connected') {
-                            _fireAndForget(
-                              RawttyBridge.sendInterrupt(_sessionId),
-                            );
-                          }
-                        },
-                      ),
-                      _KeyBtn(
-                        label: 'Paste',
-                        onTap: _pasteFromClipboard,
-                      ),
-                      _KeyBtn(
-                        label: _input.isAttached ? 'KB▼' : 'KB▲',
-                        onTap: () {
-                          if (_input.isAttached) {
-                            _input.hideKeyboard();
-                          } else {
-                            _input.showKeyboard();
-                          }
-                        },
-                      ),
-                    ],
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.viewInsetsOf(context).bottom > 0
+                      ? 0
+                      : MediaQuery.paddingOf(context).bottom,
+                ),
+                child: Container(
+                  height: 34,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 3,
+                  ),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _KeyBtn(
+                          label: 'Esc',
+                          onTap: () =>
+                              _input.sendSpecialKey(TerminalSpecialKey.escape),
+                        ),
+                        _KeyBtn(
+                          label: 'Tab',
+                          onTap: () =>
+                              _input.sendSpecialKey(TerminalSpecialKey.tab),
+                        ),
+                        _KeyBtn(
+                          label: 'Ctrl',
+                          active: _input.ctrlActive,
+                          onTap: _input.toggleStickyCtrl,
+                        ),
+                        _KeyBtn(
+                          label: '←',
+                          onTap: () =>
+                              _input.sendSpecialKey(TerminalSpecialKey.left),
+                        ),
+                        _KeyBtn(
+                          label: '↓',
+                          onTap: () =>
+                              _input.sendSpecialKey(TerminalSpecialKey.down),
+                        ),
+                        _KeyBtn(
+                          label: '↑',
+                          onTap: () =>
+                              _input.sendSpecialKey(TerminalSpecialKey.up),
+                        ),
+                        _KeyBtn(
+                          label: '→',
+                          onTap: () =>
+                              _input.sendSpecialKey(TerminalSpecialKey.right),
+                        ),
+                        _KeyBtn(
+                          label: '^C',
+                          danger: true,
+                          onTap: () {
+                            // Send channel-0 terminal.interrupt so heavy PTY bursts never delay stop.
+                            if (_started &&
+                                _viewModel.connectionState == 'connected') {
+                              _fireAndForget(
+                                RawttyBridge.sendInterrupt(_sessionId),
+                              );
+                            }
+                          },
+                        ),
+                        _KeyBtn(label: 'Paste', onTap: _pasteFromClipboard),
+                        _KeyBtn(
+                          label: _input.isAttached ? 'KB▼' : 'KB▲',
+                          onTap: () {
+                            if (_input.isAttached) {
+                              _input.hideKeyboard();
+                            } else {
+                              _input.showKeyboard();
+                            }
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -481,8 +488,8 @@ class _KeyBtn extends StatelessWidget {
     final bg = active
         ? const Color(0xFF2563EB)
         : danger
-            ? const Color(0xFF7F1D1D)
-            : const Color(0xFF232936);
+        ? const Color(0xFF7F1D1D)
+        : const Color(0xFF232936);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Material(

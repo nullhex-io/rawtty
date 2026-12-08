@@ -256,12 +256,12 @@ jobs:
           fi
           echo "Inspecting $CHECK_LABEL"
           EXPORTS="$(xcrun dyld_info -exports "$RUNNER_BIN")"
-          REQUIRED_SYMS="$(nm -gU ../../rust/target/aarch64-apple-ios/release/librawtty_core.a 2>/dev/null | awk 'NF>=2 && $(NF-1)=="T" && $NF ~ /^_frb_/{print $NF}' | sort -u)"
+          REQUIRED_SYMS="$(nm -gU ../../rust/target/aarch64-apple-ios/release/librawtty_core.a 2>/dev/null | awk 'NF>=2 && $(NF-1)=="T" && ($NF ~ /^_frb_/ || $NF ~ /^_free_zero_copy_buffer_/ || $NF == "_store_dart_post_cobject"){print $NF}' | sort -u)"
           if [ -z "$REQUIRED_SYMS" ]; then
-            echo "FAIL: Could not extract exported _frb_* symbols from librawtty_core.a" >&2
+            echo "FAIL: Could not extract exported FRB FFI symbols from librawtty_core.a" >&2
             exit 1
           fi
-          for sym in _frb_get_rust_content_hash _frb_init_frb_dart_api_dl _frb_pde_ffi_dispatcher_primary _frb_pde_ffi_dispatcher_sync $REQUIRED_SYMS; do
+          for sym in _frb_get_rust_content_hash _frb_init_frb_dart_api_dl _frb_pde_ffi_dispatcher_primary _frb_pde_ffi_dispatcher_sync _store_dart_post_cobject $REQUIRED_SYMS; do
             if ! printf '%s\n' "$EXPORTS" | grep -Eq "[[:space:]]${sym}([[:space:]]|$)"; then
               echo "FAIL: $CHECK_LABEL is missing exported FFI symbol $sym (DynamicLibrary.process() would fail at runtime)" >&2
               exit 1

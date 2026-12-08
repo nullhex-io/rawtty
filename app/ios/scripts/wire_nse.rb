@@ -23,10 +23,41 @@ runner_target = project.targets.find { |t| t.name == 'Runner' }
 raise 'Runner target not found in Runner.xcodeproj' unless runner_target
 
 # 1. Configure Runner target settings + static native libraries (Runner ONLY, never NSE).
+# Force-undefined (-u) each flutter_rust_bridge C FFI entrypoint instead of -force_load so ld
+# extracts only the referenced Rust/FRB + libghostty-vt objects (avoiding unused compiler_builtins
+# colliding with Zig's compiler_rt.o) while -export_dynamic preserves and exports them for dlsym.
+frb_ffi_symbols = %w[
+  _frb_create_shutdown_callback
+  _frb_dart_fn_deliver_output
+  _frb_dart_opaque_dart2rust_encode
+  _frb_dart_opaque_drop_thread_box_persistent_handle
+  _frb_dart_opaque_rust2dart_decode
+  _frb_free_wire_sync_rust2dart_dco
+  _frb_free_wire_sync_rust2dart_sse
+  _frb_get_rust_content_hash
+  _frb_init_frb_dart_api_dl
+  _frb_pde_ffi_dispatcher_primary
+  _frb_pde_ffi_dispatcher_sync
+  _frb_rust_vec_u8_free
+  _frb_rust_vec_u8_new
+  _frb_rust_vec_u8_resize
+  _free_zero_copy_buffer_f32
+  _free_zero_copy_buffer_f64
+  _free_zero_copy_buffer_i8
+  _free_zero_copy_buffer_i16
+  _free_zero_copy_buffer_i32
+  _free_zero_copy_buffer_i64
+  _free_zero_copy_buffer_u8
+  _free_zero_copy_buffer_u16
+  _free_zero_copy_buffer_u32
+  _free_zero_copy_buffer_u64
+  _store_dart_post_cobject
+].freeze
+
 runner_ldflags = [
   '$(inherited)',
   '-Wl,-export_dynamic',
-  '-force_load',
+  *frb_ffi_symbols.map { |sym| "-Wl,-u,#{sym}" },
   '$(PROJECT_DIR)/../../rust/target/aarch64-apple-ios/release/librawtty_core.a',
   '$(PROJECT_DIR)/../../third_party/libghostty-vt/out/ios/ghostty-vt.xcframework/ios-arm64/libghostty-vt-fat.a',
   '-lc++',
@@ -41,8 +72,8 @@ runner_target.build_configurations.each do |config|
   bs['CODE_SIGN_ENTITLEMENTS'] = 'Runner/Runner.entitlements'
   bs['IPHONEOS_DEPLOYMENT_TARGET'] = DEPLOYMENT_TARGET
   bs['SWIFT_VERSION'] = '5.0'
-  # Preserve and export global C/FRB symbols in Release/Archive builds for Dart DynamicLibrary.process().
-  bs['DEAD_CODE_STRIPPING'] = 'NO'
+  # Preserve global C/FRB symbols in Release/Archive builds for Dart DynamicLibrary.process().
+  bs.delete('DEAD_CODE_STRIPPING')
   bs['STRIP_STYLE'] = 'non-global'
   # Only link device static libs for iphoneos builds; simulator uses separate slice if ever built.
   bs['OTHER_LDFLAGS[sdk=iphoneos*]'] = runner_ldflags

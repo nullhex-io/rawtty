@@ -44,7 +44,13 @@ fn main() {
     };
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
-    println!("cargo:rustc-link-lib=static={lib_name}");
+    if target.contains("apple") {
+        // Do not bundle libghostty-vt-fat.a objects (including Zig's compiler_rt.o) into librawtty_core.a;
+        // Xcode links libghostty-vt-fat.a directly after librawtty_core.a on the Runner target.
+        println!("cargo:rustc-link-lib=static:-bundle={lib_name}");
+    } else {
+        println!("cargo:rustc-link-lib=static={lib_name}");
+    }
     println!("cargo:rerun-if-changed={}", archive.display());
 
     // Highway / simdutf in SIMD-enabled Linux/macOS static builds may reference C++ runtime symbols.
