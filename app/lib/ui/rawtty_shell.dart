@@ -46,6 +46,8 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
   final GlobalKey _sessionPaneKey = GlobalKey(debugLabel: 'hoisted_session_pane');
 
   bool _wasWideSplit = false;
+  bool _drawerOpen = false;
+  bool _sidebarCollapsed = false;
   double? _draggingSidebarWidth;
   String? _lastSyncedPushKey;
 
@@ -164,6 +166,16 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     _scaffoldKey.currentState?.openDrawer();
   }
 
+  void _toggleSessionsDrawer() {
+    final st = _scaffoldKey.currentState;
+    if (st == null) return;
+    if (st.isDrawerOpen) {
+      st.closeDrawer();
+    } else {
+      st.openDrawer();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final traits = LayoutTraits.fromContext(
@@ -192,8 +204,10 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
           child: SessionPane(
             store: widget.store,
             controller: widget.controller,
-            showDrawerButton: !traits.isWideSplit,
-            onOpenDrawer: _openSessionsDrawer,
+            showDrawerButton: !traits.isWideSplit || _sidebarCollapsed,
+            onOpenDrawer: traits.isWideSplit
+                ? () => setState(() => _sidebarCollapsed = false)
+                : _openSessionsDrawer,
             onOpenRepairHost: () =>
                 _openManualHost(widget.controller.activeHost),
           ),
@@ -224,7 +238,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
             onPushDrawer: _openPushDrawer,
             warning: widget.store.loadWarning,
           );
-        } else if (traits.isWideSplit) {
+        } else if (traits.isWideSplit && !_sidebarCollapsed) {
           mainArea = Row(
             children: [
               SizedBox(
@@ -285,6 +299,11 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
               key: _scaffoldKey,
               backgroundColor: const Color(0xFF0C0E12),
               resizeToAvoidBottomInset: true,
+              onDrawerChanged: (open) {
+                if (_drawerOpen != open) {
+                  setState(() => _drawerOpen = open);
+                }
+              },
               drawer: traits.isWideSplit
                   ? null
                   : Drawer(
@@ -332,16 +351,22 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            // Folded iPhone Duo Right Quick Rail strictly inside the unused right strip
-            // BELOW the Wi-Fi/battery indicator and ABOVE the keyboard.
+            // iPhone Duo Quick Rail in the unused OS status strip:
+            // - Folded cover & unfolded horizontal: vertical rail below Wi-Fi/battery & above keyboard.
+            // - Unfolded vertical: horizontal rail in the empty top-left strip beside clock/Island.
             if (hasHosts && traits.hasDuoRail)
               Positioned.fromRect(
                 rect: traits.duoRailRect!,
                 child: _DuoQuickRail(
+                  axis: traits.duoRailAxis!,
                   maxSlots: traits.duoRailMaxSlots,
+                  isWideSplit: traits.isWideSplit,
                   attentionCount: widget.controller.totalAttentionCount,
+                  isTabsActive: traits.isWideSplit ? !_sidebarCollapsed : _drawerOpen,
                   isChatMode: widget.store.prefs.viewMode == SessionViewMode.chat,
-                  onOpenSessions: _openSessionsDrawer,
+                  onToggleSessions: traits.isWideSplit
+                      ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)
+                      : _toggleSessionsDrawer,
                   onToggleViewMode: () {
                     final next =
                         widget.store.prefs.viewMode == SessionViewMode.chat
@@ -350,6 +375,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                     widget.store.updatePrefs((p) => p.copyWith(viewMode: next));
                   },
                   onSendEsc: () => widget.controller.sendRawBytes(const [0x1b]),
+                  onSendTab: () => widget.controller.sendRawBytes(const [0x09]),
                   onLongPressInterrupt: () {
                     HapticFeedback.mediumImpact();
                     unawaited(widget.controller.interruptActiveTerminal());
@@ -363,58 +389,80 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
   }
 }
 
-/// Thumb-reachable vertical rail placed strictly inside the folded iPhone Duo's unused
-/// right-edge strip below the Wi-Fi/battery indicator and above the keyboard.
+/// Thumb-reachable rail placed strictly inside the unused iPhone Duo status strip:
+/// - Vertical rail (folded cover & unfolded horizontal) below Wi-Fi/battery & above keyboard.
+/// - Horizontal rail (unfolded vertical) in the empty top-left strip beside clock/Dynamic Island.
 ///
 /// All controls are non-focusable (`canRequestFocus: false`) so tapping them never drops
 /// the terminal's soft keyboard, and `^C` requires a deliberate long-press + haptic.
 class _DuoQuickRail extends StatelessWidget {
   const _DuoQuickRail({
+    required this.axis,
     required this.maxSlots,
+    required this.isWideSplit,
     required this.attentionCount,
+    required this.isTabsActive,
     required this.isChatMode,
-    required this.onOpenSessions,
+    required this.onToggleSessions,
     required this.onToggleViewMode,
     required this.onSendEsc,
+    required this.onSendTab,
     required this.onLongPressInterrupt,
   });
 
+  final DuoRailAxis axis;
   final int maxSlots;
+  final bool isWideSplit;
   final int attentionCount;
+  final bool isTabsActive;
   final bool isChatMode;
-  final VoidCallback onOpenSessions;
+  final VoidCallback onToggleSessions;
   final VoidCallback onToggleViewMode;
   final VoidCallback onSendEsc;
+  final VoidCallback onSendTab;
   final VoidCallback onLongPressInterrupt;
 
   @override
   Widget build(BuildContext context) {
+    final isHorizontal = axis == DuoRailAxis.horizontalTop;
     final items = <Widget>[
-      // Slot 1: Sessions drawer + attention badge
+      // Slot 1: Tabs drawer toggle (folded) OR Sidebar collapse/expand toggle (unfolded)
       _DuoRailButton(
-        icon: Icons.layers_outlined,
-        label: 'Tabs',
+        icon: isWideSplit ? Icons.view_sidebar_outlined : Icons.layers_outlined,
+        label: isWideSplit ? 'Sidebar' : 'Tabs',
+        active: isTabsActive,
         badgeCount: attentionCount,
-        onTap: onOpenSessions,
+        compactHorizontal: isHorizontal,
+        onTap: onToggleSessions,
       ),
       if (maxSlots >= 2)
         _DuoRailButton(
           icon: isChatMode ? Icons.terminal : Icons.chat_bubble_outline,
           label: isChatMode ? 'VT' : 'Chat',
           active: isChatMode,
+          compactHorizontal: isHorizontal,
           onTap: onToggleViewMode,
         ),
       if (maxSlots >= 3)
         _DuoRailButton(
           icon: Icons.keyboard_return,
           label: 'Esc',
+          compactHorizontal: isHorizontal,
           onTap: onSendEsc,
+        ),
+      if (maxSlots >= 5)
+        _DuoRailButton(
+          icon: Icons.keyboard_tab,
+          label: 'Tab',
+          compactHorizontal: isHorizontal,
+          onTap: onSendTab,
         ),
       if (maxSlots >= 4)
         _DuoRailButton(
           icon: Icons.stop_circle_outlined,
           label: 'Hold ^C',
           danger: true,
+          compactHorizontal: isHorizontal,
           onLongPress: onLongPressInterrupt,
         ),
     ];
@@ -424,15 +472,28 @@ class _DuoQuickRail extends StatelessWidget {
       skipTraversal: true,
       child: Material(
         color: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            for (final w in items) ...[
-              w,
-              const SizedBox(height: 6),
-            ],
-          ],
-        ),
+        child: isHorizontal
+            ? Align(
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (int i = 0; i < items.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 6),
+                      items[i],
+                    ],
+                  ],
+                ),
+              )
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  for (final w in items) ...[
+                    w,
+                    const SizedBox(height: 6),
+                  ],
+                ],
+              ),
       ),
     );
   }
@@ -445,6 +506,7 @@ class _DuoRailButton extends StatelessWidget {
     this.badgeCount = 0,
     this.active = false,
     this.danger = false,
+    this.compactHorizontal = false,
     this.onTap,
     this.onLongPress,
   });
@@ -454,6 +516,7 @@ class _DuoRailButton extends StatelessWidget {
   final int badgeCount;
   final bool active;
   final bool danger;
+  final bool compactHorizontal;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
@@ -478,8 +541,8 @@ class _DuoRailButton extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: Container(
-          width: 64,
-          height: 44,
+          width: compactHorizontal ? 68 : 64,
+          height: compactHorizontal ? 46 : 44,
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(11),

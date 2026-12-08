@@ -360,6 +360,27 @@ void main() {
         seenTurn: 2,
         statusMs: 5000,
       ),
+      // Historical reported=true shell with null status and python3 foreground -> Terminal, NOT Agent.
+      _term(
+        address: 't6',
+        name: 'stones-world',
+        reported: true,
+        statusState: null,
+        foregroundName: 'python3',
+        turn: 2,
+        seenTurn: 0,
+        createdMs: 1200,
+      ),
+      // Finished exited agent -> excluded from live Agents/Terms/All counts.
+      _term(
+        address: 't7',
+        name: 'old-agent',
+        state: 'finished',
+        reported: true,
+        statusState: 'done',
+        foregroundName: 'claude',
+        createdMs: 500,
+      ),
     ];
 
     final agents = SessionClassifier.filterAndSort(
@@ -374,7 +395,15 @@ void main() {
       filter: SessionFilterMode.terminals,
       sort: SessionSortMode.attention,
     );
-    expect(shells.map((t) => t.address).toList(), equals(['t1']));
+    expect(shells.map((t) => t.address).toList(), equals(['t1', 't6']));
+    expect(SessionClassifier.isUnread(items[5]), isFalse); // t6 python3 shell never fires unread badge
+
+    final allLive = SessionClassifier.filterAndSort(
+      items,
+      filter: SessionFilterMode.all,
+      sort: SessionSortMode.attention,
+    );
+    expect(allLive.any((t) => t.address == 't7'), isFalse);
 
     final groups = SessionClassifier.groupBySpaces(agents, const [
       HostSpaceInfo(id: 'sp-rawtty', name: 'rawtty', folder: '/dev/rawtty'),
@@ -423,15 +452,16 @@ void main() {
 
     // iPhone Duo cover screen: right padding 68pt, top 0pt -> rail starts at y=236pt and shrinks with keyboard.
     final duoClosedKb = LayoutTraits.compute(
-      windowSize: const Size(430, 560),
+      windowSize: const Size(466, 678),
       viewPadding: const EdgeInsets.only(right: 68, bottom: 20),
       viewInsets: EdgeInsets.zero,
       displayFeatures: const [],
       wasWideSplit: false,
     );
     expect(duoClosedKb.hasDuoRail, isTrue);
+    expect(duoClosedKb.duoRailAxis, equals(DuoRailAxis.verticalRight));
     expect(duoClosedKb.duoRailRect!.top, equals(236.0));
-    expect(duoClosedKb.duoRailMaxSlots, equals(4));
+    expect(duoClosedKb.duoRailMaxSlots, equals(5));
 
     final duoOpenKb = LayoutTraits.compute(
       windowSize: const Size(430, 560),
@@ -441,6 +471,32 @@ void main() {
       wasWideSplit: false,
     );
     expect(duoOpenKb.hasDuoRail, isFalse);
+
+    // Unfolded horizontal Duo (2853x2007 = 951x669pt): wide split + vertical right rail!
+    final duoUnfoldedH = LayoutTraits.compute(
+      windowSize: const Size(951, 669),
+      viewPadding: const EdgeInsets.only(right: 80, bottom: 20),
+      viewInsets: EdgeInsets.zero,
+      displayFeatures: const [],
+      wasWideSplit: false,
+    );
+    expect(duoUnfoldedH.isWideSplit, isTrue);
+    expect(duoUnfoldedH.hasDuoRail, isTrue);
+    expect(duoUnfoldedH.duoRailAxis, equals(DuoRailAxis.verticalRight));
+    expect(duoUnfoldedH.duoRailMaxSlots, equals(5));
+
+    // Unfolded vertical Duo (2007x2853 = 669x951pt): horizontal top-left rail beside top-right clock/Island!
+    final duoUnfoldedV = LayoutTraits.compute(
+      windowSize: const Size(669, 951),
+      viewPadding: const EdgeInsets.only(top: 82, bottom: 20),
+      viewInsets: EdgeInsets.zero,
+      displayFeatures: const [],
+      wasWideSplit: true,
+    );
+    expect(duoUnfoldedV.hasDuoRail, isTrue);
+    expect(duoUnfoldedV.duoRailAxis, equals(DuoRailAxis.horizontalTop));
+    expect(duoUnfoldedV.duoRailRect!.right, equals(445.0));
+    expect(duoUnfoldedV.duoRailMaxSlots, equals(5));
   });
 
   testWidgets('RawttyApp shows welcome pairing actions when no hosts are saved', (

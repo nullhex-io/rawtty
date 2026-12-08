@@ -37,9 +37,10 @@ class SessionSidebar extends StatelessWidget {
       listenable: Listenable.merge([store, controller]),
       builder: (context, _) {
         final prefs = store.prefs;
-        final allTerms = controller.terminals;
-        final agentCount = allTerms.where(SessionClassifier.isAgent).length;
-        final termCount = allTerms.length - agentCount;
+        final liveTerms =
+            controller.terminals.where(SessionClassifier.isLive).toList();
+        final agentCount = liveTerms.where(SessionClassifier.isAgent).length;
+        final termCount = liveTerms.length - agentCount;
         final visible = controller.visibleTerminals;
         final groups = controller.visibleSpaceGroups;
 
@@ -81,7 +82,7 @@ class SessionSidebar extends StatelessWidget {
                     const SizedBox(width: 6),
                     _FilterChipBtn(
                       label: 'All',
-                      count: allTerms.length,
+                      count: liveTerms.length,
                       selected: prefs.filterMode == SessionFilterMode.all,
                       onTap: () => store.updatePrefs(
                         (p) => p.copyWith(filterMode: SessionFilterMode.all),

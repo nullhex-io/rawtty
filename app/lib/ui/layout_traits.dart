@@ -3,15 +3,21 @@ import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
+enum DuoRailAxis { verticalRight, verticalLeft, horizontalTop }
+
 /// Responsive geometry computed from root `MediaQuery.viewPadding` and `viewInsets`
 /// BEFORE any `SafeArea` consumes them.
 ///
 /// Guarantees:
-/// - Asymmetric iPhone Duo right-edge Dynamic Island/status column is respected once at root.
+/// - Asymmetric iPhone Duo Dynamic Island/status strip is respected once at root in EVERY
+///   posture (folded cover, unfolded horizontal `2853x2007`, and unfolded vertical `2007x2853`).
 /// - Hysteresis split-pane threshold (`>= 700pt` open, `<= 660pt` compact) avoids flicker.
 /// - Unfolded resizable sidebar snaps clear of physical hinge `displayFeatures`.
-/// - iPhone Duo Right Quick Rail sits strictly below the right-edge Wi-Fi/battery cluster
-///   (`top >= 235pt`) and above `viewInsets.bottom`, collapsing cleanly if height shrinks.
+/// - iPhone Duo Quick Rail populates the otherwise-empty system status strip cleanly:
+///   - Folded cover & unfolded horizontal: vertical rail strictly below Wi-Fi/battery (`top >= 236pt`)
+///     and above `viewInsets.bottom`.
+///   - Unfolded vertical: horizontal rail strictly in the empty top-left strip (`x = 10..width-224pt`)
+///     beside the top-right clock/Wi-Fi/Dynamic Island cluster.
 class LayoutTraits {
   const LayoutTraits({
     required this.windowSize,
@@ -22,6 +28,7 @@ class LayoutTraits {
     required this.hingeLeft,
     required this.hingeRight,
     required this.duoRailRect,
+    required this.duoRailAxis,
   });
 
   final Size windowSize;
@@ -32,14 +39,29 @@ class LayoutTraits {
   final double? hingeLeft;
   final double? hingeRight;
 
-  /// Non-null only on compact/folded devices with a vertical right-edge status column
-  /// (iPhone Duo cover screen: `viewPadding.right >= 60pt` and `viewPadding.top <= 4pt`).
+  /// Non-null on iPhone Duo postures where the OS reserves a wide status/Island strip
+  /// (vertical right/left strip `>= 60pt`, or unfolded vertical top strip `>= 68pt`).
   final Rect? duoRailRect;
+  final DuoRailAxis? duoRailAxis;
 
-  bool get hasDuoRail => duoRailRect != null && duoRailRect!.height >= 52.0;
+  bool get hasDuoRail => duoRailRect != null && duoRailMaxSlots > 0;
+
+  bool get isHorizontalDuoRail => duoRailAxis == DuoRailAxis.horizontalTop;
 
   int get duoRailMaxSlots {
-    final h = duoRailRect?.height ?? 0;
+    final rect = duoRailRect;
+    if (rect == null) return 0;
+    if (duoRailAxis == DuoRailAxis.horizontalTop) {
+      final w = rect.width;
+      if (w >= 360.0) return 5;
+      if (w >= 290.0) return 4;
+      if (w >= 220.0) return 3;
+      if (w >= 150.0) return 2;
+      if (w >= 80.0) return 1;
+      return 0;
+    }
+    final h = rect.height;
+    if (h >= 250.0) return 5;
     if (h >= 200.0) return 4;
     if (h >= 150.0) return 3;
     if (h >= 100.0) return 2;
@@ -94,11 +116,14 @@ class LayoutTraits {
       }
     }
 
-    // iPhone Duo cover screen signature: asymmetric vertical right status/Island column
-    // (`right >= 60pt`) with zero top inset (`top <= 4pt`) in compact drawer mode.
     Rect? duoRailRect;
-    if (!isWideSplit && viewPadding.right >= 60.0 && viewPadding.top <= 4.0) {
-      const statusClusterClearance = 236.0;
+    DuoRailAxis? duoRailAxis;
+    const statusClusterClearance = 236.0;
+    const topRightClusterClearance = 224.0;
+
+    if (viewPadding.right >= 60.0 && viewPadding.top <= 4.0) {
+      // Folded Duo cover (`1398x2034`) AND unfolded horizontal Duo (`2853x2007`):
+      // vertical status/Island column on the right edge; fill dead space below Wi-Fi/battery.
       final bottomInset = math.max(viewInsets.bottom, viewPadding.bottom);
       final top = statusClusterClearance;
       final bottom = windowSize.height - bottomInset - 8.0;
@@ -109,6 +134,37 @@ class LayoutTraits {
           windowSize.width - 4.0,
           bottom,
         );
+        duoRailAxis = DuoRailAxis.verticalRight;
+      }
+    } else if (viewPadding.left >= 60.0 && viewPadding.top <= 4.0) {
+      // Rotated 180° with status/Island column on the left edge.
+      final bottomInset = math.max(viewInsets.bottom, viewPadding.bottom);
+      final top = statusClusterClearance;
+      final bottom = windowSize.height - bottomInset - 8.0;
+      if (bottom > top) {
+        duoRailRect = Rect.fromLTRB(
+          4.0,
+          top,
+          viewPadding.left - 4.0,
+          bottom,
+        );
+        duoRailAxis = DuoRailAxis.verticalLeft;
+      }
+    } else if (viewPadding.top >= 68.0 &&
+        windowSize.width >= 580.0 &&
+        viewPadding.right <= 4.0 &&
+        viewPadding.left <= 4.0) {
+      // Unfolded vertical Duo (`2007x2853`, 669x951pt): clock + Wi-Fi/battery + Dynamic Island
+      // sit in top-right ~196pt; populate the empty top-left strip cleanly!
+      final right = windowSize.width - topRightClusterClearance;
+      if (right > 90.0) {
+        duoRailRect = Rect.fromLTRB(
+          10.0,
+          12.0,
+          right,
+          viewPadding.top - 10.0,
+        );
+        duoRailAxis = DuoRailAxis.horizontalTop;
       }
     }
 
@@ -121,6 +177,7 @@ class LayoutTraits {
       hingeLeft: hingeLeft,
       hingeRight: hingeRight,
       duoRailRect: duoRailRect,
+      duoRailAxis: duoRailAxis,
     );
   }
 
@@ -128,11 +185,12 @@ class LayoutTraits {
     BuildContext context, {
     required bool wasWideSplit,
   }) {
+    final mq = MediaQuery.of(context);
     return compute(
-      windowSize: MediaQuery.sizeOf(context),
-      viewPadding: MediaQuery.viewPaddingOf(context),
-      viewInsets: MediaQuery.viewInsetsOf(context),
-      displayFeatures: MediaQuery.displayFeaturesOf(context),
+      windowSize: mq.size,
+      viewPadding: mq.viewPadding,
+      viewInsets: mq.viewInsets,
+      displayFeatures: mq.displayFeatures,
       wasWideSplit: wasWideSplit,
     );
   }

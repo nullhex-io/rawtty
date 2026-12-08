@@ -75,8 +75,14 @@ class SessionClassifier {
     'cursor-agent',
   };
 
+  static bool isLive(HostTerminalInfo t) => t.state == 'live';
+
+  /// Active agent classifier: requires a live terminal with an active OSC 7501 status,
+  /// a configured agent template, or a known agent foreground binary.
+  /// Intentionally excludes `finished` terminals and shells (`bash`/`python3`) whose
+  /// historical `reported == true` flag persisted after an earlier agent exited.
   static bool isAgent(HostTerminalInfo t) {
-    if (t.reported) return true;
+    if (!isLive(t)) return false;
     if (t.statusState != null && t.statusState!.isNotEmpty) return true;
     if (t.template != null && t.template!.isNotEmpty) return true;
     final fg = (t.foregroundName ?? '').toLowerCase();
@@ -84,16 +90,16 @@ class SessionClassifier {
   }
 
   static bool needsAttention(HostTerminalInfo t) {
-    if (t.state != 'live') return false;
+    if (!isLive(t)) return false;
     return t.statusState == 'blocked' || t.statusState == 'error';
   }
 
   static bool isUnread(HostTerminalInfo t) {
-    return t.turn > t.seenTurn;
+    return isAgent(t) && t.turn > t.seenTurn;
   }
 
   static bool isBusy(HostTerminalInfo t) {
-    return t.state == 'live' && t.statusState == 'working';
+    return isLive(t) && t.statusState == 'working';
   }
 
   static String displayTitle(HostTerminalInfo t) {
@@ -109,13 +115,15 @@ class SessionClassifier {
     List<HostTerminalInfo> all, {
     required SessionFilterMode filter,
     required SessionSortMode sort,
+    bool includeFinished = false,
   }) {
     final filtered = all.where((t) {
+      if (!includeFinished && !isLive(t)) return false;
       switch (filter) {
         case SessionFilterMode.agents:
           return isAgent(t);
         case SessionFilterMode.terminals:
-          return !isAgent(t);
+          return isLive(t) && !isAgent(t);
         case SessionFilterMode.all:
           return true;
       }
@@ -733,19 +741,25 @@ class HostController extends ChangeNotifier {
         _terminals = ev.terminals;
         _spaces = ev.spaces;
 
-        // If user hasn't picked a terminal yet, select preferred saved or top attention terminal.
+        // If user hasn't picked a terminal yet, select preferred saved live terminal or top attention live terminal.
         if (_selectedTerminalId == null && _terminals.isNotEmpty) {
           final prefTid = store.prefs.lastTerminalId;
-          final exists =
-              prefTid != null && _terminals.any((t) => t.address == prefTid);
-          final target = exists
-              ? prefTid
-              : SessionClassifier.filterAndSort(
-                  _terminals,
-                  filter: SessionFilterMode.all,
-                  sort: SessionSortMode.attention,
-                ).first.address;
-          unawaited(selectTerminal(target));
+          final livePrefExists = prefTid != null &&
+              _terminals.any(
+                (t) => t.address == prefTid && SessionClassifier.isLive(t),
+              );
+          if (livePrefExists) {
+            unawaited(selectTerminal(prefTid));
+          } else {
+            final sortedLive = SessionClassifier.filterAndSort(
+              _terminals,
+              filter: SessionFilterMode.all,
+              sort: SessionSortMode.attention,
+            );
+            if (sortedLive.isNotEmpty) {
+              unawaited(selectTerminal(sortedLive.first.address));
+            }
+          }
         } else if (_selectedTerminalId != null &&
             _connectionState == 'connected') {
           final cur = selectedTerminal;
