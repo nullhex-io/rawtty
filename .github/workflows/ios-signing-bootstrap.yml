@@ -25,13 +25,13 @@ jobs:
           MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
-          KEY_PATH="$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
-          echo "$ASC_PRIVATE_KEY_B64" | base64 -d > "$KEY_PATH"
+          KEY_B64_ONELINE="$(printf '%s' "$ASC_PRIVATE_KEY_B64" | tr -d '\r\n')"
           cat > "$RUNNER_TEMP/asc/api_key.json" <<EOF
           {
             "key_id": "${ASC_KEY_ID}",
             "issuer_id": "${ASC_ISSUER_ID}",
-            "key_filepath": "${KEY_PATH}",
+            "key": "${KEY_B64_ONELINE}",
+            "is_key_content_base64": true,
             "in_house": false
           }
           EOF
