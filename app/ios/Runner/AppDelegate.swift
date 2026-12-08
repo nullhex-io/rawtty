@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Flutter
 import Security
@@ -6,12 +7,16 @@ import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
-  private static let channelName = "io.nullhex.rawtty/push"
-  private static let keychainService = "io.nullhex.rawtty.push"
+  private static let pushChannelName = "io.nullhex.rawtty/push"
+  private static let vaultChannelName = "io.nullhex.rawtty/vault"
+  private static let pushKeychainService = "io.nullhex.rawtty.push"
+  // Dedicated non-shared Keychain service for SSH private keys (isolated from NSE).
+  private static let sshKeychainService = "io.nullhex.rawtty.ssh"
   private static let privKeyAccount = "device_x25519_privkey"
   private static let deviceIdAccount = "device_id"
 
   private var pushChannel: FlutterMethodChannel?
+  private var vaultChannel: FlutterMethodChannel?
   private var apnsTokenHex: String?
   private var pendingTerminalId: String?
   private var dartPushReady = false
@@ -27,13 +32,11 @@ import UserNotifications
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
 
-    let channel = FlutterMethodChannel(
-      name: Self.channelName,
-      binaryMessenger: engineBridge.applicationRegistrar.messenger()
-    )
-    self.pushChannel = channel
+    let messenger = engineBridge.applicationRegistrar.messenger()
 
-    channel.setMethodCallHandler { [weak self] call, result in
+    let pChannel = FlutterMethodChannel(name: Self.pushChannelName, binaryMessenger: messenger)
+    self.pushChannel = pChannel
+    pChannel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
         result(FlutterError(code: "UNAVAILABLE", message: "AppDelegate released", details: nil))
         return
@@ -57,7 +60,206 @@ import UserNotifications
         result(FlutterMethodNotImplemented)
       }
     }
+
+    let vChannel = FlutterMethodChannel(name: Self.vaultChannelName, binaryMessenger: messenger)
+    self.vaultChannel = vChannel
+    vChannel.setMethodCallHandler { [weak self] call, result in
+      guard let self else {
+        result(FlutterError(code: "UNAVAILABLE", message: "AppDelegate released", details: nil))
+        return
+      }
+      self.handleVaultCall(call, result: result)
+    }
   }
+
+  // MARK: - Vault & Native QR Scanner Channel
+
+  private func handleVaultCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any]
+    switch call.method {
+    case "getAppSupportDir":
+      do {
+        let base = try FileManager.default.url(
+          for: .applicationSupportDirectory,
+          in: .userDomainMask,
+          appropriateFor: nil,
+          create: true
+        )
+        let dir = base.appendingPathComponent("rawtty", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        result(dir.path)
+      } catch {
+        result(FlutterError(code: "FS_ERROR", message: error.localizedDescription, details: nil))
+      }
+    case "excludeFromBackup":
+      guard let path = args?["path"] as? String, !path.isEmpty else {
+        result(false)
+        return
+      }
+      var url = URL(fileURLWithPath: path)
+      var rv = URLResourceValues()
+      rv.isExcludedFromBackup = true
+      do {
+        try url.setResourceValues(rv)
+        result(true)
+      } catch {
+        result(false)
+      }
+    case "putSecret":
+      guard let keyRef = args?["keyRef"] as? String, !keyRef.isEmpty,
+            let value = args?["value"] as? String else {
+        result(FlutterError(code: "BAD_ARGS", message: "keyRef and value required", details: nil))
+        return
+      }
+      let st = writeSshKeychain(account: keyRef, value: value)
+      if st == errSecSuccess {
+        result(true)
+      } else {
+        result(FlutterError(code: "KEYCHAIN_WRITE", message: "OSStatus \(st)", details: nil))
+      }
+    case "getSecret":
+      guard let keyRef = args?["keyRef"] as? String, !keyRef.isEmpty else {
+        result(nil)
+        return
+      }
+      switch readSshKeychain(account: keyRef) {
+      case .found(let s): result(s)
+      case .notFound: result(nil)
+      case .failed(let st):
+        result(FlutterError(code: "KEYCHAIN_READ", message: "OSStatus \(st)", details: nil))
+      }
+    case "hasSecret":
+      guard let keyRef = args?["keyRef"] as? String, !keyRef.isEmpty else {
+        result(false)
+        return
+      }
+      if case .found(let s) = readSshKeychain(account: keyRef), !s.isEmpty {
+        result(true)
+      } else {
+        result(false)
+      }
+    case "deleteSecret":
+      guard let keyRef = args?["keyRef"] as? String, !keyRef.isEmpty else {
+        result(true)
+        return
+      }
+      let q: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: Self.sshKeychainService,
+        kSecAttrAccount as String: keyRef,
+        kSecAttrAccessGroup as String: appPrivateAccessGroup(),
+      ]
+      SecItemDelete(q as CFDictionary)
+      result(true)
+    case "purgeAllSecrets":
+      let q: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: Self.sshKeychainService,
+        kSecAttrAccessGroup as String: appPrivateAccessGroup(),
+      ]
+      SecItemDelete(q as CFDictionary)
+      result(true)
+    case "scanQrCode":
+      presentNativeQrScanner(result: result)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func appPrivateAccessGroup() -> String {
+    let prefix = (Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String)
+      ?? "6V5RB8BBLZ."
+    return "\(prefix)io.nullhex.rawtty"
+  }
+
+  private func readSshKeychain(account: String) -> KeychainReadResult {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.sshKeychainService,
+      kSecAttrAccount as String: account,
+      kSecAttrAccessGroup as String: appPrivateAccessGroup(),
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var item: AnyObject?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status == errSecItemNotFound { return .notFound }
+    guard status == errSecSuccess, let data = item as? Data,
+          let str = String(data: data, encoding: .utf8) else {
+      return .failed(status)
+    }
+    return .found(str)
+  }
+
+  private func writeSshKeychain(account: String, value: String) -> OSStatus {
+    guard let data = value.data(using: .utf8) else { return errSecParam }
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.sshKeychainService,
+      kSecAttrAccount as String: account,
+      kSecAttrAccessGroup as String: appPrivateAccessGroup(),
+    ]
+    let attrs: [String: Any] = [
+      kSecValueData as String: data,
+      // Foreground SSH keys stay device-bound, unlocked-only, and strictly isolated from NSE.
+      kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+    ]
+    let updateStatus = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
+    if updateStatus == errSecItemNotFound {
+      var add = query
+      for (k, v) in attrs { add[k] = v }
+      return SecItemAdd(add as CFDictionary, nil)
+    }
+    return updateStatus
+  }
+
+  private func presentNativeQrScanner(result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
+      if authStatus == .denied || authStatus == .restricted {
+        result(
+          FlutterError(
+            code: "CAMERA_DENIED",
+            message: "Camera access denied. Enable camera permission for rawtty in iOS Settings.",
+            details: nil
+          )
+        )
+        return
+      }
+      guard let rootVc = self.topViewController() else {
+        result(FlutterError(code: "NO_UI", message: "No active view controller", details: nil))
+        return
+      }
+      let scanner = RawttyQrScannerViewController { scanned, denied in
+        if denied {
+          result(
+            FlutterError(
+              code: "CAMERA_DENIED",
+              message: "Camera access denied or unavailable.",
+              details: nil
+            )
+          )
+        } else {
+          result(scanned)
+        }
+      }
+      scanner.modalPresentationStyle = .fullScreen
+      rootVc.present(scanner, animated: true)
+    }
+  }
+
+  private func topViewController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let keyWindow = scenes.flatMap { $0.windows }.first { $0.isKeyWindow }
+      ?? scenes.flatMap { $0.windows }.first
+    var vc = keyWindow?.rootViewController
+    while let presented = vc?.presentedViewController {
+      vc = presented
+    }
+    return vc
+  }
+
+  // MARK: - APNs & Deep Links
 
   override func application(
     _ application: UIApplication,
@@ -111,7 +313,6 @@ import UserNotifications
 
   func deliverTerminalDeepLink(_ terminalId: String) {
     if dartPushReady, let channel = pushChannel {
-      // Dart handler is registered: deliver directly without leaving a duplicate pendingTerminalId.
       channel.invokeMethod("onTerminalDeepLink", arguments: terminalId)
     } else {
       pendingTerminalId = terminalId
@@ -163,12 +364,14 @@ import UserNotifications
     let group = sharedAccessGroup()
 
     let deviceId: String
-    switch readKeychain(account: Self.deviceIdAccount, accessGroup: group) {
+    switch readPushKeychain(account: Self.deviceIdAccount, accessGroup: group) {
     case .found(let existingId) where !existingId.isEmpty:
+      // Upgrade accessibility attribute on existing M0 items to AfterFirstUnlockThisDeviceOnly.
+      _ = writePushKeychain(account: Self.deviceIdAccount, value: existingId, accessGroup: group)
       deviceId = existingId
     case .notFound, .found:
       let fresh = "ios-\(UUID().uuidString.lowercased())"
-      let st = writeKeychain(account: Self.deviceIdAccount, value: fresh, accessGroup: group)
+      let st = writePushKeychain(account: Self.deviceIdAccount, value: fresh, accessGroup: group)
       guard st == errSecSuccess else {
         return .failure(KeychainError(message: "Failed to persist device_id (OSStatus \(st))"))
       }
@@ -178,17 +381,18 @@ import UserNotifications
     }
 
     let privKey: Curve25519.KeyAgreement.PrivateKey
-    switch readKeychain(account: Self.privKeyAccount, accessGroup: group) {
+    switch readPushKeychain(account: Self.privKeyAccount, accessGroup: group) {
     case .found(let existingPrivB64):
       guard let existingPrivData = Self.decodeBase64URL(existingPrivB64),
             let loaded = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: existingPrivData) else {
         return .failure(KeychainError(message: "Stored push private key is unreadable"))
       }
+      _ = writePushKeychain(account: Self.privKeyAccount, value: existingPrivB64, accessGroup: group)
       privKey = loaded
     case .notFound:
       let freshKey = Curve25519.KeyAgreement.PrivateKey()
       let privB64 = Self.encodeBase64URL(freshKey.rawRepresentation)
-      let st = writeKeychain(account: Self.privKeyAccount, value: privB64, accessGroup: group)
+      let st = writePushKeychain(account: Self.privKeyAccount, value: privB64, accessGroup: group)
       guard st == errSecSuccess else {
         return .failure(KeychainError(message: "Failed to persist push private key (OSStatus \(st))"))
       }
@@ -209,10 +413,10 @@ import UserNotifications
     return .success(out)
   }
 
-  private func readKeychain(account: String, accessGroup: String) -> KeychainReadResult {
+  private func readPushKeychain(account: String, accessGroup: String) -> KeychainReadResult {
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: Self.keychainService,
+      kSecAttrService as String: Self.pushKeychainService,
       kSecAttrAccount as String: account,
       kSecAttrAccessGroup as String: accessGroup,
       kSecReturnData as String: true,
@@ -230,20 +434,26 @@ import UserNotifications
     return .found(str)
   }
 
-  private func writeKeychain(account: String, value: String, accessGroup: String) -> OSStatus {
+  private func writePushKeychain(account: String, value: String, accessGroup: String) -> OSStatus {
     guard let data = value.data(using: .utf8) else { return errSecParam }
     let baseQuery: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: Self.keychainService,
+      kSecAttrService as String: Self.pushKeychainService,
       kSecAttrAccount as String: account,
       kSecAttrAccessGroup as String: accessGroup,
     ]
-    SecItemDelete(baseQuery as CFDictionary)
-    var addQuery = baseQuery
-    addQuery[kSecValueData as String] = data
-    // Required so the Notification Service Extension can decrypt alerts while the phone is locked.
-    addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-    return SecItemAdd(addQuery as CFDictionary, nil)
+    let attrs: [String: Any] = [
+      kSecValueData as String: data,
+      // Shared with pure-Swift NSE for lock-screen decryption, strictly bound to this device.
+      kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    ]
+    let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attrs as CFDictionary)
+    if updateStatus == errSecItemNotFound {
+      var addQuery = baseQuery
+      for (k, v) in attrs { addQuery[k] = v }
+      return SecItemAdd(addQuery as CFDictionary, nil)
+    }
+    return updateStatus
   }
 
   private static func encodeBase64URL(_ data: Data) -> String {
@@ -262,5 +472,135 @@ import UserNotifications
     else if rem == 3 { s += "=" }
     else if rem == 1 { return nil }
     return Data(base64Encoded: s)
+  }
+}
+
+/// Zero-dependency native AVFoundation QR scanner presented modally for `rawtty pair`.
+private final class RawttyQrScannerViewController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+  private let onFinish: (String?, Bool) -> Void
+  private var session: AVCaptureSession?
+  private var previewLayer: AVCaptureVideoPreviewLayer?
+  private var didStartCapture = false
+  private var completed = false
+
+  init(onFinish: @escaping (String?, Bool) -> Void) {
+    self.onFinish = onFinish
+    super.init(nibName: nil, bundle: nil)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = UIColor(red: 12/255, green: 14/255, blue: 18/255, alpha: 1)
+
+    var btnConfig = UIButton.Configuration.filled()
+    btnConfig.title = "Cancel"
+    btnConfig.baseBackgroundColor = UIColor(white: 0.15, alpha: 0.85)
+    btnConfig.baseForegroundColor = .white
+    btnConfig.cornerStyle = .medium
+    btnConfig.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 18, bottom: 10, trailing: 18)
+    let cancelBtn = UIButton(configuration: btnConfig)
+    cancelBtn.translatesAutoresizingMaskIntoConstraints = false
+    cancelBtn.addTarget(self, action: #selector(didTapCancel), for: .touchUpInside)
+
+    let hint = UILabel()
+    hint.text = "Point at `rawtty pair` QR code"
+    hint.textColor = .white
+    hint.font = .systemFont(ofSize: 15, weight: .semibold)
+    hint.backgroundColor = UIColor(white: 0.1, alpha: 0.75)
+    hint.layer.cornerRadius = 8
+    hint.clipsToBounds = true
+    hint.textAlignment = .center
+    hint.translatesAutoresizingMaskIntoConstraints = false
+
+    view.addSubview(cancelBtn)
+    view.addSubview(hint)
+    NSLayoutConstraint.activate([
+      cancelBtn.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+      cancelBtn.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+      hint.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -28),
+      hint.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+      hint.widthAnchor.constraint(greaterThanOrEqualToConstant: 240),
+      hint.heightAnchor.constraint(equalToConstant: 36),
+    ])
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    guard !didStartCapture else { return }
+    didStartCapture = true
+    startCapture()
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    previewLayer?.frame = view.bounds
+  }
+
+  private func startCapture() {
+    AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+      DispatchQueue.main.async {
+        guard let self, !self.completed else { return }
+        guard granted,
+              let device = AVCaptureDevice.default(for: .video),
+              let input = try? AVCaptureDeviceInput(device: device) else {
+          self.finish(with: nil, denied: !granted)
+          return
+        }
+        let session = AVCaptureSession()
+        if session.canAddInput(input) { session.addInput(input) }
+        let output = AVCaptureMetadataOutput()
+        if session.canAddOutput(output) {
+          session.addOutput(output)
+          output.setMetadataObjectsDelegate(self, queue: .main)
+          if output.availableMetadataObjectTypes.contains(.qr) {
+            output.metadataObjectTypes = [.qr]
+          }
+        }
+        let layer = AVCaptureVideoPreviewLayer(session: session)
+        layer.videoGravity = .resizeAspectFill
+        layer.frame = self.view.bounds
+        self.view.layer.insertSublayer(layer, at: 0)
+        self.previewLayer = layer
+        self.session = session
+        DispatchQueue.global(qos: .userInitiated).async {
+          session.startRunning()
+        }
+      }
+    }
+  }
+
+  func metadataOutput(
+    _ output: AVCaptureMetadataOutput,
+    didOutput metadataObjects: [AVMetadataObject],
+    from connection: AVCaptureConnection
+  ) {
+    guard !completed,
+          let obj = metadataObjects.first as? AVMetadataMachineReadableCodeObject,
+          obj.type == .qr,
+          let text = obj.stringValue, !text.isEmpty else {
+      return
+    }
+    let feedback = UINotificationFeedbackGenerator()
+    feedback.notificationOccurred(.success)
+    finish(with: text, denied: false)
+  }
+
+  @objc private func didTapCancel() {
+    finish(with: nil, denied: false)
+  }
+
+  private func finish(with value: String?, denied: Bool) {
+    guard !completed else { return }
+    completed = true
+    let activeSession = session
+    session = nil
+    DispatchQueue.global(qos: .userInitiated).async {
+      activeSession?.stopRunning()
+    }
+    dismiss(animated: true) {
+      self.onFinish(value, denied)
+    }
   }
 }

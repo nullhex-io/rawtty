@@ -1,0 +1,530 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import 'native_vault.dart';
+
+const int kCurrentSchemaVersion = 1;
+
+enum SessionFilterMode { agents, terminals, all }
+
+enum SessionSortMode { attention, busy, recent, name }
+
+enum SessionViewMode { vt, chat }
+
+class SavedHost {
+  const SavedHost({
+    required this.id,
+    required this.name,
+    required this.routes,
+    required this.username,
+    required this.hostKeyPins,
+    required this.remoteCommand,
+    required this.sshKeyRef,
+    this.deviceId = '',
+    this.pushEnrolled = false,
+    this.needsRepair = false,
+    this.extra = const {},
+  });
+
+  final String id;
+  final String name;
+  final List<String> routes;
+  final String username;
+
+  /// Comma-separated or list of SHA256:... server host key pins.
+  final List<String> hostKeyPins;
+  final String remoteCommand;
+  final String sshKeyRef;
+  final String deviceId;
+  final bool pushEnrolled;
+
+  /// Runtime-only reconciliation flag when Keychain/Keystore secret is missing.
+  final bool needsRepair;
+
+  /// Preserves unknown future JSON keys across read/write cycles.
+  final Map<String, dynamic> extra;
+
+  SavedHost copyWith({
+    String? name,
+    List<String>? routes,
+    String? username,
+    List<String>? hostKeyPins,
+    String? remoteCommand,
+    String? sshKeyRef,
+    String? deviceId,
+    bool? pushEnrolled,
+    bool? needsRepair,
+  }) {
+    return SavedHost(
+      id: id,
+      name: name ?? this.name,
+      routes: routes ?? this.routes,
+      username: username ?? this.username,
+      hostKeyPins: hostKeyPins ?? this.hostKeyPins,
+      remoteCommand: remoteCommand ?? this.remoteCommand,
+      sshKeyRef: sshKeyRef ?? this.sshKeyRef,
+      deviceId: deviceId ?? this.deviceId,
+      pushEnrolled: pushEnrolled ?? this.pushEnrolled,
+      needsRepair: needsRepair ?? this.needsRepair,
+      extra: extra,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    ...extra,
+    'id': id,
+    'name': name,
+    'routes': routes,
+    'username': username,
+    'host_key_pins': hostKeyPins,
+    'remote_command': remoteCommand,
+    'ssh_key_ref': sshKeyRef,
+    'device_id': deviceId,
+    'push_enrolled': pushEnrolled,
+  };
+
+  static SavedHost fromJson(Map<String, dynamic> json) {
+    const known = {
+      'id',
+      'name',
+      'routes',
+      'username',
+      'host_key_pins',
+      'remote_command',
+      'ssh_key_ref',
+      'device_id',
+      'push_enrolled',
+    };
+    final extra = <String, dynamic>{};
+    for (final entry in json.entries) {
+      if (!known.contains(entry.key)) {
+        extra[entry.key] = entry.value;
+      }
+    }
+    return SavedHost(
+      id: (json['id'] as String?) ?? '',
+      name: (json['name'] as String?) ?? 'Host',
+      routes: ((json['routes'] as List?) ?? const [])
+          .whereType<String>()
+          .toList(),
+      username: (json['username'] as String?) ?? '',
+      hostKeyPins: ((json['host_key_pins'] as List?) ?? const [])
+          .whereType<String>()
+          .toList(),
+      remoteCommand:
+          (json['remote_command'] as String?) ?? '~/.local/bin/herdr-core connect',
+      sshKeyRef: (json['ssh_key_ref'] as String?) ?? '',
+      deviceId: (json['device_id'] as String?) ?? '',
+      pushEnrolled: (json['push_enrolled'] as bool?) ?? false,
+      extra: extra,
+    );
+  }
+}
+
+class AppPreferences {
+  const AppPreferences({
+    this.filterMode = SessionFilterMode.all,
+    this.showSpaces = true,
+    this.sortMode = SessionSortMode.attention,
+    this.viewMode = SessionViewMode.vt,
+    this.sidebarWidth = 280.0,
+    this.fontSize = 11.5,
+    this.lastHostId,
+    this.lastTerminalId,
+    this.collapsedSpaces = const {},
+    this.extra = const {},
+  });
+
+  final SessionFilterMode filterMode;
+  final bool showSpaces;
+  final SessionSortMode sortMode;
+  final SessionViewMode viewMode;
+  final double sidebarWidth;
+  final double fontSize;
+  final String? lastHostId;
+  final String? lastTerminalId;
+  final Set<String> collapsedSpaces;
+  final Map<String, dynamic> extra;
+
+  AppPreferences copyWith({
+    SessionFilterMode? filterMode,
+    bool? showSpaces,
+    SessionSortMode? sortMode,
+    SessionViewMode? viewMode,
+    double? sidebarWidth,
+    double? fontSize,
+    String? lastHostId,
+    bool clearLastHostId = false,
+    String? lastTerminalId,
+    bool clearLastTerminalId = false,
+    Set<String>? collapsedSpaces,
+  }) {
+    return AppPreferences(
+      filterMode: filterMode ?? this.filterMode,
+      showSpaces: showSpaces ?? this.showSpaces,
+      sortMode: sortMode ?? this.sortMode,
+      viewMode: viewMode ?? this.viewMode,
+      sidebarWidth: sidebarWidth ?? this.sidebarWidth,
+      fontSize: fontSize ?? this.fontSize,
+      lastHostId: clearLastHostId ? null : (lastHostId ?? this.lastHostId),
+      lastTerminalId: clearLastTerminalId
+          ? null
+          : (lastTerminalId ?? this.lastTerminalId),
+      collapsedSpaces: collapsedSpaces ?? this.collapsedSpaces,
+      extra: extra,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    ...extra,
+    'schema_version': kCurrentSchemaVersion,
+    'filter_mode': filterMode.name,
+    'show_spaces': showSpaces,
+    'sort_mode': sortMode.name,
+    'view_mode': viewMode.name,
+    'sidebar_width': sidebarWidth,
+    'font_size': fontSize,
+    'last_host_id': lastHostId,
+    'last_terminal_id': lastTerminalId,
+    'collapsed_spaces': collapsedSpaces.toList()..sort(),
+  };
+
+  static AppPreferences fromJson(Map<String, dynamic> json) {
+    const known = {
+      'schema_version',
+      'filter_mode',
+      'show_spaces',
+      'sort_mode',
+      'view_mode',
+      'sidebar_width',
+      'font_size',
+      'last_host_id',
+      'last_terminal_id',
+      'collapsed_spaces',
+    };
+    final extra = <String, dynamic>{};
+    for (final e in json.entries) {
+      if (!known.contains(e.key)) extra[e.key] = e.value;
+    }
+    T parseEnum<T extends Enum>(List<T> values, Object? raw, T fallback) {
+      if (raw is String) {
+        for (final v in values) {
+          if (v.name == raw) return v;
+        }
+      }
+      return fallback;
+    }
+
+    return AppPreferences(
+      filterMode: parseEnum(
+        SessionFilterMode.values,
+        json['filter_mode'],
+        SessionFilterMode.all,
+      ),
+      showSpaces: (json['show_spaces'] as bool?) ?? true,
+      sortMode: parseEnum(
+        SessionSortMode.values,
+        json['sort_mode'],
+        SessionSortMode.attention,
+      ),
+      viewMode: parseEnum(
+        SessionViewMode.values,
+        json['view_mode'],
+        SessionViewMode.vt,
+      ),
+      sidebarWidth: ((json['sidebar_width'] as num?)?.toDouble() ?? 280.0)
+          .clamp(210.0, 420.0),
+      fontSize: ((json['font_size'] as num?)?.toDouble() ?? 11.5).clamp(
+        8.0,
+        24.0,
+      ),
+      lastHostId: json['last_host_id'] as String?,
+      lastTerminalId: json['last_terminal_id'] as String?,
+      collapsedSpaces: ((json['collapsed_spaces'] as List?) ?? const [])
+          .whereType<String>()
+          .toSet(),
+      extra: extra,
+    );
+  }
+}
+
+/// Serialized, backup-safe state store managing split `hosts.json` (excluded from backup)
+/// and `prefs.json` with atomic rename + `.bak` recovery + Keychain/Keystore reconciliation.
+class AppStateStore extends ChangeNotifier {
+  AppStateStore({NativeVault? vault})
+    : _vault = vault ?? const MethodChannelNativeVault();
+
+  final NativeVault _vault;
+  NativeVault get vault => _vault;
+
+  String _dirPath = '';
+  String _installId = '';
+  List<SavedHost> _hosts = const [];
+  AppPreferences _prefs = const AppPreferences();
+  bool _loaded = false;
+  bool _readOnlyHigherSchema = false;
+  bool _readOnlyPrefsSchema = false;
+  String? _loadWarning;
+
+  Timer? _prefsDebounce;
+  Future<void>? _writeChain;
+
+  List<SavedHost> get hosts => List.unmodifiable(_hosts);
+  AppPreferences get prefs => _prefs;
+  bool get loaded => _loaded;
+  String? get loadWarning => _loadWarning;
+
+  SavedHost? hostById(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final h in _hosts) {
+      if (h.id == id) return h;
+    }
+    return null;
+  }
+
+  Future<void> load() async {
+    if (_loaded) return;
+    _dirPath = await _vault.getAppSupportDir();
+    final dir = Directory(_dirPath);
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+
+    final hostsFile = File('$_dirPath/hosts.json');
+    final hostsBak = File('$_dirPath/hosts.json.bak');
+    final prefsFile = File('$_dirPath/prefs.json');
+    final prefsBak = File('$_dirPath/prefs.json.bak');
+
+    // Fresh install check: only purge orphaned iOS Keychain items if neither hosts.json,
+    // hosts.json.bak, nor any quarantined hosts.json.corrupt.* file exists!
+    final hasQuarantinedHosts = dir
+        .listSync()
+        .any((e) => e.path.contains('/hosts.json.corrupt.'));
+    if (!hostsFile.existsSync() && !hostsBak.existsSync() && !hasQuarantinedHosts) {
+      await _vault.purgeAllSecrets();
+      _installId = _randomId();
+      _hosts = const [];
+      await _saveHostsNow();
+    } else if (!hostsFile.existsSync() && !hostsBak.existsSync() && hasQuarantinedHosts) {
+      _loadWarning =
+          'Saved hosts file was quarantined after corruption. Re-pair or restore to continue.';
+      _installId = _randomId();
+      _hosts = const [];
+    } else {
+      final loadedHosts = _readJsonWithFallback(hostsFile, hostsBak);
+      if (loadedHosts != null) {
+        final ver = (loadedHosts['schema_version'] as num?)?.toInt() ?? 1;
+        if (ver > kCurrentSchemaVersion) {
+          _readOnlyHigherSchema = true;
+          _loadWarning =
+              'Saved state uses newer schema v$ver; running read-only.';
+        }
+        _installId = (loadedHosts['install_id'] as String?) ?? _randomId();
+        final rawList = (loadedHosts['hosts'] as List?) ?? const [];
+        final parsed = rawList
+            .whereType<Map<String, dynamic>>()
+            .map(SavedHost.fromJson)
+            .where((h) => h.id.isNotEmpty)
+            .toList();
+
+        // Reconcile every saved host against Keychain/Keystore (flag missing keys cleanly).
+        final reconciled = <SavedHost>[];
+        for (final h in parsed) {
+          final hasKey =
+              h.sshKeyRef.isNotEmpty && await _vault.hasSecret(h.sshKeyRef);
+          reconciled.add(h.copyWith(needsRepair: !hasKey));
+        }
+        _hosts = reconciled;
+      } else {
+        _loadWarning =
+            'Saved hosts file was unreadable and quarantined aside. Re-pair to restore.';
+        _installId = _randomId();
+        _hosts = const [];
+      }
+    }
+
+    final loadedPrefs = _readJsonWithFallback(prefsFile, prefsBak);
+    if (loadedPrefs != null) {
+      final ver = (loadedPrefs['schema_version'] as num?)?.toInt() ?? 1;
+      if (ver <= kCurrentSchemaVersion) {
+        _prefs = AppPreferences.fromJson(loadedPrefs);
+      } else {
+        _readOnlyPrefsSchema = true;
+        _loadWarning ??=
+            'Saved preferences use newer schema v$ver; preferences are read-only.';
+      }
+    }
+
+    _loaded = true;
+    notifyListeners();
+  }
+
+  Future<void> upsertHost(SavedHost host, {String? sshPrivateKeyPem}) async {
+    if (_readOnlyHigherSchema) {
+      throw StateError(
+        'Cannot save host: saved state uses a newer schema version (read-only).',
+      );
+    }
+    if (sshPrivateKeyPem != null && sshPrivateKeyPem.isNotEmpty) {
+      await _vault.putSecret(host.sshKeyRef, sshPrivateKeyPem);
+    }
+    final hasKey =
+        host.sshKeyRef.isNotEmpty && await _vault.hasSecret(host.sshKeyRef);
+    final cleanHost = host.copyWith(needsRepair: !hasKey);
+    final next = List<SavedHost>.from(_hosts);
+    final idx = next.indexWhere((h) => h.id == cleanHost.id);
+    if (idx >= 0) {
+      next[idx] = cleanHost;
+    } else {
+      next.add(cleanHost);
+    }
+    _hosts = next;
+    notifyListeners();
+    await _saveHostsNow();
+  }
+
+  Future<void> deleteHost(String hostId) async {
+    if (_readOnlyHigherSchema) {
+      throw StateError(
+        'Cannot remove host: saved state uses a newer schema version (read-only).',
+      );
+    }
+    final existing = hostById(hostId);
+    if (existing != null && existing.sshKeyRef.isNotEmpty) {
+      await _vault.deleteSecret(existing.sshKeyRef);
+    }
+    _hosts = _hosts.where((h) => h.id != hostId).toList();
+    if (_prefs.lastHostId == hostId) {
+      _prefs = _prefs.copyWith(clearLastHostId: true, clearLastTerminalId: true);
+      _schedulePrefsSave();
+    }
+    notifyListeners();
+    await _saveHostsNow();
+  }
+
+  Future<String?> loadHostPrivateKey(SavedHost host) async {
+    if (host.sshKeyRef.isEmpty) return null;
+    final key = await _vault.getSecret(host.sshKeyRef);
+    if (key == null || key.isEmpty) {
+      if (!host.needsRepair) {
+        _hosts = _hosts
+            .map((h) => h.id == host.id ? h.copyWith(needsRepair: true) : h)
+            .toList();
+        notifyListeners();
+      }
+      return null;
+    }
+    return key;
+  }
+
+  void updatePrefs(AppPreferences Function(AppPreferences current) transform) {
+    final next = transform(_prefs);
+    _prefs = next;
+    notifyListeners();
+    _schedulePrefsSave();
+  }
+
+  Future<void> flushNow() async {
+    _prefsDebounce?.cancel();
+    _prefsDebounce = null;
+    await _savePrefsNow();
+    await (_writeChain ?? Future<void>.value());
+  }
+
+  void _schedulePrefsSave() {
+    _prefsDebounce?.cancel();
+    _prefsDebounce = Timer(const Duration(milliseconds: 500), () {
+      unawaited(_savePrefsNow());
+    });
+  }
+
+  Future<void> _saveHostsNow() {
+    if (_readOnlyHigherSchema || _dirPath.isEmpty) return Future.value();
+    final payload = jsonEncode({
+      'schema_version': kCurrentSchemaVersion,
+      'install_id': _installId,
+      'hosts': _hosts.map((h) => h.toJson()).toList(),
+    });
+    final prev = (_writeChain ?? Future<void>.value()).catchError((_) {});
+    final next = prev.then((_) async {
+      final path = '$_dirPath/hosts.json';
+      await _atomicWriteFile(path, payload);
+      await _vault.excludeFromBackup(path);
+      if (File('$path.bak').existsSync()) {
+        await _vault.excludeFromBackup('$path.bak');
+      }
+    });
+    _writeChain = next;
+    return next;
+  }
+
+  Future<void> _savePrefsNow() {
+    if (_readOnlyHigherSchema || _readOnlyPrefsSchema || _dirPath.isEmpty) {
+      return Future.value();
+    }
+    final payload = jsonEncode(_prefs.toJson());
+    final prev = (_writeChain ?? Future<void>.value()).catchError((_) {});
+    final next = prev.then((_) async {
+      await _atomicWriteFile('$_dirPath/prefs.json', payload);
+    });
+    _writeChain = next;
+    return next;
+  }
+
+  Future<void> _atomicWriteFile(String path, String content) async {
+    final target = File(path);
+    final bak = File('$path.bak');
+    final tmp = File('$path.tmp');
+    try {
+      if (target.existsSync()) {
+        final existing = await target.readAsBytes();
+        await bak.writeAsBytes(existing, flush: true);
+      }
+      await tmp.writeAsString(content, flush: true);
+      await tmp.rename(path);
+    } catch (_) {
+      try {
+        if (tmp.existsSync()) tmp.deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  Map<String, dynamic>? _readJsonWithFallback(File primary, File bak) {
+    for (final candidate in [primary, bak]) {
+      if (!candidate.existsSync()) continue;
+      try {
+        final raw = candidate.readAsStringSync();
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          return decoded;
+        }
+      } catch (_) {
+        if (candidate.path == primary.path) {
+          // Quarantine corrupt primary file without silently resetting.
+          try {
+            primary.renameSync(
+              '${primary.path}.corrupt.${DateTime.now().millisecondsSinceEpoch}',
+            );
+          } catch (_) {}
+        }
+      }
+    }
+    return null;
+  }
+
+  static String _randomId() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(12, (_) => rng.nextInt(256));
+    return base64UrlEncode(bytes).replaceAll('=', '');
+  }
+
+  @override
+  void dispose() {
+    _prefsDebounce?.cancel();
+    super.dispose();
+  }
+}

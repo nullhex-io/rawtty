@@ -61,6 +61,7 @@ runner_ldflags = [
   '$(PROJECT_DIR)/../../rust/target/aarch64-apple-ios/release/librawtty_core.a',
   '$(PROJECT_DIR)/../../third_party/libghostty-vt/out/ios/ghostty-vt.xcframework/ios-arm64/libghostty-vt-fat.a',
   '-lc++',
+  '-framework', 'AVFoundation',
   '-framework', 'Security',
   '-framework', 'UserNotifications',
 ]

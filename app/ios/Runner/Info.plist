@@ -43,6 +43,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>rawtty uses the camera to scan QR codes when pairing a host machine.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>rawtty connects directly to your herdr-core hosts over your local network via SSH.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

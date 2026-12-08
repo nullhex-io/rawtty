@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import 'frb_generated.dart';
+import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
@@ -14,6 +15,181 @@ import 'vt.dart';
 /// Phase 1 smoke check: allocates an 80x24 libghostty-vt instance, feeds `"rawtty ok\r\n"`,
 /// and returns row 0 text (`"rawtty ok"`).
 Future<String> vtSmokeCheck() => RustLib.instance.api.crateApiVtSmokeCheck();
+
+/// Opens a persistent multiplexed framed `herdr-core connect` connection for `host_id`
+/// carrying Channel 0 RPCs, Channel E `events.subscribe`, and Channel A `terminal.attach`.
+Stream<HostEvent> connectHost({
+  required String hostId,
+  required HostConfig config,
+}) => RustLib.instance.api.crateApiConnectHost(hostId: hostId, config: config);
+
+Future<void> disconnectHost({required String hostId}) =>
+    RustLib.instance.api.crateApiDisconnectHost(hostId: hostId);
+
+Future<void> pingHost({required String hostId}) =>
+    RustLib.instance.api.crateApiPingHost(hostId: hostId);
+
+Future<void> reconnectHost({required String hostId}) =>
+    RustLib.instance.api.crateApiReconnectHost(hostId: hostId);
+
+Future<void> attachHostTerminal({
+  required String hostId,
+  required String terminalId,
+  required int cols,
+  required int rows,
+  required bool resumed,
+}) => RustLib.instance.api.crateApiAttachHostTerminal(
+  hostId: hostId,
+  terminalId: terminalId,
+  cols: cols,
+  rows: rows,
+  resumed: resumed,
+);
+
+Future<void> detachHostTerminal({required String hostId}) =>
+    RustLib.instance.api.crateApiDetachHostTerminal(hostId: hostId);
+
+Future<void> hostSendInput({
+  required String hostId,
+  required String terminalId,
+  required BigInt attachGen,
+  required List<int> data,
+}) => RustLib.instance.api.crateApiHostSendInput(
+  hostId: hostId,
+  terminalId: terminalId,
+  attachGen: attachGen,
+  data: data,
+);
+
+Future<void> hostSendResize({
+  required String hostId,
+  required String terminalId,
+  required BigInt attachGen,
+  required int cols,
+  required int rows,
+}) => RustLib.instance.api.crateApiHostSendResize(
+  hostId: hostId,
+  terminalId: terminalId,
+  attachGen: attachGen,
+  cols: cols,
+  rows: rows,
+);
+
+Future<void> hostScrollTerminal({
+  required String hostId,
+  required int deltaLines,
+}) => RustLib.instance.api.crateApiHostScrollTerminal(
+  hostId: hostId,
+  deltaLines: deltaLines,
+);
+
+Future<PromptSendOutcome> hostSendPrompt({
+  required String hostId,
+  required String terminalId,
+  required String text,
+}) => RustLib.instance.api.crateApiHostSendPrompt(
+  hostId: hostId,
+  terminalId: terminalId,
+  text: text,
+);
+
+Future<String> hostInterruptTerminal({
+  required String hostId,
+  required String terminalId,
+}) => RustLib.instance.api.crateApiHostInterruptTerminal(
+  hostId: hostId,
+  terminalId: terminalId,
+);
+
+Future<void> hostMarkSeen({
+  required String hostId,
+  required String terminalId,
+  required BigInt turn,
+}) => RustLib.instance.api.crateApiHostMarkSeen(
+  hostId: hostId,
+  terminalId: terminalId,
+  turn: turn,
+);
+
+Future<String> hostReadTerminalText({
+  required String hostId,
+  required String terminalId,
+  required int lines,
+}) => RustLib.instance.api.crateApiHostReadTerminalText(
+  hostId: hostId,
+  terminalId: terminalId,
+  lines: lines,
+);
+
+Future<List<RemoteTemplateInfo>> hostListTemplates({required String hostId}) =>
+    RustLib.instance.api.crateApiHostListTemplates(hostId: hostId);
+
+Future<String> hostCreateTerminal({
+  required String hostId,
+  required String commandOrTemplate,
+  String? cwd,
+  String? name,
+  String? spaceId,
+}) => RustLib.instance.api.crateApiHostCreateTerminal(
+  hostId: hostId,
+  commandOrTemplate: commandOrTemplate,
+  cwd: cwd,
+  name: name,
+  spaceId: spaceId,
+);
+
+Future<void> hostKillTerminal({
+  required String hostId,
+  required String terminalId,
+}) => RustLib.instance.api.crateApiHostKillTerminal(
+  hostId: hostId,
+  terminalId: terminalId,
+);
+
+/// Generates a fresh Ed25519 SSH keypair for on-device Keychain/Keystore storage.
+Future<GeneratedSshKeypair> generateSshKeypair({required String comment}) =>
+    RustLib.instance.api.crateApiGenerateSshKeypair(comment: comment);
+
+/// Probes SSH host key SHA-256 fingerprints across routes for interactive TOFU confirmation.
+Future<List<ProbedRouteKey>> probeSshHostKeys({required List<String> routes}) =>
+    RustLib.instance.api.crateApiProbeSshHostKeys(routes: routes);
+
+/// Computes the deterministic 6-digit pairing SAS (`NNN-NNN`) shared with `rawtty pair`.
+Future<String> computePairingSas({
+  required String pairSecretB64,
+  required String nonce,
+  required String sshPubkey,
+}) => RustLib.instance.api.crateApiComputePairingSas(
+  pairSecretB64: pairSecretB64,
+  nonce: nonce,
+  sshPubkey: sshPubkey,
+);
+
+/// Completes 1B QR pairing over SSH port 22 using the single-use bootstrap key & pinned host key.
+Future<String> enrollViaQrSsh({
+  required List<String> routes,
+  required String username,
+  required String bootstrapKeyPem,
+  required String expectedHostKeySha256,
+  required String nonce,
+  required String enrollJson,
+}) => RustLib.instance.api.crateApiEnrollViaQrSsh(
+  routes: routes,
+  username: username,
+  bootstrapKeyPem: bootstrapKeyPem,
+  expectedHostKeySha256: expectedHostKeySha256,
+  nonce: nonce,
+  enrollJson: enrollJson,
+);
+
+/// Updates an already-enrolled phone's APNs/FCM token over its restricted `rawtty-gate` SSH key.
+Future<String> updatePushOverSsh({
+  required HostConfig config,
+  required String updateJson,
+}) => RustLib.instance.api.crateApiUpdatePushOverSsh(
+  config: config,
+  updateJson: updateJson,
+);
 
 /// Lists live terminals from `herdr-core` over direct SSH with Happy Eyeballs route racing.
 Future<List<RemoteTerminalInfo>> listRemoteTerminals({

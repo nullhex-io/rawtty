@@ -1,0 +1,944 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/rust_bridge.dart';
+import '../push/push_service.dart';
+import '../storage/app_state_store.dart';
+import '../terminal/terminal_view_model.dart';
+
+enum PromptDeliveryState { sending, waitingForDraft, delivered, unknown, failed }
+
+class ActivityEntry {
+  const ActivityEntry({
+    required this.id,
+    required this.timestamp,
+    required this.kind,
+    required this.text,
+    this.status,
+    this.deliveryState,
+    this.turn = 0,
+  });
+
+  final String id;
+  final DateTime timestamp;
+
+  /// One of: "user_prompt", "status", "system".
+  final String kind;
+  final String text;
+  final String? status;
+  final PromptDeliveryState? deliveryState;
+  final int turn;
+
+  ActivityEntry copyWith({
+    PromptDeliveryState? deliveryState,
+    String? text,
+    String? status,
+  }) {
+    return ActivityEntry(
+      id: id,
+      timestamp: timestamp,
+      kind: kind,
+      text: text ?? this.text,
+      status: status ?? this.status,
+      deliveryState: deliveryState ?? this.deliveryState,
+      turn: turn,
+    );
+  }
+}
+
+class SessionSpaceGroup {
+  const SessionSpaceGroup({
+    required this.id,
+    required this.name,
+    required this.terminals,
+    required this.attentionCount,
+  });
+
+  final String id;
+  final String name;
+  final List<HostTerminalInfo> terminals;
+  final int attentionCount;
+}
+
+/// Pure helpers for classifying, filtering, sorting, and grouping `herdr-core` sessions.
+class SessionClassifier {
+  static const _knownAgentBins = {
+    'claude',
+    'agy',
+    'antigravity',
+    'codex',
+    'opencode',
+    'aider',
+    'goose',
+    'cursor-agent',
+  };
+
+  static bool isAgent(HostTerminalInfo t) {
+    if (t.reported) return true;
+    if (t.statusState != null && t.statusState!.isNotEmpty) return true;
+    if (t.template != null && t.template!.isNotEmpty) return true;
+    final fg = (t.foregroundName ?? '').toLowerCase();
+    return _knownAgentBins.contains(fg);
+  }
+
+  static bool needsAttention(HostTerminalInfo t) {
+    if (t.state != 'live') return false;
+    return t.statusState == 'blocked' || t.statusState == 'error';
+  }
+
+  static bool isUnread(HostTerminalInfo t) {
+    return t.turn > t.seenTurn;
+  }
+
+  static bool isBusy(HostTerminalInfo t) {
+    return t.state == 'live' && t.statusState == 'working';
+  }
+
+  static String displayTitle(HostTerminalInfo t) {
+    if (t.name != null && t.name!.trim().isNotEmpty) return t.name!.trim();
+    if (t.title.trim().isNotEmpty) return t.title.trim();
+    if (t.whereLabel != null && t.whereLabel!.trim().isNotEmpty) {
+      return t.whereLabel!.trim();
+    }
+    return t.address;
+  }
+
+  static List<HostTerminalInfo> filterAndSort(
+    List<HostTerminalInfo> all, {
+    required SessionFilterMode filter,
+    required SessionSortMode sort,
+  }) {
+    final filtered = all.where((t) {
+      switch (filter) {
+        case SessionFilterMode.agents:
+          return isAgent(t);
+        case SessionFilterMode.terminals:
+          return !isAgent(t);
+        case SessionFilterMode.all:
+          return true;
+      }
+    }).toList();
+
+    int attentionRank(HostTerminalInfo t) {
+      if (t.state != 'live') return 5;
+      if (t.statusState == 'blocked' || t.statusState == 'error') return 0;
+      if (t.statusState == 'working') return 1;
+      if (t.statusState == 'done' && isUnread(t)) return 2;
+      if (isUnread(t)) return 2;
+      if (t.statusState == 'done' || t.statusState == 'idle') return 3;
+      return 4;
+    }
+
+    int busyRank(HostTerminalInfo t) {
+      if (t.state != 'live') return 4;
+      if (t.statusState == 'working') return 0;
+      if (t.statusState == 'blocked' || t.statusState == 'error') return 1;
+      if (isUnread(t)) return 2;
+      return 3;
+    }
+
+    BigInt recency(HostTerminalInfo t) => t.statusMs ?? t.createdMs;
+
+    filtered.sort((a, b) {
+      int cmp = 0;
+      switch (sort) {
+        case SessionSortMode.attention:
+          cmp = attentionRank(a).compareTo(attentionRank(b));
+          if (cmp == 0) cmp = recency(b).compareTo(recency(a));
+        case SessionSortMode.busy:
+          cmp = busyRank(a).compareTo(busyRank(b));
+          if (cmp == 0) cmp = recency(b).compareTo(recency(a));
+        case SessionSortMode.recent:
+          cmp = recency(b).compareTo(recency(a));
+        case SessionSortMode.name:
+          cmp = displayTitle(a).toLowerCase().compareTo(
+            displayTitle(b).toLowerCase(),
+          );
+      }
+      return cmp != 0 ? cmp : a.address.compareTo(b.address);
+    });
+    return filtered;
+  }
+
+  static List<SessionSpaceGroup> groupBySpaces(
+    List<HostTerminalInfo> sorted,
+    List<HostSpaceInfo> spaces,
+  ) {
+    final bySpace = <String, List<HostTerminalInfo>>{};
+    for (final t in sorted) {
+      final sid = (t.spaceId != null && t.spaceId!.isNotEmpty)
+          ? t.spaceId!
+          : '__other__';
+      bySpace.putIfAbsent(sid, () => []).add(t);
+    }
+
+    final groups = <SessionSpaceGroup>[];
+    final seenIds = <String>{};
+    for (final sp in spaces) {
+      final list = bySpace[sp.id];
+      if (list == null || list.isEmpty) continue;
+      seenIds.add(sp.id);
+      groups.add(
+        SessionSpaceGroup(
+          id: sp.id,
+          name: sp.name,
+          terminals: list,
+          attentionCount: list
+              .where((t) => needsAttention(t) || isUnread(t))
+              .length,
+        ),
+      );
+    }
+
+    for (final entry in bySpace.entries) {
+      if (seenIds.contains(entry.key)) continue;
+      final list = entry.value;
+      final label = entry.key == '__other__'
+          ? 'Other'
+          : (list.first.whereLabel?.split('/').first.trim() ?? entry.key);
+      groups.add(
+        SessionSpaceGroup(
+          id: entry.key,
+          name: label,
+          terminals: list,
+          attentionCount: list
+              .where((t) => needsAttention(t) || isUnread(t))
+              .length,
+        ),
+      );
+    }
+    return groups;
+  }
+}
+
+/// Manages the active multiplexed host connection, live terminal/Space table,
+/// hoisted active terminal/chat state, composer drafts, and monotonic `herdr.seen`.
+class HostController extends ChangeNotifier {
+  HostController({
+    required this.store,
+    required this.pushService,
+  });
+
+  final AppStateStore store;
+  final PushService pushService;
+
+  final TerminalViewModel terminalViewModel = TerminalViewModel();
+
+  SavedHost? _activeHost;
+  StreamSubscription<HostEvent>? _hostSub;
+
+  String _connectionState = 'disconnected';
+  String _connectionRoute = '';
+  String _connectionDetail = '';
+  DateTime? _lastSyncAt;
+  String _coreName = '';
+
+  List<HostTerminalInfo> _terminals = const [];
+  List<HostSpaceInfo> _spaces = const [];
+
+  String? _selectedTerminalId;
+  BigInt _activeAttachGen = BigInt.zero;
+  String? _attachInFlightTid;
+  int _cols = 80;
+  int _rows = 24;
+  bool _isForeground = true;
+
+  String? _terminalEndedReason;
+  int? _terminalEndedExitCode;
+
+  final Map<String, String> _composerDrafts = {};
+  final Map<String, List<ActivityEntry>> _activities = {};
+  final Map<String, String> _readBackfill = {};
+  final Map<String, BigInt> _localHighWaterSeen = {};
+  String? _pendingSeenTid;
+  BigInt? _pendingSeenTurn;
+  bool _sendingPrompt = false;
+  Timer? _seenDwellTimer;
+  Timer? _draftWaitTimer;
+
+  SavedHost? get activeHost => _activeHost;
+  String get connectionState => _connectionState;
+  String get connectionRoute => _connectionRoute;
+  String get connectionDetail => _connectionDetail;
+  DateTime? get lastSyncAt => _lastSyncAt;
+  String get coreName => _coreName.isNotEmpty ? _coreName : (_activeHost?.name ?? '');
+
+  List<HostTerminalInfo> get terminals => _terminals;
+  List<HostSpaceInfo> get spaces => _spaces;
+  String? get selectedTerminalId => _selectedTerminalId;
+  BigInt get activeAttachGen => _activeAttachGen;
+  int get cols => _cols;
+  int get rows => _rows;
+  bool get sendingPrompt => _sendingPrompt;
+  String? get terminalEndedReason => _terminalEndedReason;
+  int? get terminalEndedExitCode => _terminalEndedExitCode;
+
+  HostTerminalInfo? get selectedTerminal {
+    final tid = _selectedTerminalId;
+    if (tid == null) return null;
+    for (final t in _terminals) {
+      if (t.address == tid) return t;
+    }
+    return null;
+  }
+
+  int get totalAttentionCount => _terminals
+      .where((t) => SessionClassifier.needsAttention(t) || (t.state == 'live' && SessionClassifier.isUnread(t)))
+      .length;
+
+  int get blockedCount =>
+      _terminals.where((t) => SessionClassifier.needsAttention(t)).length;
+
+  List<HostTerminalInfo> get visibleTerminals => SessionClassifier.filterAndSort(
+    _terminals,
+    filter: store.prefs.filterMode,
+    sort: store.prefs.sortMode,
+  );
+
+  List<SessionSpaceGroup> get visibleSpaceGroups =>
+      SessionClassifier.groupBySpaces(visibleTerminals, _spaces);
+
+  String draftFor(String terminalId) => _composerDrafts[terminalId] ?? '';
+
+  void setDraft(String terminalId, String text) {
+    _composerDrafts[terminalId] = text;
+  }
+
+  List<ActivityEntry> activitiesFor(String terminalId) =>
+      List.unmodifiable(_activities[terminalId] ?? const []);
+
+  String backfillTextFor(String terminalId) => _readBackfill[terminalId] ?? '';
+
+  Future<void> selectHost(SavedHost host, {String? initialTerminalId}) async {
+    final switchingHost = _activeHost?.id != host.id;
+    if (switchingHost) {
+      await disconnectActiveHost();
+    }
+    _activeHost = host;
+    store.updatePrefs((p) => p.copyWith(lastHostId: host.id));
+
+    if (host.needsRepair) {
+      _connectionState = 'auth_failed';
+      _connectionDetail =
+          'SSH key missing from device Keychain/Keystore. Re-pair this host.';
+      notifyListeners();
+      return;
+    }
+
+    final privPem = await store.loadHostPrivateKey(host);
+    if (privPem == null || privPem.isEmpty) {
+      _connectionState = 'auth_failed';
+      _connectionDetail =
+          'SSH key unavailable in secure vault. Re-pair this host.';
+      notifyListeners();
+      return;
+    }
+
+    _connectionState = 'connecting';
+    _connectionDetail = 'Connecting to ${host.name}...';
+    if (initialTerminalId != null && initialTerminalId.isNotEmpty) {
+      _selectedTerminalId = initialTerminalId;
+    }
+    notifyListeners();
+
+    final cfg = HostConfig(
+      routes: host.routes,
+      username: host.username,
+      privateKeyPem: privPem,
+      passphrase: null,
+      expectedHostKeySha256: host.hostKeyPins.join(','),
+      remoteCommand: host.remoteCommand,
+    );
+
+    await _hostSub?.cancel();
+    _hostSub = RawttyBridge.connectHost(hostId: host.id, config: cfg).listen(
+      _onHostEvent,
+      onError: (Object err) {
+        _connectionState = 'disconnected';
+        _connectionDetail = err.toString();
+        notifyListeners();
+      },
+    );
+  }
+
+  Future<void> disconnectActiveHost() async {
+    _seenDwellTimer?.cancel();
+    _draftWaitTimer?.cancel();
+    await _hostSub?.cancel();
+    _hostSub = null;
+    final prev = _activeHost;
+    if (prev != null) {
+      unawaited(RawttyBridge.disconnectHost(prev.id).catchError((_) {}));
+    }
+    _activeHost = null;
+    _connectionState = 'disconnected';
+    _connectionRoute = '';
+    _connectionDetail = '';
+    _coreName = '';
+    _lastSyncAt = null;
+    _terminals = const [];
+    _spaces = const [];
+    _selectedTerminalId = null;
+    _activeAttachGen = BigInt.zero;
+    _attachInFlightTid = null;
+    _terminalEndedReason = null;
+    _terminalEndedExitCode = null;
+    _pendingSeenTid = null;
+    _pendingSeenTurn = null;
+    _composerDrafts.clear();
+    _activities.clear();
+    _readBackfill.clear();
+    _localHighWaterSeen.clear();
+    terminalViewModel.reset();
+    notifyListeners();
+  }
+
+  void retryConnection() {
+    final h = _activeHost;
+    if (h == null) return;
+    if (_connectionState == 'disconnected' ||
+        _connectionState == 'auth_failed' ||
+        _connectionState == 'host_key_mismatch') {
+      unawaited(selectHost(h, initialTerminalId: _selectedTerminalId));
+    } else {
+      unawaited(RawttyBridge.reconnectHost(h.id).catchError((_) {}));
+    }
+  }
+
+  void onAppLifecycleChanged({required bool foreground}) {
+    _isForeground = foreground;
+    if (!foreground) {
+      _seenDwellTimer?.cancel();
+      unawaited(store.flushNow());
+    } else {
+      final h = _activeHost;
+      if (h != null && _connectionState == 'connected') {
+        // 4 s liveness probe catches silent half-open sockets immediately after iOS/Android resume!
+        unawaited(RawttyBridge.pingHost(h.id).catchError((_) {}));
+      }
+      _scheduleSeenMarkIfEligible();
+    }
+  }
+
+  Future<void> selectTerminal(
+    String terminalId, {
+    bool autoDefaultView = false,
+  }) async {
+    final host = _activeHost;
+    if (host == null) return;
+    if (_selectedTerminalId == terminalId && _activeAttachGen != BigInt.zero) {
+      _scheduleSeenMarkIfEligible();
+      return;
+    }
+
+    _seenDwellTimer?.cancel();
+    _pendingSeenTid = null;
+    _pendingSeenTurn = null;
+    _selectedTerminalId = terminalId;
+    _activeAttachGen = BigInt.zero;
+    _attachInFlightTid = null;
+    _terminalEndedReason = null;
+    _terminalEndedExitCode = null;
+    terminalViewModel.reset();
+    store.updatePrefs((p) => p.copyWith(lastTerminalId: terminalId));
+
+    // Default plain shells (`reported == false`) to Raw VT when autoDefaultView is requested.
+    final info = selectedTerminal;
+    if (autoDefaultView && info != null && !SessionClassifier.isAgent(info)) {
+      store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt));
+    }
+
+    if (info != null && info.state != 'live') {
+      _terminalEndedReason = info.reason ?? info.state;
+      _terminalEndedExitCode = info.exitCode;
+      notifyListeners();
+      unawaited(refreshBackfill(terminalId));
+      return;
+    }
+
+    notifyListeners();
+    if (_connectionState == 'connected') {
+      _attachInFlightTid = terminalId;
+      try {
+        await RawttyBridge.attachHostTerminal(
+          hostId: host.id,
+          terminalId: terminalId,
+          cols: _cols,
+          rows: _rows,
+          resumed: false,
+        );
+      } catch (_) {
+        if (_attachInFlightTid == terminalId) {
+          _attachInFlightTid = null;
+        }
+        rethrow;
+      }
+      _scheduleSeenMarkIfEligible();
+    }
+  }
+
+  void updateViewportGrid(int cols, int rows) {
+    if (cols == _cols && rows == _rows) return;
+    _cols = cols;
+    _rows = rows;
+    final host = _activeHost;
+    final tid = _selectedTerminalId;
+    if (host == null || tid == null || _activeAttachGen == BigInt.zero) return;
+    // Chat mode never resizes the shared desktop terminal.
+    if (store.prefs.viewMode == SessionViewMode.chat) return;
+    unawaited(
+      RawttyBridge.hostSendResize(
+        hostId: host.id,
+        terminalId: tid,
+        attachGen: _activeAttachGen,
+        cols: cols,
+        rows: rows,
+      ).catchError((_) {}),
+    );
+  }
+
+  void sendRawBytes(List<int> bytes) {
+    final host = _activeHost;
+    final tid = _selectedTerminalId;
+    if (host == null ||
+        tid == null ||
+        _connectionState != 'connected' ||
+        _activeAttachGen == BigInt.zero ||
+        _terminalEndedReason != null) {
+      return;
+    }
+    unawaited(
+      RawttyBridge.hostSendInput(
+        hostId: host.id,
+        terminalId: tid,
+        attachGen: _activeAttachGen,
+        data: bytes,
+      ).catchError((_) {}),
+    );
+  }
+
+  void scrollTerminal(int deltaLines) {
+    final host = _activeHost;
+    if (host == null) return;
+    unawaited(
+      RawttyBridge.hostScrollTerminal(host.id, deltaLines).catchError((_) {}),
+    );
+  }
+
+  Future<String> interruptTerminal(String terminalId) async {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') {
+      return 'offline';
+    }
+    return RawttyBridge.hostInterruptTerminal(
+      hostId: host.id,
+      terminalId: terminalId,
+    );
+  }
+
+  Future<String> interruptActiveTerminal() async {
+    final tid = _selectedTerminalId;
+    if (tid == null) return 'offline';
+    return interruptTerminal(tid);
+  }
+
+  /// Single-flight prompt submission via `terminal.send` (NEVER auto-retried!).
+  /// Returns `true` if accepted and dispatched (so composer may clear), `false` if blocked.
+  Future<bool> sendChatPrompt(String rawText) async {
+    final text = rawText.trim();
+    final host = _activeHost;
+    final tid = _selectedTerminalId;
+    if (text.isEmpty ||
+        _sendingPrompt ||
+        host == null ||
+        tid == null ||
+        _connectionState != 'connected') {
+      return false;
+    }
+
+    // Safety invariant: block free-text send when agent is blocked on permission/question/auth.
+    final info = selectedTerminal;
+    if (info != null &&
+        (info.statusState == 'blocked' ||
+            const {'permission', 'question', 'auth'}.contains(info.statusKind) ||
+            terminalViewModel.altScreen)) {
+      return false;
+    }
+
+    _sendingPrompt = true;
+    _composerDrafts[tid] = '';
+    final entryId = 'u-${DateTime.now().microsecondsSinceEpoch}';
+    final list = _activities.putIfAbsent(tid, () => []);
+    list.add(
+      ActivityEntry(
+        id: entryId,
+        timestamp: DateTime.now(),
+        kind: 'user_prompt',
+        text: text,
+        deliveryState: PromptDeliveryState.sending,
+        turn: (info?.turn ?? BigInt.zero).toInt(),
+      ),
+    );
+    notifyListeners();
+
+    // If `draft_wait` holds the send for >800 ms, surface explicit waiting state.
+    _draftWaitTimer?.cancel();
+    _draftWaitTimer = Timer(const Duration(milliseconds: 800), () {
+      _updateActivity(tid, entryId, (e) {
+        if (e.deliveryState == PromptDeliveryState.sending) {
+          return e.copyWith(deliveryState: PromptDeliveryState.waitingForDraft);
+        }
+        return e;
+      });
+    });
+
+    try {
+      final res = await RawttyBridge.hostSendPrompt(
+        hostId: host.id,
+        terminalId: tid,
+        text: text,
+      );
+      _draftWaitTimer?.cancel();
+      _updateActivity(
+        tid,
+        entryId,
+        (e) => e.copyWith(
+          deliveryState: res.delivered
+              ? PromptDeliveryState.delivered
+              : PromptDeliveryState.unknown,
+        ),
+      );
+    } catch (err) {
+      _draftWaitTimer?.cancel();
+      final msg = err.toString().toLowerCase();
+      final state = msg.contains('disconnect') || msg.contains('timed out')
+          ? PromptDeliveryState.unknown
+          : PromptDeliveryState.failed;
+      _updateActivity(tid, entryId, (e) => e.copyWith(deliveryState: state));
+    } finally {
+      _sendingPrompt = false;
+      notifyListeners();
+    }
+    return true;
+  }
+
+  Future<void> refreshBackfill(String terminalId) async {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') return;
+    try {
+      final text = await RawttyBridge.hostReadTerminalText(
+        hostId: host.id,
+        terminalId: terminalId,
+        lines: 120,
+      );
+      _readBackfill[terminalId] = text;
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<List<RemoteTemplateInfo>> listTemplates() async {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') return const [];
+    return RawttyBridge.hostListTemplates(host.id);
+  }
+
+  Future<String?> createNewTerminal({
+    required String commandOrTemplate,
+    String? cwd,
+    String? name,
+    String? spaceId,
+  }) async {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') return null;
+    final address = await RawttyBridge.hostCreateTerminal(
+      hostId: host.id,
+      commandOrTemplate: commandOrTemplate,
+      cwd: cwd,
+      name: name,
+      spaceId: spaceId,
+    );
+    await selectTerminal(address);
+    return address;
+  }
+
+  Future<void> killTerminal(String terminalId) async {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') return;
+    await RawttyBridge.hostKillTerminal(hostId: host.id, terminalId: terminalId);
+  }
+
+  Future<bool> syncPushTokenToActiveHost() async {
+    final host = _activeHost;
+    if (host == null ||
+        host.deviceId.isEmpty ||
+        pushService.pushToken.isEmpty ||
+        pushService.platform.isEmpty) {
+      return false;
+    }
+    final privPem = await store.loadHostPrivateKey(host);
+    if (privPem == null || privPem.isEmpty) return false;
+    try {
+      final cfg = HostConfig(
+        routes: host.routes,
+        username: host.username,
+        privateKeyPem: privPem,
+        passphrase: null,
+        expectedHostKeySha256: host.hostKeyPins.join(','),
+        remoteCommand: 'update-push',
+      );
+      final resRaw = await RawttyBridge.updatePushOverSsh(
+        config: cfg,
+        updateJson: jsonEncode({
+          'platform': pushService.platform,
+          'push_token': pushService.pushToken,
+          if (pushService.publicKeyB64.isNotEmpty)
+            'push_pubkey_b64': pushService.publicKeyB64,
+        }),
+      );
+      final res = jsonDecode(resRaw) as Map<String, dynamic>;
+      if (res['ok'] == true) {
+        await store.upsertHost(host.copyWith(pushEnrolled: true));
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  void _onHostEvent(HostEvent ev) {
+    switch (ev.kind) {
+      case 'connection_state':
+        _connectionState = ev.state ?? 'disconnected';
+        _connectionRoute = ev.route ?? _connectionRoute;
+        _connectionDetail = ev.detail ?? '';
+        terminalViewModel.applyEvent(
+          TerminalEvent(
+            kind: 'connection_status',
+            state: _connectionState,
+            route: _connectionRoute,
+            detail: _connectionDetail,
+          ),
+        );
+        if (_connectionState == 'connected') {
+          _lastSyncAt = DateTime.now();
+        }
+        notifyListeners();
+
+      case 'state_sync':
+        _lastSyncAt = DateTime.now();
+        if (ev.coreName != null && ev.coreName!.isNotEmpty) {
+          _coreName = ev.coreName!;
+        }
+        _terminals = ev.terminals;
+        _spaces = ev.spaces;
+
+        // If user hasn't picked a terminal yet, select preferred saved or top attention terminal.
+        if (_selectedTerminalId == null && _terminals.isNotEmpty) {
+          final prefTid = store.prefs.lastTerminalId;
+          final exists =
+              prefTid != null && _terminals.any((t) => t.address == prefTid);
+          final target = exists
+              ? prefTid
+              : SessionClassifier.filterAndSort(
+                  _terminals,
+                  filter: SessionFilterMode.all,
+                  sort: SessionSortMode.attention,
+                ).first.address;
+          unawaited(selectTerminal(target));
+        } else if (_selectedTerminalId != null &&
+            _connectionState == 'connected') {
+          final cur = selectedTerminal;
+          if (cur == null) {
+            _terminalEndedReason = 'Session no longer exists on host';
+            _terminalEndedExitCode = null;
+            _activeAttachGen = BigInt.zero;
+          } else if (cur.state != 'live') {
+            _terminalEndedReason = cur.reason?.isNotEmpty == true
+                ? cur.reason
+                : 'Session ${cur.state}';
+            _terminalEndedExitCode = cur.exitCode;
+            _activeAttachGen = BigInt.zero;
+          } else if (_activeAttachGen == BigInt.zero &&
+              _attachInFlightTid != cur.address &&
+              _activeHost != null) {
+            final targetTid = cur.address;
+            _attachInFlightTid = targetTid;
+            unawaited(
+              RawttyBridge.attachHostTerminal(
+                hostId: _activeHost!.id,
+                terminalId: targetTid,
+                cols: _cols,
+                rows: _rows,
+                resumed: true,
+              ).catchError((_) {
+                if (_attachInFlightTid == targetTid) {
+                  _attachInFlightTid = null;
+                }
+              }),
+            );
+          }
+        }
+        _scheduleSeenMarkIfEligible();
+        notifyListeners();
+
+      case 'attach_ready':
+        if (ev.terminalAddress == _selectedTerminalId) {
+          _activeAttachGen = ev.attachGen;
+          _attachInFlightTid = null;
+          _terminalEndedReason = null;
+          _terminalEndedExitCode = null;
+          // Sync current viewport grid if device folded/rotated while attach was in flight.
+          if (_activeHost != null && store.prefs.viewMode != SessionViewMode.chat) {
+            unawaited(
+              RawttyBridge.hostSendResize(
+                hostId: _activeHost!.id,
+                terminalId: ev.terminalAddress!,
+                attachGen: ev.attachGen,
+                cols: _cols,
+                rows: _rows,
+              ).catchError((_) {}),
+            );
+          }
+          notifyListeners();
+        }
+
+      case 'terminal_snapshot':
+        if (ev.terminalAddress == _selectedTerminalId &&
+            ev.attachGen == _activeAttachGen &&
+            ev.snapshot != null) {
+          terminalViewModel.applyEvent(
+            TerminalEvent(kind: 'snapshot', snapshot: ev.snapshot),
+          );
+        }
+
+      case 'terminal_ended':
+        if (ev.terminalAddress == _selectedTerminalId) {
+          _terminalEndedReason = ev.detail ?? 'ended';
+          _terminalEndedExitCode = ev.exitCode;
+          _activeAttachGen = BigInt.zero;
+          _attachInFlightTid = null;
+          notifyListeners();
+        }
+
+      case 'activity':
+        final tid = ev.terminalAddress;
+        if (tid != null && tid.isNotEmpty) {
+          final list = _activities.putIfAbsent(tid, () => []);
+          list.add(
+            ActivityEntry(
+              id: 's-${DateTime.now().microsecondsSinceEpoch}',
+              timestamp: DateTime.now(),
+              kind: 'status',
+              status: ev.state,
+              text: ev.detail?.isNotEmpty == true
+                  ? ev.detail!
+                  : (ev.state ?? 'updated'),
+              turn: ev.turn.toInt(),
+            ),
+          );
+          if (list.length > 80) {
+            list.removeRange(0, list.length - 80);
+          }
+          notifyListeners();
+        }
+    }
+  }
+
+  /// Monotonic integer `herdr.seen` update: waits 1 s while foreground, live, and visible
+  /// so accidental launches or reconnect flashes never suppress unread badges/pushes.
+  void _scheduleSeenMarkIfEligible() {
+    if (!_isForeground || _connectionState != 'connected') {
+      _seenDwellTimer?.cancel();
+      _pendingSeenTid = null;
+      _pendingSeenTurn = null;
+      return;
+    }
+    final host = _activeHost;
+    final term = selectedTerminal;
+    if (host == null || term == null) {
+      _seenDwellTimer?.cancel();
+      _pendingSeenTid = null;
+      _pendingSeenTurn = null;
+      return;
+    }
+    final highWater = _localHighWaterSeen[term.address] ?? BigInt.zero;
+    final effectiveSeen = term.seenTurn > highWater ? term.seenTurn : highWater;
+    if (term.turn <= effectiveSeen) return;
+
+    final targetTurn = term.turn;
+    final targetTid = term.address;
+    // Do NOT restart the 1 s dwell timer if we are already counting down for this exact turn.
+    if (_seenDwellTimer?.isActive == true &&
+        _pendingSeenTid == targetTid &&
+        _pendingSeenTurn == targetTurn) {
+      return;
+    }
+
+    _seenDwellTimer?.cancel();
+    _pendingSeenTid = targetTid;
+    _pendingSeenTurn = targetTurn;
+    _seenDwellTimer = Timer(const Duration(seconds: 1), () {
+      _pendingSeenTid = null;
+      _pendingSeenTurn = null;
+      if (!_isForeground ||
+          _connectionState != 'connected' ||
+          _selectedTerminalId != targetTid) {
+        return;
+      }
+      unawaited(
+        RawttyBridge.hostMarkSeen(
+          hostId: host.id,
+          terminalId: targetTid,
+          turn: targetTurn,
+        ).then((_) {
+          final prev = _localHighWaterSeen[targetTid] ?? BigInt.zero;
+          if (targetTurn > prev) {
+            _localHighWaterSeen[targetTid] = targetTurn;
+          }
+        }).catchError((_) {}),
+      );
+    });
+  }
+
+  void _updateActivity(
+    String tid,
+    String id,
+    ActivityEntry Function(ActivityEntry) transform,
+  ) {
+    final list = _activities[tid];
+    if (list == null) return;
+    final idx = list.indexWhere((e) => e.id == id);
+    if (idx < 0) return;
+    list[idx] = transform(list[idx]);
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void debugSeedSession({
+    required String connectionState,
+    List<HostTerminalInfo> terminals = const [],
+    List<HostSpaceInfo> spaces = const [],
+    String? selectedTerminalId,
+    String? terminalEndedReason,
+    int? terminalEndedExitCode,
+  }) {
+    _connectionState = connectionState;
+    _terminals = terminals;
+    _spaces = spaces;
+    _selectedTerminalId = selectedTerminalId;
+    _terminalEndedReason = terminalEndedReason;
+    _terminalEndedExitCode = terminalEndedExitCode;
+    _lastSyncAt = DateTime.now();
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _seenDwellTimer?.cancel();
+    _draftWaitTimer?.cancel();
+    _hostSub?.cancel();
+    terminalViewModel.dispose();
+    super.dispose();
+  }
+}

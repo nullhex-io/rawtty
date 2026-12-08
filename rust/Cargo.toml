@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "rawtty-core",
     "rawtty-crypto",
+    "rawtty-cli",
 ]
 
 [workspace.package]

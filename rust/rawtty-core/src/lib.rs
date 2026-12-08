@@ -1,6 +1,7 @@
 pub mod api;
 #[allow(clippy::all, dead_code, unused_imports, unused_variables)]
 mod frb_generated;
+pub mod host;
 pub mod protocol;
 pub mod session;
 pub mod ssh;
@@ -122,6 +123,89 @@ mod tests {
         assert_ne!(ep1, ep2);
         assert!(!gate.is_current(ep1));
         assert!(gate.is_current(ep2));
+    }
+
+    #[test]
+    fn attach_input_gate_blocks_cross_terminal_and_unready_input() {
+        use crate::protocol::AttachInputGate;
+        let gate = AttachInputGate::new();
+        assert_eq!(gate.validate("t1", 1), None);
+
+        let ep1 = gate.on_connection_open();
+        let (b_ep, g1) = gate.begin_attach("t1".into());
+        assert_eq!(b_ep, ep1);
+        // Gate stays closed until attach ack + first paint!
+        assert_eq!(gate.validate("t1", g1), None);
+        assert!(gate.mark_attach_ready(ep1, g1));
+        assert_eq!(gate.validate("t1", g1), Some(ep1));
+        // Wrong terminal address or wrong attach gen must be rejected.
+        assert_eq!(gate.validate("t2", g1), None);
+        assert_eq!(gate.validate("t1", g1 + 1), None);
+
+        // Switching to t2 immediately invalidates t1's attach generation.
+        let (_, g2) = gate.begin_attach("t2".into());
+        assert_ne!(g1, g2);
+        assert_eq!(gate.validate("t1", g1), None);
+        assert_eq!(gate.validate("t2", g2), None);
+        assert!(gate.mark_attach_ready(ep1, g2));
+        assert_eq!(gate.validate("t2", g2), Some(ep1));
+
+        // Connection drop invalidates everything immediately.
+        gate.on_connection_lost();
+        assert_eq!(gate.validate("t2", g2), None);
+    }
+
+    #[test]
+    fn generate_ed25519_keypair_produces_valid_openssh_pair() {
+        let kp = crate::ssh::generate_ed25519_keypair("rawtty-test").expect("keygen");
+        assert!(kp.private_key_pem.contains("BEGIN OPENSSH PRIVATE KEY"));
+        assert!(kp.public_key_openssh.starts_with("ssh-ed25519 "));
+        assert!(kp.fingerprint_sha256.starts_with("SHA256:"));
+        // Must decode cleanly in russh
+        russh::keys::decode_secret_key(&kp.private_key_pem, None).expect("decode private key");
+    }
+
+    #[test]
+    fn mux_credit_flow_control_and_utf8_split_event_lines() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Frame>(1);
+        let mut unacked: u32 = 4096;
+        // First flush succeeds and zeroes unacked.
+        assert!(crate::host::try_flush_credit(&tx, 7, &mut unacked));
+        assert_eq!(unacked, 0);
+
+        // Second flush while queue is full MUST preserve unacked credit instead of dropping it!
+        unacked = 8192;
+        assert!(!crate::host::try_flush_credit(&tx, 7, &mut unacked));
+        assert_eq!(unacked, 8192);
+
+        // Once queue drains, credit flushes cleanly.
+        let _ = rx.try_recv().unwrap();
+        assert!(crate::host::try_flush_credit(&tx, 7, &mut unacked));
+        assert_eq!(unacked, 0);
+
+        // Multi-byte UTF-8 ("日本語") split across two DATA frames must reassemble cleanly.
+        let full = "{\"msg\":\"日本語\"}\n".as_bytes();
+        let split_at = full.len() - 6; // right inside multi-byte UTF-8 sequence!
+        let mut buf = Vec::new();
+        assert!(crate::host::drain_utf8_lines(&mut buf, &full[..split_at]).unwrap().is_empty());
+        let lines = crate::host::drain_utf8_lines(&mut buf, &full[split_at..]).unwrap();
+        assert_eq!(lines, vec!["{\"msg\":\"日本語\"}"]);
+    }
+
+    #[test]
+    fn wire_terminal_record_handles_float_progress_numeric_signal_and_labels() {
+        let raw = serde_json::json!({
+            "address": "t9",
+            "state": "live",
+            "signal": 9,
+            "status": { "state": "working", "progress": 42.6, "msg": "building" },
+            "labels": { "herdr.seen": 5, "herdr.space": "sp1" }
+        });
+        let rec: crate::protocol::TerminalRecordWire =
+            serde_json::from_value(raw).expect("lenient wire deser");
+        assert_eq!(rec.signal.as_deref(), Some("9"));
+        assert_eq!(rec.status.as_ref().unwrap().progress, Some(43));
+        assert_eq!(rec.labels.get("herdr.seen").map(String::as_str), Some("5"));
     }
 
     #[tokio::test]

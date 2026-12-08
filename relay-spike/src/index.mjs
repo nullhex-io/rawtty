@@ -238,18 +238,29 @@ async function getFcmAccessToken(env, fetchFn) {
   return cachedFcmAccess;
 }
 
-export function buildApnsRequest(pushToken, ciphertext, topic, jwt) {
+export function sanitizeCollapseId(raw) {
+  if (typeof raw !== "string") return "";
+  const normalized = raw.trim().replace(/\//g, "-");
+  return /^[A-Za-z0-9._:-]{1,64}$/.test(normalized) ? normalized : "";
+}
+
+export function buildApnsRequest(pushToken, ciphertext, topic, jwt, collapseId = "") {
+  const headers = {
+    authorization: `bearer ${jwt}`,
+    "apns-topic": topic,
+    "apns-push-type": "alert",
+    "apns-priority": "10",
+    "content-type": "application/json",
+  };
+  const cid = sanitizeCollapseId(collapseId);
+  if (cid) {
+    headers["apns-collapse-id"] = cid;
+  }
   return {
     url: `${APNS_PROD_HOST}/3/device/${encodeURIComponent(pushToken)}`,
     init: {
       method: "POST",
-      headers: {
-        authorization: `bearer ${jwt}`,
-        "apns-topic": topic,
-        "apns-push-type": "alert",
-        "apns-priority": "10",
-        "content-type": "application/json",
-      },
+      headers,
       body: JSON.stringify({
         aps: {
           "mutable-content": 1,
@@ -265,7 +276,14 @@ export function buildApnsRequest(pushToken, ciphertext, topic, jwt) {
   };
 }
 
-export function buildFcmRequest(projectId, pushToken, ciphertext, accessToken) {
+export function buildFcmRequest(projectId, pushToken, ciphertext, accessToken, collapseId = "") {
+  const cid = sanitizeCollapseId(collapseId);
+  const android = { priority: "HIGH" };
+  const data = { ct: ciphertext };
+  if (cid) {
+    android.collapse_key = cid;
+    data.collapse_id = cid;
+  }
   return {
     url: `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
     init: {
@@ -279,8 +297,8 @@ export function buildFcmRequest(projectId, pushToken, ciphertext, accessToken) {
       body: JSON.stringify({
         message: {
           token: pushToken,
-          android: { priority: "HIGH" },
-          data: { ct: ciphertext },
+          android,
+          data,
         },
       }),
     },
@@ -408,7 +426,7 @@ export async function handleRequest(request, env, fetchFn = fetch) {
     const { json, error } = await readBoundedJson(request);
     if (error) return error;
 
-    const { handle, ciphertext } = json || {};
+    const { handle, ciphertext, collapse_id } = json || {};
     if (
       typeof handle !== "string" ||
       handle.length < 24 ||
@@ -437,7 +455,7 @@ export async function handleRequest(request, env, fetchFn = fetch) {
       try {
         const jwt = await getApnsJwt(env);
         const topic = env.APNS_TOPIC || "io.nullhex.rawtty";
-        const req = buildApnsRequest(unsealed.push_token, ciphertext, topic, jwt);
+        const req = buildApnsRequest(unsealed.push_token, ciphertext, topic, jwt, collapse_id);
         const resp = await fetchFn(req.url, req.init);
         if (resp.status === 200) {
           return jsonResponse(200, { ok: true, platform: "ios" });
@@ -457,7 +475,7 @@ export async function handleRequest(request, env, fetchFn = fetch) {
     if (unsealed.platform === "android") {
       try {
         const { token, projectId } = await getFcmAccessToken(env, fetchFn);
-        const req = buildFcmRequest(projectId, unsealed.push_token, ciphertext, token);
+        const req = buildFcmRequest(projectId, unsealed.push_token, ciphertext, token, collapse_id);
         const resp = await fetchFn(req.url, req.init);
         if (resp.ok) {
           return jsonResponse(200, { ok: true, platform: "android" });

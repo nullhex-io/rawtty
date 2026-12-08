@@ -7,6 +7,33 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+class GeneratedSshKeypair {
+  final String privateKeyPem;
+  final String publicKeyOpenssh;
+  final String fingerprintSha256;
+
+  const GeneratedSshKeypair({
+    required this.privateKeyPem,
+    required this.publicKeyOpenssh,
+    required this.fingerprintSha256,
+  });
+
+  @override
+  int get hashCode =>
+      privateKeyPem.hashCode ^
+      publicKeyOpenssh.hashCode ^
+      fingerprintSha256.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is GeneratedSshKeypair &&
+          runtimeType == other.runtimeType &&
+          privateKeyPem == other.privateKeyPem &&
+          publicKeyOpenssh == other.publicKeyOpenssh &&
+          fingerprintSha256 == other.fingerprintSha256;
+}
+
 class HostConfig {
   /// Ordered list of `host:port` or `host` routes (e.g. LAN first, Tailscale second).
   final List<String> routes;
@@ -14,7 +41,7 @@ class HostConfig {
   final String privateKeyPem;
   final String? passphrase;
 
-  /// Optional expected server host key SHA-256 fingerprint (e.g. `SHA256:...`).
+  /// Expected server host key SHA-256 fingerprint(s), comma-separated (e.g. `SHA256:...`).
   final String? expectedHostKeySha256;
 
   /// Remote command to exec (defaults to `~/.local/bin/herdr-core connect`).
@@ -49,4 +76,35 @@ class HostConfig {
           passphrase == other.passphrase &&
           expectedHostKeySha256 == other.expectedHostKeySha256 &&
           remoteCommand == other.remoteCommand;
+}
+
+class ProbedRouteKey {
+  final String route;
+  final String fingerprintSha256;
+  final String keyType;
+  final String? error;
+
+  const ProbedRouteKey({
+    required this.route,
+    required this.fingerprintSha256,
+    required this.keyType,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      route.hashCode ^
+      fingerprintSha256.hashCode ^
+      keyType.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProbedRouteKey &&
+          runtimeType == other.runtimeType &&
+          route == other.route &&
+          fingerprintSha256 == other.fingerprintSha256 &&
+          keyType == other.keyType &&
+          error == other.error;
 }

@@ -30,6 +30,18 @@ class TerminalViewModel extends ChangeNotifier {
   bool appCursorKeys = false;
   int paintVersion = 0;
 
+  void reset() {
+    gridRows = List<List<TerminalRun>>.generate(rows, (_) => const []);
+    cursor = const CursorSnapshot(x: 0, y: 0, visible: true, style: 1);
+    title = '';
+    programStatus = null;
+    altScreen = false;
+    bracketedPaste = false;
+    appCursorKeys = false;
+    paintVersion++;
+    notifyListeners();
+  }
+
   void applyEvent(TerminalEvent event) {
     switch (event.kind) {
       case 'snapshot':

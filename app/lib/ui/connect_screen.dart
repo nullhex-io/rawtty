@@ -222,8 +222,9 @@ class _ConnectScreenState extends State<ConnectScreen> {
         ],
       ),
       endDrawer: PushDebugDrawer(pushService: widget.pushService),
-      body: ListView(
-        padding: const EdgeInsets.all(12),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(12),
         children: [
           // Phase 1 libghostty-vt FFI smoke banner
           Container(
@@ -469,6 +470,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ),
           ],
         ],
+        ),
       ),
     );
   }

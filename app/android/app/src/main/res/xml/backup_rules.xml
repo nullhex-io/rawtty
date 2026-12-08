@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="rawtty_push_identity.enc" />
+    <exclude domain="file" path="rawtty_ssh_vault.enc" />
+    <exclude domain="file" path="hosts.json" />
+    <exclude domain="file" path="hosts.json.bak" />
+</full-backup-content>

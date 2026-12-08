@@ -193,7 +193,7 @@ pub fn list_remote_terminals(config: HostConfig) -> Result<Vec<RemoteTerminalInf
                 rows: t.rows,
                 status_state: t.status.as_ref().and_then(|s| s.state.clone()),
                 status_kind: t.status.as_ref().and_then(|s| s.kind.clone()),
-                status_message: t.status.as_ref().and_then(|s| s.message.clone()),
+                status_message: t.status.as_ref().and_then(|s| s.msg.clone()),
             })
             .collect())
     })

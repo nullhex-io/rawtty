@@ -156,7 +156,19 @@ class TerminalPainter extends CustomPainter {
           maxLines: 1,
         )..layout();
 
-        tp.paint(canvas, Offset(run.startCol * cellW, top));
+        if (run.isWide) {
+          // Anchor wide CJK/emoji graphemes cleanly inside their exact 2-cell box so
+          // trailing ASCII / box-drawing columns never drift visually.
+          final boxW = run.colSpan * cellW;
+          final x = run.startCol * cellW;
+          canvas.save();
+          canvas.clipRect(Rect.fromLTWH(x, top, boxW, cellH));
+          final dx = tp.width < boxW ? (boxW - tp.width) / 2.0 : 0.0;
+          tp.paint(canvas, Offset(x + dx, top));
+          canvas.restore();
+        } else {
+          tp.paint(canvas, Offset(run.startCol * cellW, top));
+        }
         tp.dispose();
       }
     }

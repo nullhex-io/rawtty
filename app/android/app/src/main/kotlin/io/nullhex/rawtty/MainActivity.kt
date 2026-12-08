@@ -12,13 +12,17 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     companion object {
-        private const val CHANNEL_NAME = "io.nullhex.rawtty/push"
+        private const val PUSH_CHANNEL_NAME = "io.nullhex.rawtty/push"
+        private const val VAULT_CHANNEL_NAME = "io.nullhex.rawtty/vault"
         private const val REQ_POST_NOTIFICATIONS = 1001
         private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -30,8 +34,6 @@ class MainActivity : FlutterActivity() {
 
         fun onFcmTokenUpdated(token: String) {
             latestFcmToken = token
-            // FirebaseMessagingService.onNewToken runs on a background executor;
-            // Flutter MethodChannel.invokeMethod must execute on the main/UI thread.
             mainHandler.post {
                 activeChannel?.invokeMethod("onPushToken", token)
             }
@@ -83,10 +85,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
-        activeChannel = channel
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
 
-        channel.setMethodCallHandler { call, result ->
+        val pushChannel = MethodChannel(messenger, PUSH_CHANNEL_NAME)
+        activeChannel = pushChannel
+
+        pushChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "ensurePushIdentity" -> {
                     val identity = try {
@@ -124,7 +128,7 @@ class MainActivity : FlutterActivity() {
                     } else {
                         fetchFcmTokenAsync { token ->
                             if (!token.isNullOrBlank()) {
-                                mainHandler.post { channel.invokeMethod("onPushToken", token) }
+                                mainHandler.post { pushChannel.invokeMethod("onPushToken", token) }
                             }
                         }
                         result.success(true)
@@ -134,6 +138,82 @@ class MainActivity : FlutterActivity() {
                     val tid = pendingTerminalId
                     pendingTerminalId = null
                     result.success(tid)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        val vaultChannel = MethodChannel(messenger, VAULT_CHANNEL_NAME)
+        vaultChannel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getAppSupportDir" -> {
+                    result.success(applicationContext.filesDir.absolutePath)
+                }
+                "excludeFromBackup" -> {
+                    // Handled statically by backup_rules.xml + data_extraction_rules.xml.
+                    result.success(true)
+                }
+                "putSecret" -> {
+                    val keyRef = call.argument<String>("keyRef")
+                    val value = call.argument<String>("value")
+                    if (keyRef.isNullOrBlank() || value == null) {
+                        result.error("BAD_ARGS", "keyRef and value required", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        SshKeyStore.putSecret(applicationContext, keyRef, value)
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("KEYSTORE_WRITE", e.message ?: "Keystore write failed", null)
+                    }
+                }
+                "getSecret" -> {
+                    val keyRef = call.argument<String>("keyRef")
+                    if (keyRef.isNullOrBlank()) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    result.success(SshKeyStore.getSecret(applicationContext, keyRef))
+                }
+                "hasSecret" -> {
+                    val keyRef = call.argument<String>("keyRef")
+                    if (keyRef.isNullOrBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    result.success(SshKeyStore.hasSecret(applicationContext, keyRef))
+                }
+                "deleteSecret" -> {
+                    val keyRef = call.argument<String>("keyRef")
+                    if (!keyRef.isNullOrBlank()) {
+                        SshKeyStore.deleteSecret(applicationContext, keyRef)
+                    }
+                    result.success(true)
+                }
+                "purgeAllSecrets" -> {
+                    SshKeyStore.purgeAllSecrets(applicationContext)
+                    result.success(true)
+                }
+                "scanQrCode" -> {
+                    try {
+                        val options = GmsBarcodeScannerOptions.Builder()
+                            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                            .enableAutoZoom()
+                            .build()
+                        val scanner = GmsBarcodeScanning.getClient(this, options)
+                        scanner.startScan()
+                            .addOnSuccessListener { barcode ->
+                                result.success(barcode.rawValue)
+                            }
+                            .addOnCanceledListener {
+                                result.success(null)
+                            }
+                            .addOnFailureListener { e ->
+                                result.error("QR_SCAN_FAILED", e.message ?: "QR scanner unavailable", null)
+                            }
+                    } catch (e: Exception) {
+                        result.error("QR_SCAN_UNAVAILABLE", e.message ?: "QR scanner unavailable", null)
+                    }
                 }
                 else -> result.notImplemented()
             }

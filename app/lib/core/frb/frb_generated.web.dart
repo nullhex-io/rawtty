@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'frb_generated.dart';
+import 'host.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
 
@@ -31,6 +32,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  RustStreamSink<HostEvent> dco_decode_StreamSink_host_event_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<TerminalEvent> dco_decode_StreamSink_terminal_event_Sse(
     dynamic raw,
   );
@@ -45,6 +49,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HostConfig dco_decode_box_autoadd_host_config(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_i_32(dynamic raw);
+
+  @protected
   ProgramStatusSnapshot dco_decode_box_autoadd_program_status_snapshot(
     dynamic raw,
   );
@@ -53,13 +60,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TerminalSnapshot dco_decode_box_autoadd_terminal_snapshot(dynamic raw);
 
   @protected
+  BigInt dco_decode_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_8(dynamic raw);
+
+  @protected
   CursorSnapshot dco_decode_cursor_snapshot(dynamic raw);
 
   @protected
   DirtyRow dco_decode_dirty_row(dynamic raw);
 
   @protected
+  GeneratedSshKeypair dco_decode_generated_ssh_keypair(dynamic raw);
+
+  @protected
   HostConfig dco_decode_host_config(dynamic raw);
+
+  @protected
+  HostEvent dco_decode_host_event(dynamic raw);
+
+  @protected
+  HostSpaceInfo dco_decode_host_space_info(dynamic raw);
+
+  @protected
+  HostTerminalInfo dco_decode_host_terminal_info(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -71,10 +96,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DirtyRow> dco_decode_list_dirty_row(dynamic raw);
 
   @protected
+  List<HostSpaceInfo> dco_decode_list_host_space_info(dynamic raw);
+
+  @protected
+  List<HostTerminalInfo> dco_decode_list_host_terminal_info(dynamic raw);
+
+  @protected
   List<int> dco_decode_list_prim_u_8_loose(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ProbedRouteKey> dco_decode_list_probed_route_key(dynamic raw);
+
+  @protected
+  List<RemoteTemplateInfo> dco_decode_list_remote_template_info(dynamic raw);
 
   @protected
   List<RemoteTerminalInfo> dco_decode_list_remote_terminal_info(dynamic raw);
@@ -86,6 +123,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  int? dco_decode_opt_box_autoadd_i_32(dynamic raw);
+
+  @protected
   ProgramStatusSnapshot? dco_decode_opt_box_autoadd_program_status_snapshot(
     dynamic raw,
   );
@@ -94,7 +134,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TerminalSnapshot? dco_decode_opt_box_autoadd_terminal_snapshot(dynamic raw);
 
   @protected
+  BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
+
+  @protected
+  ProbedRouteKey dco_decode_probed_route_key(dynamic raw);
+
+  @protected
   ProgramStatusSnapshot dco_decode_program_status_snapshot(dynamic raw);
+
+  @protected
+  PromptSendOutcome dco_decode_prompt_send_outcome(dynamic raw);
+
+  @protected
+  RemoteTemplateInfo dco_decode_remote_template_info(dynamic raw);
 
   @protected
   RemoteTerminalInfo dco_decode_remote_terminal_info(dynamic raw);
@@ -115,6 +170,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_u_32(dynamic raw);
 
   @protected
+  BigInt dco_decode_u_64(dynamic raw);
+
+  @protected
   int dco_decode_u_8(dynamic raw);
 
   @protected
@@ -122,6 +180,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<HostEvent> sse_decode_StreamSink_host_event_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RustStreamSink<TerminalEvent> sse_decode_StreamSink_terminal_event_Sse(
@@ -138,6 +201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HostConfig sse_decode_box_autoadd_host_config(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
   ProgramStatusSnapshot sse_decode_box_autoadd_program_status_snapshot(
     SseDeserializer deserializer,
   );
@@ -148,13 +214,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
   CursorSnapshot sse_decode_cursor_snapshot(SseDeserializer deserializer);
 
   @protected
   DirtyRow sse_decode_dirty_row(SseDeserializer deserializer);
 
   @protected
+  GeneratedSshKeypair sse_decode_generated_ssh_keypair(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   HostConfig sse_decode_host_config(SseDeserializer deserializer);
+
+  @protected
+  HostEvent sse_decode_host_event(SseDeserializer deserializer);
+
+  @protected
+  HostSpaceInfo sse_decode_host_space_info(SseDeserializer deserializer);
+
+  @protected
+  HostTerminalInfo sse_decode_host_terminal_info(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -166,10 +252,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DirtyRow> sse_decode_list_dirty_row(SseDeserializer deserializer);
 
   @protected
+  List<HostSpaceInfo> sse_decode_list_host_space_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<HostTerminalInfo> sse_decode_list_host_terminal_info(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<int> sse_decode_list_prim_u_8_loose(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ProbedRouteKey> sse_decode_list_probed_route_key(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<RemoteTemplateInfo> sse_decode_list_remote_template_info(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<RemoteTerminalInfo> sse_decode_list_remote_terminal_info(
@@ -183,6 +289,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  int? sse_decode_opt_box_autoadd_i_32(SseDeserializer deserializer);
+
+  @protected
   ProgramStatusSnapshot? sse_decode_opt_box_autoadd_program_status_snapshot(
     SseDeserializer deserializer,
   );
@@ -193,7 +302,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  ProbedRouteKey sse_decode_probed_route_key(SseDeserializer deserializer);
+
+  @protected
   ProgramStatusSnapshot sse_decode_program_status_snapshot(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PromptSendOutcome sse_decode_prompt_send_outcome(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RemoteTemplateInfo sse_decode_remote_template_info(
     SseDeserializer deserializer,
   );
 
@@ -218,6 +346,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_u_32(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_u_64(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_u_8(SseDeserializer deserializer);
 
   @protected
@@ -226,6 +357,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_host_event_Sse(
+    RustStreamSink<HostEvent> self,
     SseSerializer serializer,
   );
 
@@ -248,6 +385,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_i_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_program_status_snapshot(
     ProgramStatusSnapshot self,
     SseSerializer serializer,
@@ -260,6 +400,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_u_8(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_cursor_snapshot(
     CursorSnapshot self,
     SseSerializer serializer,
@@ -269,7 +415,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_dirty_row(DirtyRow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_generated_ssh_keypair(
+    GeneratedSshKeypair self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_host_config(HostConfig self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_event(HostEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_space_info(HostSpaceInfo self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_terminal_info(
+    HostTerminalInfo self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -281,11 +445,35 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_dirty_row(List<DirtyRow> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_host_space_info(
+    List<HostSpaceInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_host_terminal_info(
+    List<HostTerminalInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_loose(List<int> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_probed_route_key(
+    List<ProbedRouteKey> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_remote_template_info(
+    List<RemoteTemplateInfo> self,
     SseSerializer serializer,
   );
 
@@ -305,6 +493,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_i_32(int? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_program_status_snapshot(
     ProgramStatusSnapshot? self,
     SseSerializer serializer,
@@ -317,8 +508,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_probed_route_key(
+    ProbedRouteKey self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_program_status_snapshot(
     ProgramStatusSnapshot self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_prompt_send_outcome(
+    PromptSendOutcome self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_remote_template_info(
+    RemoteTemplateInfo self,
     SseSerializer serializer,
   );
 
@@ -345,6 +560,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

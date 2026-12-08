@@ -1,0 +1,160 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+const MethodChannel kRawttyVaultChannel = MethodChannel(
+  'io.nullhex.rawtty/vault',
+);
+
+/// Abstraction over platform-native secret storage (iOS Keychain / Android Keystore),
+/// backup exclusion, app support directory, and native QR scanning.
+abstract class NativeVault {
+  Future<String> getAppSupportDir();
+  Future<void> excludeFromBackup(String path);
+  Future<void> putSecret(String keyRef, String value);
+  Future<String?> getSecret(String keyRef);
+  Future<bool> hasSecret(String keyRef);
+  Future<void> deleteSecret(String keyRef);
+  Future<void> purgeAllSecrets();
+  Future<String?> scanQrCode();
+}
+
+class MethodChannelNativeVault implements NativeVault {
+  const MethodChannelNativeVault();
+
+  @override
+  Future<String> getAppSupportDir() async {
+    try {
+      final path = await kRawttyVaultChannel.invokeMethod<String>(
+        'getAppSupportDir',
+      );
+      if (path != null && path.isNotEmpty) return path;
+    } on MissingPluginException {
+      // Fall through to temp/home dir on Linux desktop or unit tests.
+    }
+    final home = Platform.environment['HOME'] ?? Directory.systemTemp.path;
+    final dir = Directory('$home/.local/share/rawtty');
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+    return dir.path;
+  }
+
+  @override
+  Future<void> excludeFromBackup(String path) async {
+    try {
+      await kRawttyVaultChannel.invokeMethod<bool>('excludeFromBackup', {
+        'path': path,
+      });
+    } on MissingPluginException {
+      // No-op on platforms without cloud backup.
+    } on PlatformException {
+      // Ignore transient errors (e.g. .bak not yet created on first write).
+    }
+  }
+
+  @override
+  Future<void> putSecret(String keyRef, String value) async {
+    try {
+      await kRawttyVaultChannel.invokeMethod<bool>('putSecret', {
+        'keyRef': keyRef,
+        'value': value,
+      });
+    } on MissingPluginException {
+      _fallbackSecrets[keyRef] = value;
+    }
+  }
+
+  @override
+  Future<String?> getSecret(String keyRef) async {
+    try {
+      return await kRawttyVaultChannel.invokeMethod<String>('getSecret', {
+        'keyRef': keyRef,
+      });
+    } on MissingPluginException {
+      return _fallbackSecrets[keyRef];
+    }
+  }
+
+  @override
+  Future<bool> hasSecret(String keyRef) async {
+    try {
+      return await kRawttyVaultChannel.invokeMethod<bool>('hasSecret', {
+            'keyRef': keyRef,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return _fallbackSecrets.containsKey(keyRef);
+    }
+  }
+
+  @override
+  Future<void> deleteSecret(String keyRef) async {
+    try {
+      await kRawttyVaultChannel.invokeMethod<bool>('deleteSecret', {
+        'keyRef': keyRef,
+      });
+    } on MissingPluginException {
+      _fallbackSecrets.remove(keyRef);
+    }
+  }
+
+  @override
+  Future<void> purgeAllSecrets() async {
+    try {
+      await kRawttyVaultChannel.invokeMethod<bool>('purgeAllSecrets');
+    } on MissingPluginException {
+      _fallbackSecrets.clear();
+    }
+  }
+
+  @override
+  Future<String?> scanQrCode() async {
+    return kRawttyVaultChannel.invokeMethod<String>('scanQrCode');
+  }
+
+  static final Map<String, String> _fallbackSecrets = {};
+}
+
+/// Deterministic in-memory vault for widget and storage unit tests.
+class InMemoryNativeVault implements NativeVault {
+  InMemoryNativeVault(this.dirPath);
+
+  final String dirPath;
+  final Map<String, String> secrets = {};
+  final List<String> excludedPaths = [];
+  String? nextScanResult;
+
+  @override
+  Future<String> getAppSupportDir() async => dirPath;
+
+  @override
+  Future<void> excludeFromBackup(String path) async {
+    excludedPaths.add(path);
+  }
+
+  @override
+  Future<void> putSecret(String keyRef, String value) async {
+    secrets[keyRef] = value;
+  }
+
+  @override
+  Future<String?> getSecret(String keyRef) async => secrets[keyRef];
+
+  @override
+  Future<bool> hasSecret(String keyRef) async =>
+      secrets[keyRef]?.isNotEmpty == true;
+
+  @override
+  Future<void> deleteSecret(String keyRef) async {
+    secrets.remove(keyRef);
+  }
+
+  @override
+  Future<void> purgeAllSecrets() async {
+    secrets.clear();
+  }
+
+  @override
+  Future<String?> scanQrCode() async => nextScanResult;
+}

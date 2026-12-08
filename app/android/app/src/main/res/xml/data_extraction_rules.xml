@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="rawtty_push_identity.enc" />
+        <exclude domain="file" path="rawtty_ssh_vault.enc" />
+        <exclude domain="file" path="rawtty_ssh_vault.enc.tmp" />
+        <exclude domain="file" path="hosts.json" />
+        <exclude domain="file" path="hosts.json.bak" />
+        <exclude domain="file" path="hosts.json.tmp" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="rawtty_push_identity.enc" />
+        <exclude domain="file" path="rawtty_ssh_vault.enc" />
+        <exclude domain="file" path="rawtty_ssh_vault.enc.tmp" />
+        <exclude domain="file" path="hosts.json" />
+        <exclude domain="file" path="hosts.json.bak" />
+        <exclude domain="file" path="hosts.json.tmp" />
+    </device-transfer>
+</data-extraction-rules>

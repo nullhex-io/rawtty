@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'core/deep_link_router.dart';
 import 'push/push_service.dart';
-import 'ui/connect_screen.dart';
+import 'state/host_controller.dart';
+import 'storage/app_state_store.dart';
+import 'ui/rawtty_shell.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,48 +14,39 @@ void main() {
 }
 
 class RawttyApp extends StatefulWidget {
-  const RawttyApp({
-    super.key,
-    this.deepLinkRouter,
-    this.pushService,
-    this.smokeCheckFn,
-  });
+  const RawttyApp({super.key, this.stateStore});
 
-  final DeepLinkRouter? deepLinkRouter;
-  final PushService? pushService;
-  final Future<String> Function()? smokeCheckFn;
+  final AppStateStore? stateStore;
 
   @override
   State<RawttyApp> createState() => _RawttyAppState();
 }
 
 class _RawttyAppState extends State<RawttyApp> {
-  late final DeepLinkRouter _deepLinkRouter;
-  late final PushService _pushService;
-  late final bool _ownsRouter;
-  late final bool _ownsPushService;
+  final DeepLinkRouter _deepLinkRouter = DeepLinkRouter();
+  late final PushService _pushService = PushService(
+    deepLinkRouter: _deepLinkRouter,
+  );
+  late final AppStateStore _store = widget.stateStore ?? AppStateStore();
+  late final HostController _controller = HostController(
+    store: _store,
+    pushService: _pushService,
+  );
 
   @override
   void initState() {
     super.initState();
-    _ownsRouter = widget.deepLinkRouter == null && widget.pushService == null;
-    _ownsPushService = widget.pushService == null;
-    _deepLinkRouter = widget.deepLinkRouter ??
-        widget.pushService?.deepLinkRouter ??
-        DeepLinkRouter();
-    _pushService =
-        widget.pushService ?? PushService(deepLinkRouter: _deepLinkRouter);
-    unawaited(_pushService.init().catchError((Object _) {}));
+    unawaited(_pushService.init());
   }
 
   @override
   void dispose() {
-    if (_ownsPushService) {
-      _pushService.dispose();
+    _controller.dispose();
+    if (widget.stateStore == null) {
+      _store.dispose();
     }
-    if (_ownsRouter) {
-      _deepLinkRouter.dispose();
-    }
+    _pushService.dispose();
+    _deepLinkRouter.dispose();
     super.dispose();
   }
 
@@ -66,13 +59,28 @@ class _RawttyAppState extends State<RawttyApp> {
         scaffoldBackgroundColor: const Color(0xFF0C0E12),
         colorScheme: const ColorScheme.dark(
           primary: Color(0xFF38BDF8),
-          surface: Color(0xFF151922),
+          secondary: Color(0xFF4ADE80),
+          surface: Color(0xFF131822),
+          error: Color(0xFFF43F5E),
+        ),
+        inputDecorationTheme: InputDecorationTheme(
+          filled: true,
+          fillColor: const Color(0xFF131822),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: Color(0xFF263042)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: Color(0xFF263042)),
+          ),
         ),
       ),
-      home: ConnectScreen(
-        deepLinkRouter: _deepLinkRouter,
+      home: RawttyShell(
+        store: _store,
+        controller: _controller,
         pushService: _pushService,
-        smokeCheckFn: widget.smokeCheckFn,
+        deepLinkRouter: _deepLinkRouter,
       ),
     );
   }

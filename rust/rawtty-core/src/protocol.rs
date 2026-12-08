@@ -2,7 +2,9 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -283,6 +285,14 @@ impl JsonRpcResponse {
     }
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CoreInfoWire {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct HelloResult {
     pub framed: bool,
@@ -291,6 +301,8 @@ pub struct HelloResult {
     pub features: Vec<String>,
     #[serde(default)]
     pub version: String,
+    #[serde(default)]
+    pub core: CoreInfoWire,
 }
 
 impl HelloResult {
@@ -299,11 +311,81 @@ impl HelloResult {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+fn default_live_state() -> String {
+    "live".to_string()
+}
+
+fn deser_opt_u8_lenient<'de, D>(de: D) -> Result<Option<u8>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<Value>::deserialize(de)?;
+    Ok(match opt {
+        Some(Value::Number(n)) => n
+            .as_u64()
+            .map(|v| v.min(100) as u8)
+            .or_else(|| n.as_f64().map(|f| f.round().clamp(0.0, 100.0) as u8)),
+        _ => None,
+    })
+}
+
+fn deser_opt_string_lenient<'de, D>(de: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<Value>::deserialize(de)?;
+    Ok(match opt {
+        Some(Value::String(s)) => Some(s),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+fn deser_labels_lenient<'de, D>(de: D) -> Result<HashMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<HashMap<String, Value>>::deserialize(de)?;
+    let mut out = HashMap::new();
+    if let Some(map) = opt {
+        for (k, v) in map {
+            match v {
+                Value::String(s) => {
+                    out.insert(k, s);
+                }
+                Value::Number(n) => {
+                    out.insert(k, n.to_string());
+                }
+                Value::Bool(b) => {
+                    out.insert(k, b.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct TerminalStatusWire {
     pub state: Option<String>,
     pub kind: Option<String>,
-    pub message: Option<String>,
+    pub app: Option<String>,
+    pub title: Option<String>,
+    #[serde(alias = "message")]
+    pub msg: Option<String>,
+    #[serde(default, deserialize_with = "deser_opt_u8_lenient")]
+    pub progress: Option<u8>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ForegroundWire {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub pid: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -314,15 +396,100 @@ pub struct TerminalRecordWire {
     pub title: String,
     #[serde(default)]
     pub cwd: String,
+    #[serde(default = "default_live_state")]
     pub state: String,
+    #[serde(default)]
     pub cols: u16,
+    #[serde(default)]
     pub rows: u16,
+    #[serde(default)]
+    pub created_ms: u64,
+    #[serde(default)]
+    pub finished_ms: Option<u64>,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default, deserialize_with = "deser_opt_string_lenient")]
+    pub signal: Option<String>,
+    #[serde(default)]
+    pub reported: bool,
+    #[serde(default)]
     pub status: Option<TerminalStatusWire>,
+    #[serde(default)]
+    pub status_ms: Option<u64>,
+    #[serde(default)]
+    pub turn: u64,
+    #[serde(default, deserialize_with = "deser_labels_lenient")]
+    pub labels: HashMap<String, String>,
+    #[serde(default)]
+    pub foreground: Option<ForegroundWire>,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub template: Option<String>,
+    #[serde(default)]
+    pub keep: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ListResultWire {
     pub terminals: Vec<TerminalRecordWire>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SubscribeResultWire {
+    pub channel: Option<u32>,
+    #[serde(default)]
+    pub seq: u64,
+    #[serde(default)]
+    pub terminals: Vec<TerminalRecordWire>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DocGetResultWire {
+    pub value: Value,
+    #[serde(default)]
+    pub version: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TemplateInfoWire {
+    pub name: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TemplatesResultWire {
+    #[serde(default)]
+    pub templates: Vec<TemplateInfoWire>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct TerminalReadResultWire {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub screen: Option<String>,
+    #[serde(default)]
+    pub content: Option<String>,
+}
+
+impl TerminalReadResultWire {
+    pub fn into_text(self) -> String {
+        if !self.text.is_empty() {
+            self.text
+        } else if let Some(c) = self.content {
+            c
+        } else {
+            self.screen.unwrap_or_default()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -333,6 +500,87 @@ pub struct AttachResultWire {
     #[serde(default)]
     pub resize_notifications: bool,
     pub terminal: TerminalRecordWire,
+}
+
+/// Extended input-target integrity gate binding every keystroke, resize, or control
+/// action to `(conn_epoch, attach_gen, terminal_address)` so switching terminals or
+/// reconnecting can NEVER deliver stale input to the wrong agent or prompt.
+#[derive(Debug, Default)]
+pub struct AttachInputGate {
+    state: Mutex<AttachGateState>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct AttachGateState {
+    conn_epoch: u64,
+    attach_gen: u64,
+    terminal_address: Option<String>,
+    ready: bool,
+}
+
+impl AttachInputGate {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn on_connection_open(&self) -> u64 {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.conn_epoch = s.conn_epoch.wrapping_add(1).max(1);
+        s.terminal_address = None;
+        s.ready = false;
+        s.conn_epoch
+    }
+
+    pub fn on_connection_lost(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.terminal_address = None;
+        s.ready = false;
+    }
+
+    pub fn begin_attach(&self, terminal_address: String) -> (u64, u64) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.attach_gen = s.attach_gen.wrapping_add(1).max(1);
+        s.terminal_address = Some(terminal_address);
+        // Remain closed until attach ack + first paint succeeds.
+        s.ready = false;
+        (s.conn_epoch, s.attach_gen)
+    }
+
+    pub fn mark_attach_ready(&self, conn_epoch: u64, attach_gen: u64) -> bool {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.conn_epoch == conn_epoch && s.attach_gen == attach_gen && s.terminal_address.is_some()
+        {
+            s.ready = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn clear_attach(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.terminal_address = None;
+        s.ready = false;
+    }
+
+    /// Validates that input intended for `(terminal_address, attach_gen)` matches the
+    /// currently attached and ready terminal, returning `Some(conn_epoch)` if safe to enqueue.
+    pub fn validate(&self, terminal_address: &str, attach_gen: u64) -> Option<u64> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.ready
+            && s.conn_epoch != 0
+            && s.attach_gen == attach_gen
+            && s.terminal_address.as_deref() == Some(terminal_address)
+        {
+            Some(s.conn_epoch)
+        } else {
+            None
+        }
+    }
+
+    pub fn current_conn_epoch(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).conn_epoch
+    }
 }
 
 /// Hard safety invariant: atomic connection-epoch gate shared between `send_input`

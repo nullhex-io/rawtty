@@ -21,10 +21,60 @@ use zeroize::Zeroize;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const HKDF_INFO: &[u8] = b"rawtty-push-v1";
+pub const PAIRING_SAS_INFO: &[u8] = b"rawtty-pair-sas-v1";
 pub const AAD_PREFIX: &str = "rawtty-push-v1:";
 pub const MAX_PLAINTEXT_BYTES: usize = 1024;
 pub const HEADER_LEN: usize = 1 + 32 + 24;
 pub const TAG_LEN: usize = 16;
+
+/// Generate `num_bytes` of cryptographically secure OS randomness as base64url (no pad).
+pub fn generate_random_b64url(num_bytes: usize) -> String {
+    let mut raw = vec![0u8; num_bytes];
+    OsRng.fill_bytes(&mut raw);
+    let out = URL_SAFE_NO_PAD.encode(&raw);
+    raw.zeroize();
+    out
+}
+
+/// Derive a deterministic 6-digit pairing Short Authentication String (`NNN-NNN`)
+/// bound to `(pair_secret, nonce, permanent_ssh_pubkey)` using HKDF-SHA256.
+pub fn derive_pairing_sas(
+    pair_secret_b64: &str,
+    nonce: &str,
+    ssh_pubkey: &str,
+) -> Result<String, CryptoError> {
+    let secret = URL_SAFE_NO_PAD
+        .decode(pair_secret_b64.trim())
+        .map_err(|_| CryptoError::InvalidBase64)?;
+    if secret.len() < 16 {
+        return Err(CryptoError::InvalidKeyLength);
+    }
+    let mut info = Vec::with_capacity(PAIRING_SAS_INFO.len() + nonce.len() + ssh_pubkey.len() + 2);
+    info.extend_from_slice(PAIRING_SAS_INFO);
+    info.push(b':');
+    info.extend_from_slice(nonce.trim().as_bytes());
+    info.push(b':');
+    info.extend_from_slice(ssh_pubkey.trim().as_bytes());
+
+    let hk = Hkdf::<Sha256>::new(None, &secret);
+    let mut okm = [0u8; 4];
+    hk.expand(&info, &mut okm)
+        .map_err(|_| CryptoError::EncryptFailed)?;
+    let num = u32::from_be_bytes(okm) % 1_000_000;
+    Ok(format!("{:03}-{:03}", num / 1000, num % 1000))
+}
+
+/// Truncate UTF-8 string safely on character boundary so byte length <= `max_bytes`.
+pub fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_string()
+}
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CryptoError {
@@ -440,6 +490,26 @@ mod tests {
             encrypt_bytes(&pub_bytes, "d1", &big),
             Err(CryptoError::PlaintextTooLarge)
         );
+    }
+
+    #[test]
+    fn pairing_sas_and_utf8_truncation_are_deterministic_and_safe() {
+        let secret = URL_SAFE_NO_PAD.encode([0xABu8; 32]);
+        let sas1 = derive_pairing_sas(&secret, "nonce-123", "ssh-ed25519 AAAAC3Nza test").unwrap();
+        let sas2 = derive_pairing_sas(&secret, "nonce-123", "ssh-ed25519 AAAAC3Nza test").unwrap();
+        let sas3 = derive_pairing_sas(&secret, "nonce-123", "ssh-ed25519 OTHERKEY test").unwrap();
+        assert_eq!(sas1, sas2);
+        assert_eq!(sas1.len(), 7);
+        assert_eq!(sas1.as_bytes()[3], b'-');
+        assert_ne!(sas1, sas3);
+
+        // Multi-byte UTF-8 truncation must never split a codepoint.
+        let s = "hello 日本語 🚀 world";
+        for cap in 0..=s.len() {
+            let t = truncate_utf8_bytes(s, cap);
+            assert!(t.len() <= cap);
+            assert!(s.starts_with(&t));
+        }
     }
 
     #[test]

@@ -10,6 +10,7 @@
 	</array>
 	<key>keychain-access-groups</key>
 	<array>
+		<string>$(AppIdentifierPrefix)io.nullhex.rawtty</string>
 		<string>$(AppIdentifierPrefix)io.nullhex.rawtty.shared</string>
 	</array>
 </dict>

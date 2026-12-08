@@ -4,9 +4,11 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'frb/api.dart' as frb;
 import 'frb/frb_generated.dart';
+import 'frb/host.dart';
 import 'frb/session.dart';
 import 'frb/ssh.dart';
 
+export 'frb/host.dart';
 export 'frb/session.dart';
 export 'frb/ssh.dart';
 export 'frb/vt.dart';
@@ -31,7 +33,6 @@ class RawttyBridge {
   static Future<void> _doInit() async {
     final ExternalLibrary lib;
     if (Platform.isIOS || Platform.isMacOS) {
-      // Static librawtty_core.a + libghostty-vt-fat.a are -force_load'd into Runner.
       lib = ExternalLibrary.process(iKnowHowToUseIt: true);
     } else if (Platform.isAndroid) {
       lib = ExternalLibrary.open('librawtty_core.so');
@@ -65,6 +66,223 @@ class RawttyBridge {
     await ensureInitialized();
     return frb.vtSmokeCheck();
   }
+
+  // ===========================================================================
+  // Milestone 1: Multiplexed Host Connection, Spaces/Events & QR Pairing
+  // ===========================================================================
+
+  static Stream<HostEvent> connectHost({
+    required String hostId,
+    required HostConfig config,
+  }) async* {
+    await ensureInitialized();
+    yield* frb.connectHost(hostId: hostId, config: config);
+  }
+
+  static Future<void> disconnectHost(String hostId) async {
+    await ensureInitialized();
+    return frb.disconnectHost(hostId: hostId);
+  }
+
+  static Future<void> pingHost(String hostId) async {
+    await ensureInitialized();
+    return frb.pingHost(hostId: hostId);
+  }
+
+  static Future<void> reconnectHost(String hostId) async {
+    await ensureInitialized();
+    return frb.reconnectHost(hostId: hostId);
+  }
+
+  static Future<void> attachHostTerminal({
+    required String hostId,
+    required String terminalId,
+    required int cols,
+    required int rows,
+    bool resumed = false,
+  }) async {
+    await ensureInitialized();
+    return frb.attachHostTerminal(
+      hostId: hostId,
+      terminalId: terminalId,
+      cols: cols,
+      rows: rows,
+      resumed: resumed,
+    );
+  }
+
+  static Future<void> detachHostTerminal(String hostId) async {
+    await ensureInitialized();
+    return frb.detachHostTerminal(hostId: hostId);
+  }
+
+  static Future<void> hostSendInput({
+    required String hostId,
+    required String terminalId,
+    required BigInt attachGen,
+    required List<int> data,
+  }) async {
+    await ensureInitialized();
+    return frb.hostSendInput(
+      hostId: hostId,
+      terminalId: terminalId,
+      attachGen: attachGen,
+      data: data,
+    );
+  }
+
+  static Future<void> hostSendResize({
+    required String hostId,
+    required String terminalId,
+    required BigInt attachGen,
+    required int cols,
+    required int rows,
+  }) async {
+    await ensureInitialized();
+    return frb.hostSendResize(
+      hostId: hostId,
+      terminalId: terminalId,
+      attachGen: attachGen,
+      cols: cols,
+      rows: rows,
+    );
+  }
+
+  static Future<void> hostScrollTerminal(String hostId, int deltaLines) async {
+    await ensureInitialized();
+    return frb.hostScrollTerminal(hostId: hostId, deltaLines: deltaLines);
+  }
+
+  static Future<PromptSendOutcome> hostSendPrompt({
+    required String hostId,
+    required String terminalId,
+    required String text,
+  }) async {
+    await ensureInitialized();
+    return frb.hostSendPrompt(
+      hostId: hostId,
+      terminalId: terminalId,
+      text: text,
+    );
+  }
+
+  static Future<String> hostInterruptTerminal({
+    required String hostId,
+    required String terminalId,
+  }) async {
+    await ensureInitialized();
+    return frb.hostInterruptTerminal(hostId: hostId, terminalId: terminalId);
+  }
+
+  static Future<void> hostMarkSeen({
+    required String hostId,
+    required String terminalId,
+    required BigInt turn,
+  }) async {
+    await ensureInitialized();
+    return frb.hostMarkSeen(hostId: hostId, terminalId: terminalId, turn: turn);
+  }
+
+  static Future<String> hostReadTerminalText({
+    required String hostId,
+    required String terminalId,
+    int lines = 120,
+  }) async {
+    await ensureInitialized();
+    return frb.hostReadTerminalText(
+      hostId: hostId,
+      terminalId: terminalId,
+      lines: lines,
+    );
+  }
+
+  static Future<List<RemoteTemplateInfo>> hostListTemplates(
+    String hostId,
+  ) async {
+    await ensureInitialized();
+    return frb.hostListTemplates(hostId: hostId);
+  }
+
+  static Future<String> hostCreateTerminal({
+    required String hostId,
+    required String commandOrTemplate,
+    String? cwd,
+    String? name,
+    String? spaceId,
+  }) async {
+    await ensureInitialized();
+    return frb.hostCreateTerminal(
+      hostId: hostId,
+      commandOrTemplate: commandOrTemplate,
+      cwd: cwd,
+      name: name,
+      spaceId: spaceId,
+    );
+  }
+
+  static Future<void> hostKillTerminal({
+    required String hostId,
+    required String terminalId,
+  }) async {
+    await ensureInitialized();
+    return frb.hostKillTerminal(hostId: hostId, terminalId: terminalId);
+  }
+
+  static Future<GeneratedSshKeypair> generateSshKeypair(String comment) async {
+    await ensureInitialized();
+    return frb.generateSshKeypair(comment: comment);
+  }
+
+  static Future<List<ProbedRouteKey>> probeSshHostKeys(
+    List<String> routes,
+  ) async {
+    await ensureInitialized();
+    return frb.probeSshHostKeys(routes: routes);
+  }
+
+  static Future<String> computePairingSas({
+    required String pairSecretB64,
+    required String nonce,
+    required String sshPubkey,
+  }) async {
+    await ensureInitialized();
+    return frb.computePairingSas(
+      pairSecretB64: pairSecretB64,
+      nonce: nonce,
+      sshPubkey: sshPubkey,
+    );
+  }
+
+  static Future<String> enrollViaQrSsh({
+    required List<String> routes,
+    required String username,
+    required String bootstrapKeyPem,
+    required String expectedHostKeySha256,
+    required String nonce,
+    required String enrollJson,
+  }) async {
+    await ensureInitialized();
+    return frb.enrollViaQrSsh(
+      routes: routes,
+      username: username,
+      bootstrapKeyPem: bootstrapKeyPem,
+      expectedHostKeySha256: expectedHostKeySha256,
+      nonce: nonce,
+      enrollJson: enrollJson,
+    );
+  }
+
+  static Future<String> updatePushOverSsh({
+    required HostConfig config,
+    required String updateJson,
+  }) async {
+    await ensureInitialized();
+    return frb.updatePushOverSsh(config: config, updateJson: updateJson);
+  }
+
+  // ===========================================================================
+  // Legacy M0 Single-Session Helpers
+  // ===========================================================================
 
   static Future<List<RemoteTerminalInfo>> listRemoteTerminals(
     HostConfig config,

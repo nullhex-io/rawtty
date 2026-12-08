@@ -1,12 +1,24 @@
 //! Public API exposed to Flutter via `flutter_rust_bridge`.
 
 use crate::frb_generated::StreamSink;
+use crate::host::{self, HostEvent, PromptSendOutcome, RemoteTemplateInfo};
 use crate::session::{self, RemoteTerminalInfo, TerminalEvent};
-use crate::ssh::HostConfig;
+use crate::ssh::{
+    self, GeneratedSshKeypair, HostConfig, ProbedRouteKey,
+};
 use crate::vt;
+use std::time::Duration;
 
+pub use crate::host::{
+    HostEvent as FrbHostEvent, HostSpaceInfo as FrbHostSpaceInfo,
+    HostTerminalInfo as FrbHostTerminalInfo, PromptSendOutcome as FrbPromptSendOutcome,
+    RemoteTemplateInfo as FrbRemoteTemplateInfo,
+};
 pub use crate::session::{RemoteTerminalInfo as FrbTerminalInfo, TerminalEvent as FrbTerminalEvent};
-pub use crate::ssh::HostConfig as FrbHostConfig;
+pub use crate::ssh::{
+    GeneratedSshKeypair as FrbGeneratedSshKeypair, HostConfig as FrbHostConfig,
+    ProbedRouteKey as FrbProbedRouteKey,
+};
 pub use crate::vt::{
     CursorSnapshot, DirtyRow, ProgramStatusSnapshot, TerminalRun, TerminalSnapshot,
 };
@@ -16,6 +28,174 @@ pub use crate::vt::{
 pub fn vt_smoke_check() -> Result<String, String> {
     vt::vt_smoke_check()
 }
+
+// =============================================================================
+// Milestone 1: Multiplexed Host Connection, Spaces/Events, Pairing & SSH Helpers
+// =============================================================================
+
+/// Opens a persistent multiplexed framed `herdr-core connect` connection for `host_id`
+/// carrying Channel 0 RPCs, Channel E `events.subscribe`, and Channel A `terminal.attach`.
+pub fn connect_host(
+    host_id: String,
+    config: HostConfig,
+    sink: StreamSink<HostEvent>,
+) -> Result<(), String> {
+    host::connect_host(host_id, config, move |ev| sink.add(ev).is_ok())
+}
+
+pub fn disconnect_host(host_id: String) -> Result<(), String> {
+    host::disconnect_host(&host_id)
+}
+
+pub fn ping_host(host_id: String) -> Result<(), String> {
+    host::ping_host(&host_id)
+}
+
+pub fn reconnect_host(host_id: String) -> Result<(), String> {
+    host::reconnect_host(&host_id)
+}
+
+pub fn attach_host_terminal(
+    host_id: String,
+    terminal_id: String,
+    cols: u16,
+    rows: u16,
+    resumed: bool,
+) -> Result<(), String> {
+    host::attach_host_terminal(&host_id, terminal_id, cols, rows, resumed)
+}
+
+pub fn detach_host_terminal(host_id: String) -> Result<(), String> {
+    host::detach_host_terminal(&host_id)
+}
+
+pub fn host_send_input(
+    host_id: String,
+    terminal_id: String,
+    attach_gen: u64,
+    data: Vec<u8>,
+) -> Result<(), String> {
+    host::host_send_input(&host_id, terminal_id, attach_gen, data)
+}
+
+pub fn host_send_resize(
+    host_id: String,
+    terminal_id: String,
+    attach_gen: u64,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    host::host_send_resize(&host_id, terminal_id, attach_gen, cols, rows)
+}
+
+pub fn host_scroll_terminal(host_id: String, delta_lines: i32) -> Result<(), String> {
+    host::host_scroll_terminal(&host_id, delta_lines)
+}
+
+pub fn host_send_prompt(
+    host_id: String,
+    terminal_id: String,
+    text: String,
+) -> Result<PromptSendOutcome, String> {
+    host::host_send_prompt(&host_id, &terminal_id, &text)
+}
+
+pub fn host_interrupt_terminal(host_id: String, terminal_id: String) -> Result<String, String> {
+    host::host_interrupt_terminal(&host_id, &terminal_id)
+}
+
+pub fn host_mark_seen(host_id: String, terminal_id: String, turn: u64) -> Result<(), String> {
+    host::host_mark_seen(&host_id, &terminal_id, turn)
+}
+
+pub fn host_read_terminal_text(
+    host_id: String,
+    terminal_id: String,
+    lines: u32,
+) -> Result<String, String> {
+    host::host_read_terminal_text(&host_id, &terminal_id, lines)
+}
+
+pub fn host_list_templates(host_id: String) -> Result<Vec<RemoteTemplateInfo>, String> {
+    host::host_list_templates(&host_id)
+}
+
+pub fn host_create_terminal(
+    host_id: String,
+    command_or_template: String,
+    cwd: Option<String>,
+    name: Option<String>,
+    space_id: Option<String>,
+) -> Result<String, String> {
+    host::host_create_terminal(&host_id, &command_or_template, cwd, name, space_id)
+}
+
+pub fn host_kill_terminal(host_id: String, terminal_id: String) -> Result<(), String> {
+    host::host_kill_terminal(&host_id, &terminal_id)
+}
+
+/// Generates a fresh Ed25519 SSH keypair for on-device Keychain/Keystore storage.
+pub fn generate_ssh_keypair(comment: String) -> Result<GeneratedSshKeypair, String> {
+    ssh::generate_ed25519_keypair(&comment)
+}
+
+/// Probes SSH host key SHA-256 fingerprints across routes for interactive TOFU confirmation.
+pub fn probe_ssh_host_keys(routes: Vec<String>) -> Result<Vec<ProbedRouteKey>, String> {
+    Ok(session::runtime().block_on(ssh::probe_host_keys(&routes)))
+}
+
+/// Computes the deterministic 6-digit pairing SAS (`NNN-NNN`) shared with `rawtty pair`.
+pub fn compute_pairing_sas(
+    pair_secret_b64: String,
+    nonce: String,
+    ssh_pubkey: String,
+) -> Result<String, String> {
+    rawtty_crypto::derive_pairing_sas(&pair_secret_b64, &nonce, &ssh_pubkey)
+        .map_err(|e| e.to_string())
+}
+
+/// Completes 1B QR pairing over SSH port 22 using the single-use bootstrap key & pinned host key.
+pub fn enroll_via_qr_ssh(
+    routes: Vec<String>,
+    username: String,
+    bootstrap_key_pem: String,
+    expected_host_key_sha256: String,
+    nonce: String,
+    enroll_json: String,
+) -> Result<String, String> {
+    let cfg = HostConfig {
+        routes,
+        username,
+        private_key_pem: bootstrap_key_pem,
+        passphrase: None,
+        expected_host_key_sha256: Some(expected_host_key_sha256),
+        remote_command: String::new(),
+    };
+    session::runtime()
+        .block_on(ssh::exec_one_shot_stdin(
+            &cfg,
+            &format!("enroll {nonce}"),
+            enroll_json.as_bytes(),
+            Duration::from_secs(125),
+        ))
+        .map_err(|e| e.to_string())
+}
+
+/// Updates an already-enrolled phone's APNs/FCM token over its restricted `rawtty-gate` SSH key.
+pub fn update_push_over_ssh(config: HostConfig, update_json: String) -> Result<String, String> {
+    session::runtime()
+        .block_on(ssh::exec_one_shot_stdin(
+            &config,
+            "update-push",
+            update_json.as_bytes(),
+            Duration::from_secs(15),
+        ))
+        .map_err(|e| e.to_string())
+}
+
+// =============================================================================
+// Legacy Milestone 0 Single-Session Functions (preserved for spike/test parity)
+// =============================================================================
 
 /// Lists live terminals from `herdr-core` over direct SSH with Happy Eyeballs route racing.
 pub fn list_remote_terminals(config: HostConfig) -> Result<Vec<RemoteTerminalInfo>, String> {

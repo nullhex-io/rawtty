@@ -393,7 +393,7 @@ impl VtEngine {
         rc == GHOSTTY_SUCCESS && cfg.value
     }
 
-    fn is_alt_screen(&self) -> bool {
+    pub fn is_alt_screen(&self) -> bool {
         let mut screen: i32 = 0;
         let rc = unsafe {
             ghostty_terminal_get(
@@ -403,6 +403,28 @@ impl VtEngine {
             )
         };
         rc == GHOSTTY_SUCCESS && screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+    }
+
+    /// Extracts trimmed visible screen lines from a snapshot for the Chat/Activity view.
+    pub fn snapshot_visible_lines(snap: &TerminalSnapshot) -> Vec<String> {
+        let mut lines = Vec::with_capacity(snap.dirty_rows.len());
+        for row in &snap.dirty_rows {
+            let mut s = String::new();
+            let mut col: u16 = 0;
+            for run in &row.runs {
+                while col < run.start_col {
+                    s.push(' ');
+                    col += 1;
+                }
+                s.push_str(&run.text);
+                col = run.start_col.saturating_add(run.col_span);
+            }
+            lines.push(s.trim_end().to_string());
+        }
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines
     }
 
     fn read_cell_utf8(&mut self) -> &str {
