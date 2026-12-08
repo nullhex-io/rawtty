@@ -260,6 +260,12 @@ impl HostEvent {
         e.turn = turn;
         e
     }
+
+    pub fn usage_sync(usage_json: String) -> Self {
+        let mut e = Self::base("usage_sync");
+        e.detail = Some(usage_json);
+        e
+    }
 }
 
 enum HostCmd {
@@ -733,6 +739,52 @@ pub fn host_put_file(
         .and_then(|v| v.as_u64())
         .unwrap_or(data.len() as u64);
     Ok(PutFileOutcome { path, bytes })
+}
+
+/// Fetches the host's AI provider usage JSON from `doc.get("rawtty-usage")`.
+/// When `force_refresh` is true, asks the host to run `rawtty usage --publish` first.
+pub fn host_get_usage(host_id: &str, force_refresh: bool) -> Result<String, String> {
+    if force_refresh {
+        let res = call_host_rpc_blocking(
+            host_id,
+            "machine.exec",
+            json!({
+                "argv": ["rawtty", "usage", "--publish"],
+                "timeout": 25.0,
+            }),
+            false,
+            Duration::from_secs(28),
+        );
+        let should_fallback = match &res {
+            Err(msg) => !msg.contains("timed out"),
+            Ok(v) => v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0) != 0,
+        };
+        if should_fallback {
+            let _ = call_host_rpc_blocking(
+                host_id,
+                "machine.exec",
+                json!({
+                    "line": "\"$HOME/.local/bin/rawtty\" usage --publish",
+                    "timeout": 25.0,
+                }),
+                false,
+                Duration::from_secs(28),
+            );
+        }
+    }
+    let val = call_host_rpc_blocking(
+        host_id,
+        "doc.get",
+        json!({ "name": "rawtty-usage" }),
+        false,
+        RPC_TIMEOUT,
+    )?;
+    let doc: DocGetResultWire =
+        serde_json::from_value(val).map_err(|e| format!("Invalid doc.get reply: {e}"))?;
+    if doc.value.is_null() {
+        return Ok(String::new());
+    }
+    serde_json::to_string(&doc.value).map_err(|e| format!("Encode usage JSON: {e}"))
 }
 
 // =============================================================================
@@ -1284,6 +1336,23 @@ where
         spaces.clone(),
     ));
 
+    // 5b. Non-blocking best-effort fetch of `doc.get("rawtty-usage")` for AI quota meters.
+    {
+        let rx = send_rpc("doc.get".into(), json!({ "name": "rawtty-usage" }), false, RPC_TIMEOUT);
+        let emit_u = Arc::clone(&emit);
+        tokio::spawn(async move {
+            if let Ok(Ok(uval)) = rx.await {
+                if let Ok(doc) = serde_json::from_value::<DocGetResultWire>(uval) {
+                    if !doc.value.is_null() {
+                        if let Ok(s) = serde_json::to_string(&doc.value) {
+                            let _ = emit_u(HostEvent::usage_sync(s));
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     // Active attach state (monotonic generation, fresh VtEngine per attach)
     struct ActiveAttach {
         terminal_id: String,
@@ -1313,6 +1382,10 @@ where
 
     let mut spaces_tick = tokio::time::interval(Duration::from_millis(600));
     spaces_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+    let mut usage_tick = tokio::time::interval(Duration::from_secs(180));
+    usage_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    usage_tick.tick().await; // skip immediate tick (already fetched on connect)
 
     let (doc_refresh_tx, mut doc_refresh_rx) = mpsc::channel::<Vec<HostSpaceInfo>>(4);
     let (ping_fail_tx, mut ping_fail_rx) = mpsc::channel::<String>(2);
@@ -1710,6 +1783,21 @@ where
                         }
                     });
                 }
+            }
+            _ = usage_tick.tick() => {
+                let rx = send_rpc("doc.get".into(), json!({ "name": "rawtty-usage" }), false, RPC_TIMEOUT);
+                let emit_u = Arc::clone(&emit);
+                tokio::spawn(async move {
+                    if let Ok(Ok(val)) = rx.await {
+                        if let Ok(doc) = serde_json::from_value::<DocGetResultWire>(val) {
+                            if !doc.value.is_null() {
+                                if let Ok(s) = serde_json::to_string(&doc.value) {
+                                    let _ = emit_u(HostEvent::usage_sync(s));
+                                }
+                            }
+                        }
+                    }
+                });
             }
             cmd = cmd_rx.recv() => match cmd {
                 None | Some(HostCmd::Disconnect) => {

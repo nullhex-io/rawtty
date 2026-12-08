@@ -235,6 +235,27 @@ pub async fn run_notify_daemon(relay_override: Option<String>) -> Result<(), Str
         herdr_socket_path().display()
     );
 
+    // Background AI provider usage publisher (every 5 minutes; non-blocking to push alerts).
+    tokio::spawn(async {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let mut interval = tokio::time::interval(Duration::from_secs(300));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            let sock = herdr_socket_path();
+            if !sock.exists() {
+                continue;
+            }
+            if let Ok(snap) = tokio::task::spawn_blocking(crate::usage::collect_usage_snapshot).await {
+                if !snap.providers.is_empty() {
+                    if let Err(e) = crate::usage::publish_usage_doc(&sock, &snap).await {
+                        eprintln!("rawtty-notify: usage publish skipped ({e})");
+                    }
+                }
+            }
+        }
+    });
+
     loop {
         let sock = herdr_socket_path();
         if !sock.exists() {

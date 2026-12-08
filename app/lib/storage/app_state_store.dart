@@ -133,6 +133,17 @@ class AppPreferences {
     this.viewMode = SessionViewMode.vt,
     this.sidebarWidth = 280.0,
     this.fontSize = 11.5,
+    this.fontId = 'system',
+    this.lineHeight = 1.15,
+    this.themeId = 'midnight',
+    this.backdropId = 'solid',
+    this.backgroundDim = 0.78,
+    this.customBackgroundFile,
+    this.cursorStyle = 'auto',
+    this.showKeybar = true,
+    this.showDuoRail = true,
+    this.hapticsEnabled = true,
+    this.agentDefaultView = 'remember',
     this.lastHostId,
     this.lastTerminalId,
     this.collapsedSpaces = const {},
@@ -145,6 +156,19 @@ class AppPreferences {
   final SessionViewMode viewMode;
   final double sidebarWidth;
   final double fontSize;
+  final String fontId;
+  final double lineHeight;
+  final String themeId;
+  final String backdropId;
+  final double backgroundDim;
+
+  /// Basename inside appSupportDir (never an absolute path, so iOS container UUID upgrades never break it).
+  final String? customBackgroundFile;
+  final String cursorStyle;
+  final bool showKeybar;
+  final bool showDuoRail;
+  final bool hapticsEnabled;
+  final String agentDefaultView;
   final String? lastHostId;
   final String? lastTerminalId;
   final Set<String> collapsedSpaces;
@@ -157,6 +181,18 @@ class AppPreferences {
     SessionViewMode? viewMode,
     double? sidebarWidth,
     double? fontSize,
+    String? fontId,
+    double? lineHeight,
+    String? themeId,
+    String? backdropId,
+    double? backgroundDim,
+    String? customBackgroundFile,
+    bool clearCustomBackgroundFile = false,
+    String? cursorStyle,
+    bool? showKeybar,
+    bool? showDuoRail,
+    bool? hapticsEnabled,
+    String? agentDefaultView,
     String? lastHostId,
     bool clearLastHostId = false,
     String? lastTerminalId,
@@ -170,6 +206,19 @@ class AppPreferences {
       viewMode: viewMode ?? this.viewMode,
       sidebarWidth: sidebarWidth ?? this.sidebarWidth,
       fontSize: fontSize ?? this.fontSize,
+      fontId: fontId ?? this.fontId,
+      lineHeight: lineHeight ?? this.lineHeight,
+      themeId: themeId ?? this.themeId,
+      backdropId: backdropId ?? this.backdropId,
+      backgroundDim: backgroundDim ?? this.backgroundDim,
+      customBackgroundFile: clearCustomBackgroundFile
+          ? null
+          : (customBackgroundFile ?? this.customBackgroundFile),
+      cursorStyle: cursorStyle ?? this.cursorStyle,
+      showKeybar: showKeybar ?? this.showKeybar,
+      showDuoRail: showDuoRail ?? this.showDuoRail,
+      hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+      agentDefaultView: agentDefaultView ?? this.agentDefaultView,
       lastHostId: clearLastHostId ? null : (lastHostId ?? this.lastHostId),
       lastTerminalId: clearLastTerminalId
           ? null
@@ -188,10 +237,28 @@ class AppPreferences {
     'view_mode': viewMode.name,
     'sidebar_width': sidebarWidth,
     'font_size': fontSize,
+    'font_id': fontId,
+    'line_height': lineHeight,
+    'theme_id': themeId,
+    'backdrop_id': backdropId,
+    'background_dim': backgroundDim,
+    'custom_background_file': customBackgroundFile,
+    'cursor_style': cursorStyle,
+    'show_keybar': showKeybar,
+    'show_duo_rail': showDuoRail,
+    'haptics_enabled': hapticsEnabled,
+    'agent_default_view': agentDefaultView,
     'last_host_id': lastHostId,
     'last_terminal_id': lastTerminalId,
     'collapsed_spaces': collapsedSpaces.toList()..sort(),
   };
+
+  static String? _sanitizeBgFile(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (!RegExp(r'^wallpaper_\d+\.(png|jpg)$').hasMatch(trimmed)) return null;
+    return trimmed;
+  }
 
   static AppPreferences fromJson(Map<String, dynamic> json) {
     const known = {
@@ -202,6 +269,17 @@ class AppPreferences {
       'view_mode',
       'sidebar_width',
       'font_size',
+      'font_id',
+      'line_height',
+      'theme_id',
+      'backdrop_id',
+      'background_dim',
+      'custom_background_file',
+      'cursor_style',
+      'show_keybar',
+      'show_duo_rail',
+      'haptics_enabled',
+      'agent_default_view',
       'last_host_id',
       'last_terminal_id',
       'collapsed_spaces',
@@ -216,6 +294,11 @@ class AppPreferences {
           if (v.name == raw) return v;
         }
       }
+      return fallback;
+    }
+
+    String parseChoice(Object? raw, Set<String> allowed, String fallback) {
+      if (raw is String && allowed.contains(raw)) return raw;
       return fallback;
     }
 
@@ -242,6 +325,35 @@ class AppPreferences {
         8.0,
         24.0,
       ),
+      fontId: (json['font_id'] as String?)?.trim().isNotEmpty == true
+          ? (json['font_id'] as String).trim()
+          : 'system',
+      lineHeight: ((json['line_height'] as num?)?.toDouble() ?? 1.15).clamp(
+        1.0,
+        1.45,
+      ),
+      themeId: (json['theme_id'] as String?)?.trim().isNotEmpty == true
+          ? (json['theme_id'] as String).trim()
+          : 'midnight',
+      backdropId: (json['backdrop_id'] as String?)?.trim().isNotEmpty == true
+          ? (json['backdrop_id'] as String).trim()
+          : 'solid',
+      backgroundDim: ((json['background_dim'] as num?)?.toDouble() ?? 0.78)
+          .clamp(0.35, 0.95),
+      customBackgroundFile: _sanitizeBgFile(json['custom_background_file']),
+      cursorStyle: parseChoice(
+        json['cursor_style'],
+        const {'auto', 'block', 'bar', 'underline'},
+        'auto',
+      ),
+      showKeybar: (json['show_keybar'] as bool?) ?? true,
+      showDuoRail: (json['show_duo_rail'] as bool?) ?? true,
+      hapticsEnabled: (json['haptics_enabled'] as bool?) ?? true,
+      agentDefaultView: parseChoice(
+        json['agent_default_view'],
+        const {'remember', 'vt', 'chat'},
+        'remember',
+      ),
       lastHostId: json['last_host_id'] as String?,
       lastTerminalId: json['last_terminal_id'] as String?,
       collapsedSpaces: ((json['collapsed_spaces'] as List?) ?? const [])
@@ -266,6 +378,7 @@ class AppStateStore extends ChangeNotifier {
   List<SavedHost> _hosts = const [];
   AppPreferences _prefs = const AppPreferences();
   bool _loaded = false;
+  bool _customBackgroundExists = false;
   bool _readOnlyHigherSchema = false;
   bool _readOnlyPrefsSchema = false;
   String? _loadWarning;
@@ -359,6 +472,7 @@ class AppStateStore extends ChangeNotifier {
       }
     }
 
+    _refreshCustomBackgroundCache();
     _loaded = true;
     notifyListeners();
   }
@@ -426,6 +540,106 @@ class AppStateStore extends ChangeNotifier {
     _prefs = next;
     notifyListeners();
     _schedulePrefsSave();
+  }
+
+  bool get hasCustomBackground => _customBackgroundExists && customBackgroundPath != null;
+
+  /// Resolves the active custom background photo inside `appSupportDir` (safe across iOS container upgrades).
+  String? get customBackgroundPath {
+    final f = _prefs.customBackgroundFile;
+    if (f == null || f.isEmpty || _dirPath.isEmpty) return null;
+    return '$_dirPath/$f';
+  }
+
+  void _refreshCustomBackgroundCache() {
+    final p = customBackgroundPath;
+    _customBackgroundExists = p != null && File(p).existsSync();
+    if (!_customBackgroundExists && _prefs.backdropId == 'image') {
+      _prefs = _prefs.copyWith(backdropId: 'solid', clearCustomBackgroundFile: true);
+    }
+  }
+
+  /// Saves a user-chosen terminal wallpaper image locally in `appSupportDir` (excluded from backup)
+  /// with a unique timestamped filename so Flutter's `FileImage` cache refreshes cleanly.
+  Future<String> saveCustomBackground(Uint8List bytes, {String ext = 'jpg'}) async {
+    if (_dirPath.isEmpty) {
+      _dirPath = await _vault.getAppSupportDir();
+    }
+    if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) {
+      throw ArgumentError('Background image must be 1 byte to 8 MiB');
+    }
+    final safeExt = (ext.toLowerCase() == 'png') ? 'png' : 'jpg';
+    final fileName = 'wallpaper_${DateTime.now().millisecondsSinceEpoch}.$safeExt';
+    final fullPath = '$_dirPath/$fileName';
+    final tmpPath = '$fullPath.tmp';
+    final oldFile = _prefs.customBackgroundFile;
+
+    await File(tmpPath).writeAsBytes(bytes, flush: true);
+    await File(tmpPath).rename(fullPath);
+    await _vault.excludeFromBackup(fullPath);
+
+    _customBackgroundExists = true;
+    updatePrefs(
+      (p) => p.copyWith(
+        backdropId: 'image',
+        customBackgroundFile: fileName,
+      ),
+    );
+    await flushNow();
+
+    if (oldFile != null && oldFile != fileName) {
+      try {
+        final f = File('$_dirPath/$oldFile');
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+    return fullPath;
+  }
+
+  Future<void> clearCustomBackground() async {
+    final oldFile = _prefs.customBackgroundFile;
+    _customBackgroundExists = false;
+    updatePrefs(
+      (p) => p.copyWith(
+        backdropId: p.backdropId == 'image' ? 'solid' : p.backdropId,
+        clearCustomBackgroundFile: true,
+      ),
+    );
+    await flushNow();
+    if (oldFile != null && _dirPath.isNotEmpty) {
+      try {
+        final f = File('$_dirPath/$oldFile');
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> resetAppearanceDefaults() async {
+    final oldFile = _prefs.customBackgroundFile;
+    _customBackgroundExists = false;
+    updatePrefs(
+      (p) => p.copyWith(
+        fontSize: 11.5,
+        fontId: 'system',
+        lineHeight: 1.15,
+        themeId: 'midnight',
+        backdropId: 'solid',
+        backgroundDim: 0.78,
+        clearCustomBackgroundFile: true,
+        cursorStyle: 'auto',
+        showKeybar: true,
+        showDuoRail: true,
+        hapticsEnabled: true,
+        agentDefaultView: 'remember',
+      ),
+    );
+    await flushNow();
+    if (oldFile != null && _dirPath.isNotEmpty) {
+      try {
+        final f = File('$_dirPath/$oldFile');
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {}
+    }
   }
 
   Future<void> flushNow() async {

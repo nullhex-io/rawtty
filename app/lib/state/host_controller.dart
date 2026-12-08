@@ -62,6 +62,107 @@ class SessionSpaceGroup {
   final int attentionCount;
 }
 
+class HostUsageWindow {
+  const HostUsageWindow({
+    required this.label,
+    required this.usedPercent,
+    this.resetAt,
+    this.resetLabel,
+  });
+
+  final String label;
+  final int usedPercent;
+  final DateTime? resetAt;
+  final String? resetLabel;
+}
+
+class HostUsageProvider {
+  const HostUsageProvider({
+    required this.id,
+    required this.name,
+    required this.windows,
+  });
+
+  final String id;
+  final String name;
+  final List<HostUsageWindow> windows;
+
+  int get maxUsedPercent {
+    var m = 0;
+    for (final w in windows) {
+      if (w.usedPercent > m) m = w.usedPercent;
+    }
+    return m;
+  }
+}
+
+class HostUsageSnapshot {
+  const HostUsageSnapshot({
+    this.updatedAt,
+    required this.providers,
+  });
+
+  final DateTime? updatedAt;
+  final List<HostUsageProvider> providers;
+
+  int get peakUsedPercent {
+    var m = 0;
+    for (final p in providers) {
+      final pm = p.maxUsedPercent;
+      if (pm > m) m = pm;
+    }
+    return m;
+  }
+
+  static HostUsageSnapshot? tryParse(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is! Map<String, dynamic>) return null;
+      final ms = (decoded['updated_at_ms'] as num?)?.toInt() ?? 0;
+      final rawProviders = decoded['providers'];
+      if (rawProviders is! List) return null;
+      final providers = <HostUsageProvider>[];
+      for (final item in rawProviders) {
+        if (item is! Map<String, dynamic>) continue;
+        final id = (item['id'] as String?)?.trim() ?? '';
+        final name = (item['name'] as String?)?.trim() ?? id;
+        final rawWins = item['windows'];
+        if (id.isEmpty || rawWins is! List) continue;
+        final windows = <HostUsageWindow>[];
+        for (final w in rawWins) {
+          if (w is! Map<String, dynamic>) continue;
+          final label = (w['label'] as String?)?.trim() ?? '';
+          final pct = (w['used_percent'] as num?)?.round();
+          if (label.isEmpty || pct == null) continue;
+          final resetStr = w['reset_at'] as String?;
+          final resetAt = resetStr != null ? DateTime.tryParse(resetStr) : null;
+          final resetLabel = w['reset_label'] as String?;
+          windows.add(
+            HostUsageWindow(
+              label: label,
+              usedPercent: pct.clamp(0, 1000),
+              resetAt: resetAt,
+              resetLabel: resetLabel,
+            ),
+          );
+        }
+        if (windows.isNotEmpty) {
+          providers.add(HostUsageProvider(id: id, name: name, windows: windows));
+        }
+      }
+      if (providers.isEmpty) return null;
+      return HostUsageSnapshot(
+        updatedAt: ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null,
+        providers: providers,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 /// Pure helpers for classifying, filtering, sorting, and grouping `herdr-core` sessions.
 class SessionClassifier {
   static const _knownAgentBins = {
@@ -247,6 +348,7 @@ class HostController extends ChangeNotifier {
   List<HostSpaceInfo> _spaces = const [];
 
   String? _selectedTerminalId;
+  String? _previousTerminalId;
   BigInt _activeAttachGen = BigInt.zero;
   String? _attachInFlightTid;
   int _cols = 80;
@@ -264,6 +366,9 @@ class HostController extends ChangeNotifier {
   BigInt? _pendingSeenTurn;
   bool _sendingPrompt = false;
   bool _uploadingImage = false;
+  bool _refreshingUsage = false;
+  int _usageRefreshGen = 0;
+  HostUsageSnapshot? _usageSnapshot;
   Timer? _seenDwellTimer;
   Timer? _draftWaitTimer;
 
@@ -290,8 +395,62 @@ class HostController extends ChangeNotifier {
   int get rows => _rows;
   bool get sendingPrompt => _sendingPrompt;
   bool get uploadingImage => _uploadingImage;
+  bool get refreshingUsage => _refreshingUsage;
+  HostUsageSnapshot? get usageSnapshot => _usageSnapshot;
+  int? get peakUsagePercent => _usageSnapshot?.peakUsedPercent;
   String? get terminalEndedReason => _terminalEndedReason;
   int? get terminalEndedExitCode => _terminalEndedExitCode;
+
+  String? get previousLiveTerminalId {
+    final prev = _previousTerminalId;
+    if (prev == null || prev == _selectedTerminalId) return null;
+    final exists = _terminals.any(
+      (t) => t.address == prev && SessionClassifier.isLive(t),
+    );
+    return exists ? prev : null;
+  }
+
+  /// Resolves the next terminal to jump to:
+  /// 1) Highest-priority live session needing attention (blocked/error/unread) other than current.
+  /// 2) Otherwise, the next live session in the current filtered list (or all live sessions).
+  String? resolveNextTargetTerminalId() {
+    final live = SessionClassifier.filterAndSort(
+      _terminals,
+      filter: SessionFilterMode.all,
+      sort: SessionSortMode.attention,
+    );
+    if (live.isEmpty) return null;
+
+    for (final t in live) {
+      if (t.address == _selectedTerminalId) continue;
+      if (SessionClassifier.needsAttention(t) || SessionClassifier.isUnread(t)) {
+        return t.address;
+      }
+    }
+
+    final pool = visibleTerminals.length > 1 ? visibleTerminals : live;
+    if (pool.isEmpty) return null;
+    final curIdx = pool.indexWhere((t) => t.address == _selectedTerminalId);
+    if (curIdx < 0) {
+      return pool.first.address;
+    }
+    final next = pool[(curIdx + 1) % pool.length].address;
+    return next == _selectedTerminalId ? null : next;
+  }
+
+  Future<bool> selectNextAttentionOrLiveTerminal() async {
+    final target = resolveNextTargetTerminalId();
+    if (target == null) return false;
+    await selectTerminal(target, autoDefaultView: true);
+    return true;
+  }
+
+  Future<bool> selectPreviousTerminal() async {
+    final prev = previousLiveTerminalId;
+    if (prev == null) return false;
+    await selectTerminal(prev, autoDefaultView: true);
+    return true;
+  }
 
   HostTerminalInfo? get selectedTerminal {
     final tid = _selectedTerminalId;
@@ -304,6 +463,15 @@ class HostController extends ChangeNotifier {
 
   int get totalAttentionCount => _terminals
       .where((t) => SessionClassifier.needsAttention(t) || (t.state == 'live' && SessionClassifier.isUnread(t)))
+      .length;
+
+  int get otherAttentionCount => _terminals
+      .where(
+        (t) =>
+            t.address != _selectedTerminalId &&
+            (SessionClassifier.needsAttention(t) ||
+                (t.state == 'live' && SessionClassifier.isUnread(t))),
+      )
       .length;
 
   int get blockedCount =>
@@ -399,6 +567,7 @@ class HostController extends ChangeNotifier {
     _terminals = const [];
     _spaces = const [];
     _selectedTerminalId = null;
+    _previousTerminalId = null;
     _activeAttachGen = BigInt.zero;
     _attachInFlightTid = null;
     _terminalEndedReason = null;
@@ -409,6 +578,9 @@ class HostController extends ChangeNotifier {
     _activities.clear();
     _readBackfill.clear();
     _localHighWaterSeen.clear();
+    _usageRefreshGen++;
+    _usageSnapshot = null;
+    _refreshingUsage = false;
     terminalViewModel.reset();
     notifyListeners();
   }
@@ -454,6 +626,9 @@ class HostController extends ChangeNotifier {
     _seenDwellTimer?.cancel();
     _pendingSeenTid = null;
     _pendingSeenTurn = null;
+    if (_selectedTerminalId != null && _selectedTerminalId != terminalId) {
+      _previousTerminalId = _selectedTerminalId;
+    }
     _selectedTerminalId = terminalId;
     _activeAttachGen = BigInt.zero;
     _attachInFlightTid = null;
@@ -462,10 +637,21 @@ class HostController extends ChangeNotifier {
     terminalViewModel.reset();
     store.updatePrefs((p) => p.copyWith(lastTerminalId: terminalId));
 
-    // Default plain shells (`reported == false`) to Raw VT when autoDefaultView is requested.
+    // Default plain shells to Raw VT; honor user's `agentDefaultView` setting for live agents.
     final info = selectedTerminal;
-    if (autoDefaultView && info != null && !SessionClassifier.isAgent(info)) {
-      store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt));
+    if (autoDefaultView && info != null) {
+      if (!SessionClassifier.isAgent(info)) {
+        store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt));
+      } else {
+        switch (store.prefs.agentDefaultView) {
+          case 'vt':
+            store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt));
+          case 'chat':
+            store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.chat));
+          default:
+            break;
+        }
+      }
     }
 
     if (info != null && info.state != 'live') {
@@ -642,18 +828,52 @@ class HostController extends ChangeNotifier {
     return true;
   }
 
-  Future<void> refreshBackfill(String terminalId) async {
+  Future<bool> refreshBackfill(String terminalId, {int lines = 300}) async {
     final host = _activeHost;
-    if (host == null || _connectionState != 'connected') return;
+    if (host == null || _connectionState != 'connected') return false;
     try {
       final text = await RawttyBridge.hostReadTerminalText(
         hostId: host.id,
         terminalId: terminalId,
-        lines: 120,
+        lines: lines,
       );
       _readBackfill[terminalId] = text;
       notifyListeners();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> refreshUsage({bool forceRefresh = true}) async {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected' || _refreshingUsage) {
+      return;
+    }
+    final targetHostId = host.id;
+    final gen = ++_usageRefreshGen;
+    _refreshingUsage = true;
+    notifyListeners();
+    try {
+      final raw = await RawttyBridge.hostGetUsage(
+        hostId: targetHostId,
+        forceRefresh: forceRefresh,
+      );
+      if (_activeHost?.id != targetHostId || _usageRefreshGen != gen) {
+        return;
+      }
+      final parsed = HostUsageSnapshot.tryParse(raw);
+      if (parsed != null) {
+        _usageSnapshot = parsed;
+      }
+    } catch (_) {
+      // Best-effort: host may not have rawtty usage collectors installed.
+    } finally {
+      if (_usageRefreshGen == gen) {
+        _refreshingUsage = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<List<RemoteTemplateInfo>> listTemplates() async {
@@ -917,6 +1137,13 @@ class HostController extends ChangeNotifier {
           }
           notifyListeners();
         }
+
+      case 'usage_sync':
+        final parsed = HostUsageSnapshot.tryParse(ev.detail ?? '');
+        if (parsed != null) {
+          _usageSnapshot = parsed;
+          notifyListeners();
+        }
     }
   }
 
@@ -996,6 +1223,8 @@ class HostController extends ChangeNotifier {
     List<HostTerminalInfo> terminals = const [],
     List<HostSpaceInfo> spaces = const [],
     String? selectedTerminalId,
+    String? previousTerminalId,
+    HostUsageSnapshot? usageSnapshot,
     String? terminalEndedReason,
     int? terminalEndedExitCode,
   }) {
@@ -1006,6 +1235,12 @@ class HostController extends ChangeNotifier {
     _terminals = terminals;
     _spaces = spaces;
     _selectedTerminalId = selectedTerminalId;
+    if (previousTerminalId != null) {
+      _previousTerminalId = previousTerminalId;
+    }
+    if (usageSnapshot != null) {
+      _usageSnapshot = usageSnapshot;
+    }
     _terminalEndedReason = terminalEndedReason;
     _terminalEndedExitCode = terminalEndedExitCode;
     _lastSyncAt = DateTime.now();

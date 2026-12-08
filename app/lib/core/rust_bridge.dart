@@ -243,6 +243,14 @@ class RawttyBridge {
     );
   }
 
+  static Future<String> hostGetUsage({
+    required String hostId,
+    bool forceRefresh = false,
+  }) async {
+    await ensureInitialized();
+    return frb.hostGetUsage(hostId: hostId, forceRefresh: forceRefresh);
+  }
+
   static Future<GeneratedSshKeypair> generateSshKeypair(String comment) async {
     await ensureInitialized();
     return frb.generateSshKeypair(comment: comment);

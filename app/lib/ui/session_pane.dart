@@ -8,6 +8,7 @@ import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
 import '../storage/native_vault.dart';
 import '../terminal/terminal_canvas.dart';
+import '../theme/rawtty_theme.dart';
 import 'chat_view.dart';
 
 /// Hoisted dual-mode active session viewport (Raw VT | Chat Activity) with:
@@ -25,6 +26,7 @@ class SessionPane extends StatefulWidget {
     required this.onToggleSidebar,
     required this.onShowSessions,
     required this.onOpenRepairHost,
+    required this.onOpenSettings,
   });
 
   final AppStateStore store;
@@ -34,6 +36,7 @@ class SessionPane extends StatefulWidget {
   final VoidCallback onToggleSidebar;
   final VoidCallback onShowSessions;
   final VoidCallback onOpenRepairHost;
+  final VoidCallback onOpenSettings;
 
   @override
   State<SessionPane> createState() => _SessionPaneState();
@@ -176,6 +179,9 @@ class _SessionPaneState extends State<SessionPane> {
       builder: (context, _) {
         final ctrl = widget.controller;
         final prefs = widget.store.prefs;
+        final theme = RawttyThemePreset.byId(prefs.themeId);
+        final fontFamily = RawttyFontPreset.byId(prefs.fontId).resolveFamily();
+        final bgPath = widget.store.customBackgroundPath;
         final term = ctrl.selectedTerminal;
         final isChat = prefs.viewMode == SessionViewMode.chat;
         final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
@@ -183,9 +189,11 @@ class _SessionPaneState extends State<SessionPane> {
 
         if (ctrl.selectedTerminalId == null) {
           return _EmptySessionPlaceholder(
+            theme: theme,
             showToggleButton: !widget.isWideSplit || widget.isSidebarCollapsed,
             isWideSplit: widget.isWideSplit,
             onToggleSidebar: widget.onShowSessions,
+            onOpenSettings: widget.onOpenSettings,
             connectionState: ctrl.connectionState,
             connectionDetail: ctrl.connectionDetail,
             onRetry: ctrl.retryConnection,
@@ -196,13 +204,21 @@ class _SessionPaneState extends State<SessionPane> {
             ? SessionClassifier.displayTitle(term)
             : ctrl.selectedTerminalId!;
 
+        final hasCustomBackdrop = TerminalBackdropLayer.isCustomBackdropActive(
+          backdropId: prefs.backdropId,
+          hasCustomImage: widget.store.hasCustomBackground,
+        );
+
         return Column(
           children: [
             // Compact 28dp top header flush at y = 0 (no wasted 56dp AppBar)
             Container(
               height: 28,
               padding: const EdgeInsets.symmetric(horizontal: 6),
-              color: const Color(0xFF131822),
+              decoration: BoxDecoration(
+                color: theme.surfaceBg,
+                border: Border(bottom: BorderSide(color: theme.borderColor, width: 0.5)),
+              ),
               child: Row(
                 children: [
                   Tooltip(
@@ -227,8 +243,8 @@ class _SessionPaneState extends State<SessionPane> {
                                       : Icons.keyboard_double_arrow_left),
                               size: 16,
                               color: (!widget.isWideSplit || widget.isSidebarCollapsed)
-                                  ? const Color(0xFFCBD5E1)
-                                  : const Color(0xFF9AA7B8),
+                                  ? theme.textPrimary
+                                  : theme.textMuted,
                             ),
                             if ((!widget.isWideSplit || widget.isSidebarCollapsed) &&
                                 ctrl.totalAttentionCount > 0)
@@ -270,11 +286,11 @@ class _SessionPaneState extends State<SessionPane> {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
+                      style: TextStyle(
+                        fontFamily: fontFamily,
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFFE8ECF2),
+                        color: theme.textPrimary,
                       ),
                     ),
                   ),
@@ -282,9 +298,9 @@ class _SessionPaneState extends State<SessionPane> {
                   Container(
                     height: 20,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0C0E12),
+                      color: theme.scaffoldBg,
                       borderRadius: BorderRadius.circular(5),
-                      border: Border.all(color: const Color(0xFF232C3B)),
+                      border: Border.all(color: theme.borderColor),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -292,6 +308,7 @@ class _SessionPaneState extends State<SessionPane> {
                         _ModeTab(
                           label: 'VT',
                           active: !isChat,
+                          theme: theme,
                           onTap: () => widget.store.updatePrefs(
                             (p) => p.copyWith(viewMode: SessionViewMode.vt),
                           ),
@@ -299,6 +316,7 @@ class _SessionPaneState extends State<SessionPane> {
                         _ModeTab(
                           label: 'Chat',
                           active: isChat,
+                          theme: theme,
                           onTap: () => widget.store.updatePrefs(
                             (p) => p.copyWith(viewMode: SessionViewMode.chat),
                           ),
@@ -310,43 +328,58 @@ class _SessionPaneState extends State<SessionPane> {
                     const SizedBox(width: 6),
                     Text(
                       '${ctrl.cols}x${ctrl.rows}',
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
+                      style: TextStyle(
+                        fontFamily: fontFamily,
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
-                        color: Color(0xFF7DD3FC),
+                        color: theme.accentColor,
                       ),
                     ),
                     const SizedBox(width: 4),
                     GestureDetector(
                       onTap: () => _adjustFontSize(-1.0),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 3),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
                         child: Text(
                           'A-',
-                          style: TextStyle(fontSize: 10, color: Color(0xFF9AA7B8)),
+                          style: TextStyle(fontSize: 10, color: theme.textMuted),
                         ),
                       ),
                     ),
                     GestureDetector(
                       onTap: () => _adjustFontSize(1.0),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 3),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
                         child: Text(
                           'A+',
-                          style: TextStyle(fontSize: 10, color: Color(0xFF9AA7B8)),
+                          style: TextStyle(fontSize: 10, color: theme.textMuted),
                         ),
                       ),
                     ),
                   ],
                   GestureDetector(
                     onTap: ctrl.retryConnection,
-                    child: const Padding(
-                      padding: EdgeInsets.only(left: 4),
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 4),
                       child: Icon(
                         Icons.refresh,
                         size: 14,
-                        color: Color(0xFF9AA7B8),
+                        color: theme.textMuted,
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message: 'Settings',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onOpenSettings,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+                        child: Icon(
+                          Icons.tune,
+                          size: 15,
+                          color: theme.textMuted,
+                        ),
                       ),
                     ),
                   ),
@@ -410,22 +443,40 @@ class _SessionPaneState extends State<SessionPane> {
                       child: Column(
                         children: [
                           Expanded(
-                            child: TerminalCanvasWidget(
-                              viewModel: ctrl.terminalViewModel,
-                              fontSize: prefs.fontSize,
-                              onGridSizeChanged: (c, r) =>
-                                  ctrl.updateViewportGrid(c, r),
-                              onTap: () {
-                                _focusNode.requestFocus();
-                                _input.showKeyboard();
-                              },
-                              onScrollLines: ctrl.scrollTerminal,
+                            child: TerminalBackdropLayer(
+                              theme: theme,
+                              backdropId: prefs.backdropId,
+                              backgroundDim: prefs.backgroundDim,
+                              customImagePath: bgPath,
+                              hasCustomImage: widget.store.hasCustomBackground,
+                              child: TerminalCanvasWidget(
+                                viewModel: ctrl.terminalViewModel,
+                                fontSize: prefs.fontSize,
+                                fontFamily: fontFamily,
+                                lineHeight: prefs.lineHeight,
+                                theme: theme,
+                                cursorStyleOverride: prefs.cursorStyle,
+                                transparentDefaultBg: hasCustomBackdrop,
+                                onGridSizeChanged: (c, r) =>
+                                    ctrl.updateViewportGrid(c, r),
+                                onTap: () {
+                                  _focusNode.requestFocus();
+                                  _input.showKeyboard();
+                                },
+                                onScrollLines: ctrl.scrollTerminal,
+                              ),
                             ),
                           ),
-                          // Compact 1-row dark keybar
+                          // Compact 1-row themed keybar (toggleable in Settings)
+                          if (prefs.showKeybar)
                           Container(
                             width: double.infinity,
-                            color: const Color(0xFF131822),
+                            decoration: BoxDecoration(
+                              color: theme.surfaceBg,
+                              border: Border(
+                                top: BorderSide(color: theme.borderColor, width: 0.5),
+                              ),
+                            ),
                             padding: EdgeInsets.only(
                               top: 3,
                               bottom: kbOpen ? 3 : (3 + bottomSafe),
@@ -438,58 +489,72 @@ class _SessionPaneState extends State<SessionPane> {
                                 children: [
                                   _KeyChip(
                                     label: 'Esc',
+                                    theme: theme,
                                     onTap: () => _input.sendSpecialKey(
                                       TerminalSpecialKey.escape,
                                     ),
                                   ),
                                   _KeyChip(
                                     label: 'Tab',
+                                    theme: theme,
                                     onTap: () => _input.sendSpecialKey(
                                       TerminalSpecialKey.tab,
                                     ),
                                   ),
                                   _KeyChip(
                                     label: 'Ctrl',
+                                    theme: theme,
                                     active: _input.ctrlActive,
                                     onTap: _input.toggleStickyCtrl,
                                   ),
                                   _KeyChip(
                                     label: '←',
+                                    theme: theme,
                                     onTap: () => _input.sendSpecialKey(
                                       TerminalSpecialKey.left,
                                     ),
                                   ),
                                   _KeyChip(
                                     label: '↓',
+                                    theme: theme,
                                     onTap: () => _input.sendSpecialKey(
                                       TerminalSpecialKey.down,
                                     ),
                                   ),
                                   _KeyChip(
                                     label: '↑',
+                                    theme: theme,
                                     onTap: () => _input.sendSpecialKey(
                                       TerminalSpecialKey.up,
                                     ),
                                   ),
                                   _KeyChip(
                                     label: '→',
+                                    theme: theme,
                                     onTap: () => _input.sendSpecialKey(
                                       TerminalSpecialKey.right,
                                     ),
                                   ),
                                   _KeyChip(
                                     label: '^C',
+                                    theme: theme,
                                     danger: true,
                                     onTap: () => unawaited(ctrl.interruptActiveTerminal()),
                                   ),
-                                  _KeyChip(label: 'Paste', onTap: _pasteFromClipboard),
+                                  _KeyChip(
+                                    label: 'Paste',
+                                    theme: theme,
+                                    onTap: _pasteFromClipboard,
+                                  ),
                                   _KeyChip(
                                     label: ctrl.uploadingImage ? 'Img…' : 'Img',
+                                    theme: theme,
                                     active: ctrl.uploadingImage,
                                     onTap: _pickAndPasteImage,
                                   ),
                                   _KeyChip(
                                     label: _input.isAttached ? 'KB▼' : 'KB▲',
+                                    theme: theme,
                                     onTap: () {
                                       if (_input.isAttached) {
                                         _input.hideKeyboard();
@@ -537,11 +602,13 @@ class _ModeTab extends StatelessWidget {
   const _ModeTab({
     required this.label,
     required this.active,
+    required this.theme,
     required this.onTap,
   });
 
   final String label;
   final bool active;
+  final RawttyThemePreset theme;
   final VoidCallback onTap;
 
   @override
@@ -559,7 +626,7 @@ class _ModeTab extends StatelessWidget {
           style: TextStyle(
             fontSize: 10,
             fontWeight: FontWeight.w700,
-            color: active ? Colors.white : const Color(0xFF8B98AB),
+            color: active ? Colors.white : theme.textMuted,
           ),
         ),
       ),
@@ -570,12 +637,14 @@ class _ModeTab extends StatelessWidget {
 class _KeyChip extends StatelessWidget {
   const _KeyChip({
     required this.label,
+    required this.theme,
     required this.onTap,
     this.active = false,
     this.danger = false,
   });
 
   final String label;
+  final RawttyThemePreset theme;
   final VoidCallback onTap;
   final bool active;
   final bool danger;
@@ -586,7 +655,8 @@ class _KeyChip extends StatelessWidget {
         ? const Color(0xFF2563EB)
         : danger
             ? const Color(0xFF7F1D1D)
-            : const Color(0xFF1F2736);
+            : theme.surfaceAltBg;
+    final fg = (active || danger) ? Colors.white : theme.textPrimary;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2.5),
       child: Focus(
@@ -602,11 +672,11 @@ class _KeyChip extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               child: Text(
                 label,
-                style: const TextStyle(
+                style: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  color: Colors.white,
+                  color: fg,
                 ),
               ),
             ),
@@ -731,86 +801,99 @@ class _TerminalStateOverlay extends StatelessWidget {
 
 class _EmptySessionPlaceholder extends StatelessWidget {
   const _EmptySessionPlaceholder({
+    required this.theme,
     required this.showToggleButton,
     required this.isWideSplit,
     required this.onToggleSidebar,
+    required this.onOpenSettings,
     required this.connectionState,
     required this.connectionDetail,
     required this.onRetry,
   });
 
+  final RawttyThemePreset theme;
   final bool showToggleButton;
   final bool isWideSplit;
   final VoidCallback onToggleSidebar;
+  final VoidCallback onOpenSettings;
   final String connectionState;
   final String connectionDetail;
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        if (showToggleButton)
+    return ColoredBox(
+      color: theme.scaffoldBg,
+      child: Column(
+        children: [
           Container(
             height: 32,
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            color: const Color(0xFF131822),
+            color: theme.surfaceBg,
             child: Row(
               children: [
-                GestureDetector(
-                  onTap: onToggleSidebar,
-                  child: Icon(
-                    isWideSplit ? Icons.view_sidebar_outlined : Icons.menu,
-                    size: 18,
-                    color: const Color(0xFF9AA7B8),
+                if (showToggleButton) ...[
+                  GestureDetector(
+                    onTap: onToggleSidebar,
+                    child: Icon(
+                      isWideSplit ? Icons.view_sidebar_outlined : Icons.menu,
+                      size: 18,
+                      color: theme.textMuted,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                const Text(
+                  const SizedBox(width: 8),
+                ],
+                Text(
                   'rawtty',
                   style: TextStyle(
                     fontFamily: 'monospace',
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFFE8ECF2),
+                    color: theme.textPrimary,
                   ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: onOpenSettings,
+                  child: Icon(Icons.tune, size: 16, color: theme.textMuted),
                 ),
               ],
             ),
           ),
-        Expanded(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.terminal, size: 40, color: Color(0xFF334155)),
-                  const SizedBox(height: 10),
-                  Text(
-                    connectionDetail.isNotEmpty
-                        ? connectionDetail
-                        : 'Select a session to attach',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF8B98AB)),
-                  ),
-                  if (showToggleButton) ...[
-                    const SizedBox(height: 14),
-                    FilledButton.tonalIcon(
-                      onPressed: onToggleSidebar,
-                      icon: Icon(
-                        isWideSplit ? Icons.view_sidebar_outlined : Icons.menu,
-                        size: 16,
-                      ),
-                      label: Text(isWideSplit ? 'Show Session List' : 'Open Sessions'),
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.terminal, size: 40, color: theme.borderColor),
+                    const SizedBox(height: 10),
+                    Text(
+                      connectionDetail.isNotEmpty
+                          ? connectionDetail
+                          : 'Select a session to attach',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: theme.textMuted),
                     ),
+                    if (showToggleButton) ...[
+                      const SizedBox(height: 14),
+                      FilledButton.tonalIcon(
+                        onPressed: onToggleSidebar,
+                        icon: Icon(
+                          isWideSplit ? Icons.view_sidebar_outlined : Icons.menu,
+                          size: 16,
+                        ),
+                        label: Text(isWideSplit ? 'Show Session List' : 'Open Sessions'),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

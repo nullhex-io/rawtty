@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/rawtty_theme.dart';
 import 'terminal_view_model.dart';
 
 const int _kRunFlagBold = 1 << 0;
@@ -14,6 +15,7 @@ const int _kRunFlagStrikethrough = 1 << 4;
 class TerminalCellMetrics {
   const TerminalCellMetrics({
     required this.fontSize,
+    required this.lineHeight,
     required this.rawCellWidth,
     required this.cellWidth,
     required this.cellHeight,
@@ -21,6 +23,7 @@ class TerminalCellMetrics {
   });
 
   final double fontSize;
+  final double lineHeight;
   final double rawCellWidth;
   final double cellWidth;
   final double cellHeight;
@@ -29,17 +32,20 @@ class TerminalCellMetrics {
   static TerminalCellMetrics measure({
     required double fontSize,
     required double devicePixelRatio,
+    String? fontFamily,
+    double lineHeight = 1.15,
   }) {
-    final fontFamily = Platform.isIOS || Platform.isMacOS
-        ? 'Menlo'
-        : 'monospace';
+    final resolvedFamily = (fontFamily != null && fontFamily.isNotEmpty)
+        ? fontFamily
+        : (Platform.isIOS || Platform.isMacOS ? 'Menlo' : 'monospace');
+    final clampedLineHeight = lineHeight.clamp(1.0, 1.45);
     final probe = TextPainter(
       text: TextSpan(
         text: 'MMMMMMMMMM',
         style: TextStyle(
-          fontFamily: fontFamily,
+          fontFamily: resolvedFamily,
           fontSize: fontSize,
-          height: 1.15,
+          height: clampedLineHeight,
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -57,10 +63,11 @@ class TerminalCellMetrics {
 
     return TerminalCellMetrics(
       fontSize: fontSize,
+      lineHeight: clampedLineHeight,
       rawCellWidth: rawW.clamp(4.0, 48.0),
       cellWidth: cellW.clamp(4.0, 48.0),
       cellHeight: cellH.clamp(8.0, 64.0),
-      fontFamily: fontFamily,
+      fontFamily: resolvedFamily,
     );
   }
 }
@@ -71,17 +78,32 @@ class TerminalPainter extends CustomPainter {
   TerminalPainter({
     required this.viewModel,
     required this.metrics,
+    required this.theme,
+    this.cursorStyleOverride = 'auto',
+    this.transparentDefaultBg = false,
   }) : _version = viewModel.paintVersion;
 
   final TerminalViewModel viewModel;
   final TerminalCellMetrics metrics;
+  final RawttyThemePreset theme;
+  final String cursorStyleOverride;
+  final bool transparentDefaultBg;
   final int _version;
+
+  static Color _adaptLightFg(Color c) {
+    // Darken bright ANSI text (white/light-gray/bright-yellow) on light daylight backgrounds
+    // so terminal output stays high-contrast even when remote TUIs assume a dark canvas.
+    if (c.computeLuminance() <= 0.62) return c;
+    final hsl = HSLColor.fromColor(c);
+    return hsl.withLightness((hsl.lightness * 0.42).clamp(0.12, 0.40)).toColor();
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final defaultBg = Color(viewModel.defaultBgArgb);
-    final bgPaint = Paint()..color = defaultBg;
-    canvas.drawRect(Offset.zero & size, bgPaint);
+    if (!transparentDefaultBg) {
+      final bgPaint = Paint()..color = theme.terminalBg;
+      canvas.drawRect(Offset.zero & size, bgPaint);
+    }
 
     final cellW = metrics.cellWidth;
     final cellH = metrics.cellHeight;
@@ -99,7 +121,10 @@ class TerminalPainter extends CustomPainter {
       // Pass 1: Draw non-default cell run backgrounds in single rects.
       for (final run in runs) {
         if (run.bgArgb != viewModel.defaultBgArgb) {
-          rectPaint.color = Color(run.bgArgb);
+          final bg = Color(run.bgArgb);
+          rectPaint.color = transparentDefaultBg
+              ? bg.withValues(alpha: 0.88)
+              : bg;
           canvas.drawRect(
             Rect.fromLTWH(
               run.startCol * cellW,
@@ -118,9 +143,27 @@ class TerminalPainter extends CustomPainter {
             (run.flags & (_kRunFlagUnderline | _kRunFlagStrikethrough)) == 0) {
           continue;
         }
+        Color baseFg;
+        if (run.fgArgb == viewModel.defaultFgArgb) {
+          if (run.bgArgb != viewModel.defaultBgArgb) {
+            // Explicit remote cell background (e.g. dark status/highlight bar): keep high contrast
+            // against that cell's background even when Daylight light theme is active.
+            final cellBgLum = Color(run.bgArgb).computeLuminance();
+            baseFg = cellBgLum < 0.35
+                ? const Color(0xFFF1F5F9)
+                : const Color(0xFF0F172A);
+          } else {
+            baseFg = theme.terminalFg;
+          }
+        } else {
+          baseFg = Color(run.fgArgb);
+          if (theme.isLight && run.bgArgb == viewModel.defaultBgArgb) {
+            baseFg = _adaptLightFg(baseFg);
+          }
+        }
         final fgColor = (run.flags & _kRunFlagFaint) != 0
-            ? Color(run.fgArgb).withValues(alpha: 0.6)
-            : Color(run.fgArgb);
+            ? baseFg.withValues(alpha: 0.6)
+            : baseFg;
 
         final decorations = <TextDecoration>[];
         if ((run.flags & _kRunFlagUnderline) != 0) {
@@ -137,7 +180,7 @@ class TerminalPainter extends CustomPainter {
               fontFamily: metrics.fontFamily,
               fontFamilyFallback: const ['Noto Sans Mono', 'Courier', 'sans-serif'],
               fontSize: metrics.fontSize,
-              height: 1.15,
+              height: metrics.lineHeight,
               // Keep narrow multi-cell runs pixel-locked to exact cellWidth across all columns.
               letterSpacing: run.isWide ? 0.0 : (metrics.cellWidth - metrics.rawCellWidth),
               color: fgColor,
@@ -179,9 +222,21 @@ class TerminalPainter extends CustomPainter {
       final cx = cur.x * cellW;
       final cy = cur.y * cellH;
       final cursorPaint = Paint()
-        ..color = Color(viewModel.defaultFgArgb).withValues(alpha: 0.8);
+        ..color = theme.cursorColor.withValues(alpha: 0.88);
 
-      switch (cur.style) {
+      final int effectiveStyle;
+      switch (cursorStyleOverride) {
+        case 'bar':
+          effectiveStyle = 0;
+        case 'block':
+          effectiveStyle = 1;
+        case 'underline':
+          effectiveStyle = 2;
+        default:
+          effectiveStyle = cur.style;
+      }
+
+      switch (effectiveStyle) {
         case 0: // bar
           canvas.drawRect(Rect.fromLTWH(cx, cy, 2.0, cellH), cursorPaint);
         case 2: // underline
@@ -198,8 +253,7 @@ class TerminalPainter extends CustomPainter {
             cursorPaint,
           );
         default: // block
-          cursorPaint.color =
-              Color(viewModel.defaultFgArgb).withValues(alpha: 0.45);
+          cursorPaint.color = theme.cursorColor.withValues(alpha: 0.45);
           canvas.drawRect(Rect.fromLTWH(cx, cy, cellW, cellH), cursorPaint);
       }
     }
@@ -209,8 +263,13 @@ class TerminalPainter extends CustomPainter {
   bool shouldRepaint(covariant TerminalPainter oldDelegate) {
     return oldDelegate._version != _version ||
         oldDelegate.metrics.fontSize != metrics.fontSize ||
+        oldDelegate.metrics.lineHeight != metrics.lineHeight ||
+        oldDelegate.metrics.fontFamily != metrics.fontFamily ||
         oldDelegate.metrics.cellWidth != metrics.cellWidth ||
-        oldDelegate.metrics.cellHeight != metrics.cellHeight;
+        oldDelegate.metrics.cellHeight != metrics.cellHeight ||
+        oldDelegate.theme.id != theme.id ||
+        oldDelegate.cursorStyleOverride != cursorStyleOverride ||
+        oldDelegate.transparentDefaultBg != transparentDefaultBg;
   }
 }
 
@@ -224,10 +283,20 @@ class TerminalCanvasWidget extends StatefulWidget {
     required this.onGridSizeChanged,
     required this.onTap,
     required this.onScrollLines,
+    this.fontFamily,
+    this.lineHeight = 1.15,
+    this.theme,
+    this.cursorStyleOverride = 'auto',
+    this.transparentDefaultBg = false,
   });
 
   final TerminalViewModel viewModel;
   final double fontSize;
+  final String? fontFamily;
+  final double lineHeight;
+  final RawttyThemePreset? theme;
+  final String cursorStyleOverride;
+  final bool transparentDefaultBg;
   final void Function(int cols, int rows) onGridSizeChanged;
   final VoidCallback onTap;
   final void Function(int deltaLines) onScrollLines;
@@ -244,9 +313,12 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final resolvedTheme = widget.theme ?? RawttyThemePreset.all.first;
     final metrics = TerminalCellMetrics.measure(
       fontSize: widget.fontSize,
       devicePixelRatio: dpr,
+      fontFamily: widget.fontFamily,
+      lineHeight: widget.lineHeight,
     );
 
     return LayoutBuilder(
@@ -290,6 +362,9 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
                   painter: TerminalPainter(
                     viewModel: widget.viewModel,
                     metrics: metrics,
+                    theme: resolvedTheme,
+                    cursorStyleOverride: widget.cursorStyleOverride,
+                    transparentDefaultBg: widget.transparentDefaultBg,
                   ),
                 ),
               );

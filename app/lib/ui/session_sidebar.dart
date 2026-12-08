@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/rust_bridge.dart';
 import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
+import '../theme/rawtty_theme.dart';
 
 /// Polished Sessions sidebar / drawer featuring:
 /// - Host switcher + connection health + QR Pair / Manual Host / New Session / Push settings
@@ -20,6 +21,7 @@ class SessionSidebar extends StatelessWidget {
     required this.onOpenQrPair,
     required this.onOpenManualHost,
     required this.onOpenPushDrawer,
+    required this.onOpenSettings,
     this.isInDrawer = false,
     this.onCollapseSidebar,
   });
@@ -30,6 +32,7 @@ class SessionSidebar extends StatelessWidget {
   final VoidCallback onOpenQrPair;
   final void Function([SavedHost? existing]) onOpenManualHost;
   final VoidCallback onOpenPushDrawer;
+  final VoidCallback onOpenSettings;
   final bool isInDrawer;
   final VoidCallback? onCollapseSidebar;
 
@@ -39,6 +42,7 @@ class SessionSidebar extends StatelessWidget {
       listenable: Listenable.merge([store, controller]),
       builder: (context, _) {
         final prefs = store.prefs;
+        final theme = RawttyThemePreset.byId(prefs.themeId);
         final liveTerms =
             controller.terminals.where(SessionClassifier.isLive).toList();
         final agentCount = liveTerms.where(SessionClassifier.isAgent).length;
@@ -47,19 +51,21 @@ class SessionSidebar extends StatelessWidget {
         final groups = controller.visibleSpaceGroups;
 
         return Container(
-          color: const Color(0xFF11151D),
+          color: theme.sidebarBg,
           child: Column(
             children: [
               _HostHeader(
+                theme: theme,
                 store: store,
                 controller: controller,
                 onOpenQrPair: onOpenQrPair,
                 onOpenManualHost: onOpenManualHost,
                 onOpenPushDrawer: onOpenPushDrawer,
-                onNewSession: () => _showNewSessionSheet(context),
+                onOpenSettings: onOpenSettings,
+                onNewSession: () => showNewSessionSheet(context, controller),
                 onCollapseSidebar: isInDrawer ? null : onCollapseSidebar,
               ),
-              const Divider(height: 1, color: Color(0xFF1F2736)),
+              Divider(height: 1, color: theme.borderColor),
               // Filter bar: Agents | Terminals | All
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
@@ -69,6 +75,7 @@ class SessionSidebar extends StatelessWidget {
                       label: 'Agents',
                       count: agentCount,
                       selected: prefs.filterMode == SessionFilterMode.agents,
+                      theme: theme,
                       onTap: () => store.updatePrefs(
                         (p) => p.copyWith(filterMode: SessionFilterMode.agents),
                       ),
@@ -78,6 +85,7 @@ class SessionSidebar extends StatelessWidget {
                       label: 'Terms',
                       count: termCount,
                       selected: prefs.filterMode == SessionFilterMode.terminals,
+                      theme: theme,
                       onTap: () => store.updatePrefs(
                         (p) => p.copyWith(filterMode: SessionFilterMode.terminals),
                       ),
@@ -87,6 +95,7 @@ class SessionSidebar extends StatelessWidget {
                       label: 'All',
                       count: liveTerms.length,
                       selected: prefs.filterMode == SessionFilterMode.all,
+                      theme: theme,
                       onTap: () => store.updatePrefs(
                         (p) => p.copyWith(filterMode: SessionFilterMode.all),
                       ),
@@ -110,13 +119,13 @@ class SessionSidebar extends StatelessWidget {
                         ),
                         decoration: BoxDecoration(
                           color: prefs.showSpaces
-                              ? const Color(0xFF162742)
-                              : const Color(0xFF171D28),
+                              ? theme.accentColor.withValues(alpha: 0.16)
+                              : theme.surfaceBg,
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
                             color: prefs.showSpaces
-                                ? const Color(0xFF38BDF8)
-                                : const Color(0xFF252E3F),
+                                ? theme.accentColor
+                                : theme.borderColor,
                           ),
                         ),
                         child: Row(
@@ -126,8 +135,8 @@ class SessionSidebar extends StatelessWidget {
                               Icons.workspaces_outline,
                               size: 13,
                               color: prefs.showSpaces
-                                  ? const Color(0xFF7DD3FC)
-                                  : const Color(0xFF8B98AB),
+                                  ? theme.accentColor
+                                  : theme.textMuted,
                             ),
                             const SizedBox(width: 4),
                             Text(
@@ -136,8 +145,8 @@ class SessionSidebar extends StatelessWidget {
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
                                 color: prefs.showSpaces
-                                    ? const Color(0xFFBAE6FD)
-                                    : const Color(0xFF8B98AB),
+                                    ? theme.accentColor
+                                    : theme.textMuted,
                               ),
                             ),
                           ],
@@ -153,6 +162,7 @@ class SessionSidebar extends StatelessWidget {
                             _SortPill(
                               label: 'Attention',
                               selected: prefs.sortMode == SessionSortMode.attention,
+                              theme: theme,
                               onTap: () => store.updatePrefs(
                                 (p) => p.copyWith(sortMode: SessionSortMode.attention),
                               ),
@@ -161,6 +171,7 @@ class SessionSidebar extends StatelessWidget {
                             _SortPill(
                               label: 'Busy',
                               selected: prefs.sortMode == SessionSortMode.busy,
+                              theme: theme,
                               onTap: () => store.updatePrefs(
                                 (p) => p.copyWith(sortMode: SessionSortMode.busy),
                               ),
@@ -169,6 +180,7 @@ class SessionSidebar extends StatelessWidget {
                             _SortPill(
                               label: 'Recent',
                               selected: prefs.sortMode == SessionSortMode.recent,
+                              theme: theme,
                               onTap: () => store.updatePrefs(
                                 (p) => p.copyWith(sortMode: SessionSortMode.recent),
                               ),
@@ -177,6 +189,7 @@ class SessionSidebar extends StatelessWidget {
                             _SortPill(
                               label: 'A-Z',
                               selected: prefs.sortMode == SessionSortMode.name,
+                              theme: theme,
                               onTap: () => store.updatePrefs(
                                 (p) => p.copyWith(sortMode: SessionSortMode.name),
                               ),
@@ -188,10 +201,17 @@ class SessionSidebar extends StatelessWidget {
                   ],
                 ),
               ),
-              const Divider(height: 1, color: Color(0xFF1F2736)),
+              Divider(height: 1, color: theme.borderColor),
               Expanded(
-                child: _buildListBody(context, visible, groups, prefs),
+                child: _buildListBody(context, visible, groups, prefs, theme),
               ),
+              if (controller.connectionState == 'connected' ||
+                  controller.usageSnapshot != null)
+                _UsageFooterBar(
+                  theme: theme,
+                  controller: controller,
+                  inDrawer: isInDrawer,
+                ),
             ],
           ),
         );
@@ -204,6 +224,7 @@ class SessionSidebar extends StatelessWidget {
     List<HostTerminalInfo> visible,
     List<SessionSpaceGroup> groups,
     AppPreferences prefs,
+    RawttyThemePreset theme,
   ) {
     if (store.hosts.isEmpty) {
       return Center(
@@ -282,6 +303,7 @@ class SessionSidebar extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         itemCount: visible.length,
         itemBuilder: (context, i) => _SessionTile(
+          theme: theme,
           term: visible[i],
           selected: visible[i].address == controller.selectedTerminalId,
           onTap: () => onSelectTerminal(visible[i].address),
@@ -372,6 +394,7 @@ class SessionSidebar extends StatelessWidget {
             if (!collapsed)
               ...g.terminals.map(
                 (t) => _SessionTile(
+                  theme: theme,
                   term: t,
                   selected: t.address == controller.selectedTerminalId,
                   onTap: () => onSelectTerminal(t.address),
@@ -390,151 +413,465 @@ class SessionSidebar extends StatelessWidget {
     );
   }
 
-  Future<void> _showNewSessionSheet(BuildContext context) async {
-    if (controller.connectionState != 'connected') return;
-    final cmdCtrl = TextEditingController();
-    final nameCtrl = TextEditingController();
-    final cwdCtrl = TextEditingController();
-    List<RemoteTemplateInfo> templates = const [];
-    try {
-      templates = await controller.listTemplates();
-    } catch (_) {}
-    if (!context.mounted) return;
+}
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF151922),
-      builder: (ctx) {
-        final bottomInset = MediaQuery.viewInsetsOf(ctx).bottom;
-        return Padding(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+/// Theme-aware color scale for AI provider quota meters.
+Color usageMeterColor(int pct) {
+  if (pct >= 85) return const Color(0xFFF43F5E);
+  if (pct >= 65) return const Color(0xFFF59E0B);
+  return const Color(0xFF22C55E);
+}
+
+String _formatUsageReset(HostUsageWindow w) {
+  if (w.resetLabel != null && w.resetLabel!.trim().isNotEmpty) {
+    return 'resets ${w.resetLabel!.trim()}';
+  }
+  final dt = w.resetAt;
+  if (dt == null) return '';
+  final diff = dt.toLocal().difference(DateTime.now());
+  if (diff.isNegative) return 'resetting';
+  if (diff.inDays >= 1) {
+    final h = diff.inHours % 24;
+    return h > 0 ? 'in ${diff.inDays}d ${h}h' : 'in ${diff.inDays}d';
+  }
+  if (diff.inHours >= 1) {
+    final m = diff.inMinutes % 60;
+    return m > 0 ? 'in ${diff.inHours}h ${m}m' : 'in ${diff.inHours}h';
+  }
+  return 'in ${diff.inMinutes.clamp(1, 59)}m';
+}
+
+String _formatUsageAge(DateTime? updatedAt) {
+  if (updatedAt == null) return '';
+  final diff = DateTime.now().difference(updatedAt);
+  if (diff.inSeconds < 60) return 'just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+  return '${diff.inHours}h ago';
+}
+
+/// Opens the New Session modal sheet from either the sidebar header or unfolded Duo quick rail.
+Future<void> showNewSessionSheet(
+  BuildContext context,
+  HostController controller,
+) async {
+  if (controller.connectionState != 'connected') return;
+  List<RemoteTemplateInfo> templates = const [];
+  try {
+    templates = await controller.listTemplates();
+  } catch (_) {}
+  if (!context.mounted) return;
+
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: const Color(0xFF151922),
+    builder: (ctx) => _NewSessionSheetBody(
+      controller: controller,
+      templates: templates,
+      messenger: messenger,
+    ),
+  );
+}
+
+class _NewSessionSheetBody extends StatefulWidget {
+  const _NewSessionSheetBody({
+    required this.controller,
+    required this.templates,
+    this.messenger,
+  });
+
+  final HostController controller;
+  final List<RemoteTemplateInfo> templates;
+  final ScaffoldMessengerState? messenger;
+
+  @override
+  State<_NewSessionSheetBody> createState() => _NewSessionSheetBodyState();
+}
+
+class _NewSessionSheetBodyState extends State<_NewSessionSheetBody> {
+  final TextEditingController _cmdCtrl = TextEditingController();
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _cwdCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _cmdCtrl.dispose();
+    _nameCtrl.dispose();
+    _cwdCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + bottomInset),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'New Session',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFFE6EAF0),
+            ),
+          ),
+          if (widget.templates.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: widget.templates
+                  .map(
+                    (tpl) => ActionChip(
+                      label: Text(tpl.name),
+                      onPressed: () {
+                        _cmdCtrl.text = tpl.name;
+                      },
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 10),
+          TextField(
+            controller: _cmdCtrl,
+            autocorrect: false,
+            enableSuggestions: false,
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              color: Color(0xFFE6EAF0),
+              fontSize: 13,
+            ),
+            decoration: const InputDecoration(
+              labelText: 'Template or Command (blank = shell)',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
             children: [
-              const Text(
-                'New Session',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFFE6EAF0),
-                ),
-              ),
-              if (templates.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: templates
-                      .map(
-                        (tpl) => ActionChip(
-                          label: Text(tpl.name),
-                          onPressed: () {
-                            cmdCtrl.text = tpl.name;
-                          },
-                        ),
-                      )
-                      .toList(),
-                ),
-              ],
-              const SizedBox(height: 10),
-              TextField(
-                controller: cmdCtrl,
-                autocorrect: false,
-                enableSuggestions: false,
-                style: const TextStyle(
-                  fontFamily: 'monospace',
-                  color: Color(0xFFE6EAF0),
-                  fontSize: 13,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'Template or Command (blank = shell)',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: nameCtrl,
-                      autocorrect: false,
-                      style: const TextStyle(color: Color(0xFFE6EAF0), fontSize: 13),
-                      decoration: const InputDecoration(
-                        labelText: 'Name (optional)',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                    ),
+              Expanded(
+                child: TextField(
+                  controller: _nameCtrl,
+                  autocorrect: false,
+                  style: const TextStyle(
+                    color: Color(0xFFE6EAF0),
+                    fontSize: 13,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      controller: cwdCtrl,
-                      autocorrect: false,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        color: Color(0xFFE6EAF0),
-                        fontSize: 12,
-                      ),
-                      decoration: const InputDecoration(
-                        labelText: 'Working dir (optional)',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
-                    ),
+                  decoration: const InputDecoration(
+                    labelText: 'Name (optional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
                   ),
-                ],
+                ),
               ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: () async {
-                  final messenger = ScaffoldMessenger.maybeOf(context);
-                  final cmd = cmdCtrl.text.trim();
-                  final name = nameCtrl.text.trim();
-                  final cwd = cwdCtrl.text.trim();
-                  Navigator.of(ctx).pop();
-                  try {
-                    await controller.createNewTerminal(
-                      commandOrTemplate: cmd,
-                      name: name.isEmpty ? null : name,
-                      cwd: cwd.isEmpty ? null : cwd,
-                    );
-                  } catch (e) {
-                    messenger?.showSnackBar(
-                      SnackBar(content: Text('Failed to start session: $e')),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.play_arrow),
-                label: const Text('Start Session'),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _cwdCtrl,
+                  autocorrect: false,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    color: Color(0xFFE6EAF0),
+                    fontSize: 12,
+                  ),
+                  decoration: const InputDecoration(
+                    labelText: 'Working dir (optional)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
               ),
             ],
           ),
-        );
-      },
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () async {
+              final cmd = _cmdCtrl.text.trim();
+              final name = _nameCtrl.text.trim();
+              final cwd = _cwdCtrl.text.trim();
+              Navigator.of(context).pop();
+              try {
+                await widget.controller.createNewTerminal(
+                  commandOrTemplate: cmd,
+                  name: name.isEmpty ? null : name,
+                  cwd: cwd.isEmpty ? null : cwd,
+                );
+              } catch (e) {
+                widget.messenger?.showSnackBar(
+                  SnackBar(content: Text('Failed to start session: $e')),
+                );
+              }
+            },
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('Start Session'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Opens a live AI Provider Quota sheet (accessible even when the sidebar is hidden).
+Future<void> showUsageDetailsSheet(
+  BuildContext context,
+  AppStateStore store,
+  HostController controller,
+) async {
+  if (controller.usageSnapshot == null &&
+      controller.connectionState == 'connected' &&
+      !controller.refreshingUsage) {
+    unawaited(controller.refreshUsage(forceRefresh: true));
+  }
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) {
+      return ListenableBuilder(
+        listenable: Listenable.merge([store, controller]),
+        builder: (ctx, _) {
+          final theme = RawttyThemePreset.byId(store.prefs.themeId);
+          final snap = controller.usageSnapshot;
+          final refreshing = controller.refreshingUsage;
+          final bottomSafe = MediaQuery.viewPaddingOf(ctx).bottom;
+
+          return Container(
+            decoration: BoxDecoration(
+              color: theme.surfaceBg,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+              border: Border(top: BorderSide(color: theme.borderColor)),
+            ),
+            padding: EdgeInsets.fromLTRB(16, 14, 16, 16 + bottomSafe),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.speed, size: 18, color: theme.accentColor),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'AI Provider Usage',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: theme.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            snap != null
+                                ? (_formatUsageAge(snap.updatedAt).isNotEmpty
+                                    ? 'Updated ${_formatUsageAge(snap.updatedAt)} on ${controller.coreName}'
+                                    : 'Cached on ${controller.coreName}')
+                                : (refreshing
+                                    ? 'Checking providers on ${controller.coreName}...'
+                                    : 'No usage data cached yet'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: theme.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: (refreshing ||
+                              controller.connectionState != 'connected')
+                          ? null
+                          : () => unawaited(
+                                controller.refreshUsage(forceRefresh: true),
+                              ),
+                      icon: refreshing
+                          ? const SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(strokeWidth: 1.8),
+                            )
+                          : Icon(Icons.refresh, size: 15, color: theme.accentColor),
+                      label: Text(
+                        refreshing ? 'Checking…' : 'Refresh',
+                        style: TextStyle(fontSize: 12, color: theme.accentColor),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (snap == null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      controller.connectionState != 'connected'
+                          ? 'Connect to your host to load AI quota usage.'
+                          : (refreshing
+                              ? 'Reading Gemini, Claude, Codex, and Muse quotas...'
+                              : 'Run `rawtty usage --publish` on your host or tap Refresh.'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12.5, color: theme.textMuted),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 360),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final p in snap.providers) ...[
+                            Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: theme.scaffoldBg,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: theme.borderColor),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    p.name,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: theme.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  for (final w in p.windows) ...[
+                                    _UsageWindowRow(
+                                      window: w,
+                                      theme: theme,
+                                      resetMaxWidth: 110,
+                                    ),
+                                    const SizedBox(height: 4),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+class _UsageWindowRow extends StatelessWidget {
+  const _UsageWindowRow({
+    required this.window,
+    required this.theme,
+    this.resetMaxWidth = 74,
+  });
+
+  final HostUsageWindow window;
+  final RawttyThemePreset theme;
+  final double resetMaxWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final resetText = _formatUsageReset(window);
+    final col = usageMeterColor(window.usedPercent);
+    return Row(
+      children: [
+        SizedBox(
+          width: 30,
+          child: Text(
+            window.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 10,
+              color: theme.textMuted,
+            ),
+          ),
+        ),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: (window.usedPercent / 100.0).clamp(0.0, 1.0),
+              minHeight: 5,
+              backgroundColor: theme.surfaceAltBg,
+              valueColor: AlwaysStoppedAnimation(col),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        SizedBox(
+          width: 34,
+          child: Text(
+            '${window.usedPercent}%',
+            textAlign: TextAlign.right,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: col,
+            ),
+          ),
+        ),
+        if (resetText.isNotEmpty) ...[
+          const SizedBox(width: 5),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: resetMaxWidth),
+            child: Text(
+              resetText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 9.5,
+                color: theme.textMuted,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
 
 class _HostHeader extends StatelessWidget {
   const _HostHeader({
+    required this.theme,
     required this.store,
     required this.controller,
     required this.onOpenQrPair,
     required this.onOpenManualHost,
     required this.onOpenPushDrawer,
+    required this.onOpenSettings,
     required this.onNewSession,
     this.onCollapseSidebar,
   });
 
+  final RawttyThemePreset theme;
   final AppStateStore store;
   final HostController controller;
   final VoidCallback onOpenQrPair;
   final void Function([SavedHost? existing]) onOpenManualHost;
   final VoidCallback onOpenPushDrawer;
+  final VoidCallback onOpenSettings;
   final VoidCallback onNewSession;
   final VoidCallback? onCollapseSidebar;
 
@@ -709,10 +1046,10 @@ class _HostHeader extends StatelessWidget {
                           host?.name ?? 'rawtty',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFFE8ECF2),
+                            color: theme.textPrimary,
                           ),
                         ),
                         if (controller.connectionRoute.isNotEmpty)
@@ -720,16 +1057,16 @@ class _HostHeader extends StatelessWidget {
                             controller.connectionRoute,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: 'monospace',
                               fontSize: 9.5,
-                              color: Color(0xFF64748B),
+                              color: theme.textMuted,
                             ),
                           ),
                       ],
                     ),
                   ),
-                  const Icon(Icons.unfold_more, size: 16, color: Color(0xFF64748B)),
+                  Icon(Icons.unfold_more, size: 16, color: theme.textMuted),
                 ],
               ),
             ),
@@ -737,28 +1074,289 @@ class _HostHeader extends StatelessWidget {
           IconButton(
             tooltip: 'New Session',
             visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 32),
             onPressed: controller.connectionState == 'connected'
                 ? onNewSession
                 : null,
-            icon: const Icon(Icons.add_box_outlined, size: 18, color: Color(0xFF9AA7B8)),
+            icon: Icon(Icons.add_box_outlined, size: 18, color: theme.textMuted),
+          ),
+          IconButton(
+            tooltip: 'Settings',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 32),
+            onPressed: onOpenSettings,
+            icon: Icon(Icons.tune, size: 17, color: theme.textMuted),
           ),
           IconButton(
             tooltip: 'Push & Identity',
             visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 32),
             onPressed: onOpenPushDrawer,
-            icon: const Icon(Icons.notifications_outlined, size: 18, color: Color(0xFF9AA7B8)),
+            icon: Icon(Icons.notifications_outlined, size: 17, color: theme.textMuted),
           ),
           if (onCollapseSidebar != null)
             IconButton(
               tooltip: 'Hide session list',
               visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 32),
               onPressed: onCollapseSidebar,
-              icon: const Icon(
+              icon: Icon(
                 Icons.keyboard_double_arrow_left,
                 size: 18,
-                color: Color(0xFF9AA7B8),
+                color: theme.textMuted,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact live AI provider usage bar pinned at the bottom of the sessions sidebar/drawer.
+/// Collapsed: single dense row of color-coded quota pills (`Gemini 10%/32%`, `Claude 83%`, `Codex 7%`).
+/// Expanded: progress bars per window with reset countdowns and 1-tap Refresh.
+class _UsageFooterBar extends StatefulWidget {
+  const _UsageFooterBar({
+    required this.theme,
+    required this.controller,
+    required this.inDrawer,
+  });
+
+  final RawttyThemePreset theme;
+  final HostController controller;
+  final bool inDrawer;
+
+  @override
+  State<_UsageFooterBar> createState() => _UsageFooterBarState();
+}
+
+class _UsageFooterBarState extends State<_UsageFooterBar> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.theme;
+    final snap = widget.controller.usageSnapshot;
+    final refreshing = widget.controller.refreshingUsage;
+    final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final bottomSafe =
+        (widget.inDrawer || kbOpen) ? 0.0 : MediaQuery.viewPaddingOf(context).bottom;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.surfaceBg,
+        border: Border(top: BorderSide(color: theme.borderColor)),
+      ),
+      padding: EdgeInsets.only(bottom: bottomSafe),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_expanded && snap != null)
+            Container(
+              constraints: const BoxConstraints(maxHeight: 220),
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+              decoration: BoxDecoration(
+                color: theme.scaffoldBg,
+                border: Border(bottom: BorderSide(color: theme.borderColor, width: 0.5)),
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _formatUsageAge(snap.updatedAt).isNotEmpty
+                                ? 'QUOTA · ${_formatUsageAge(snap.updatedAt)}'
+                                : 'QUOTA',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.7,
+                              color: theme.textMuted,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        GestureDetector(
+                          onTap: refreshing
+                              ? null
+                              : () => unawaited(
+                                    widget.controller.refreshUsage(forceRefresh: true),
+                                  ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (refreshing)
+                                const SizedBox(
+                                  width: 11,
+                                  height: 11,
+                                  child: CircularProgressIndicator(strokeWidth: 1.5),
+                                )
+                              else
+                                Icon(Icons.refresh, size: 13, color: theme.accentColor),
+                              const SizedBox(width: 4),
+                              Text(
+                                refreshing ? 'Checking…' : 'Refresh',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: theme.accentColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (final p in snap.providers) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 7),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              p.name,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: theme.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            for (final w in p.windows) ...[
+                              _UsageWindowRow(
+                                window: w,
+                                theme: theme,
+                                resetMaxWidth: 74,
+                              ),
+                              const SizedBox(height: 3),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (snap == null) {
+                unawaited(widget.controller.refreshUsage(forceRefresh: true));
+              } else {
+                setState(() => _expanded = !_expanded);
+              }
+            },
+            child: Container(
+              height: 30,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  if (snap == null) ...[
+                    Icon(Icons.speed, size: 13, color: theme.textMuted),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        refreshing ? 'Loading usage…' : 'AI Usage · tap to load',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: theme.textMuted),
+                      ),
+                    ),
+                    if (refreshing)
+                      const SizedBox(
+                        width: 11,
+                        height: 11,
+                        child: CircularProgressIndicator(strokeWidth: 1.5),
+                      )
+                    else
+                      Icon(Icons.refresh, size: 13, color: theme.textMuted),
+                  ] else ...[
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            for (final p in snap.providers) ...[
+                              _UsageMiniPill(
+                                provider: p,
+                                color: usageMeterColor(p.maxUsedPercent),
+                                theme: theme,
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      _expanded ? Icons.expand_more : Icons.expand_less,
+                      size: 15,
+                      color: theme.textMuted,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UsageMiniPill extends StatelessWidget {
+  const _UsageMiniPill({
+    required this.provider,
+    required this.color,
+    required this.theme,
+  });
+
+  final HostUsageProvider provider;
+  final Color color;
+  final RawttyThemePreset theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final pctSummary = provider.windows.map((w) => '${w.usedPercent}%').join('/');
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(5),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            provider.name,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
+              color: theme.textPrimary,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            pctSummary,
+            style: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 9.5,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
         ],
       ),
     );
@@ -770,12 +1368,14 @@ class _FilterChipBtn extends StatelessWidget {
     required this.label,
     required this.count,
     required this.selected,
+    required this.theme,
     required this.onTap,
   });
 
   final String label;
   final int count;
   final bool selected;
+  final RawttyThemePreset theme;
   final VoidCallback onTap;
 
   @override
@@ -786,34 +1386,42 @@ class _FilterChipBtn extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
-            color: selected ? const Color(0xFF1D2940) : const Color(0xFF171D28),
+            color: selected
+                ? theme.accentColor.withValues(alpha: 0.16)
+                : theme.surfaceBg,
             borderRadius: BorderRadius.circular(7),
             border: Border.all(
-              color: selected ? const Color(0xFF3B82F6) : const Color(0xFF232B3A),
+              color: selected ? theme.accentColor : theme.borderColor,
             ),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: selected ? Colors.white : const Color(0xFF9AA7B8),
-                ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: selected ? theme.textPrimary : theme.textMuted,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '$count',
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: selected ? theme.accentColor : theme.textMuted,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 4),
-              Text(
-                '$count',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: selected
-                      ? const Color(0xFF93C5FD)
-                      : const Color(0xFF64748B),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -825,11 +1433,13 @@ class _SortPill extends StatelessWidget {
   const _SortPill({
     required this.label,
     required this.selected,
+    required this.theme,
     required this.onTap,
   });
 
   final String label;
   final bool selected;
+  final RawttyThemePreset theme;
   final VoidCallback onTap;
 
   @override
@@ -839,7 +1449,7 @@ class _SortPill extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFF232E42) : Colors.transparent,
+          color: selected ? theme.surfaceAltBg : Colors.transparent,
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
@@ -847,7 +1457,7 @@ class _SortPill extends StatelessWidget {
           style: TextStyle(
             fontSize: 11,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? const Color(0xFFE8ECF2) : const Color(0xFF7B889B),
+            color: selected ? theme.textPrimary : theme.textMuted,
           ),
         ),
       ),
@@ -857,6 +1467,7 @@ class _SortPill extends StatelessWidget {
 
 class _SessionTile extends StatelessWidget {
   const _SessionTile({
+    required this.theme,
     required this.term,
     required this.selected,
     required this.onTap,
@@ -864,6 +1475,7 @@ class _SessionTile extends StatelessWidget {
     required this.onKill,
   });
 
+  final RawttyThemePreset theme;
   final HostTerminalInfo term;
   final bool selected;
   final VoidCallback onTap;
@@ -913,8 +1525,10 @@ class _SessionTile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 4),
       child: Material(
         color: selected
-            ? const Color(0xFF17253B)
-            : (attention ? const Color(0xFF231819) : const Color(0xFF151A24)),
+            ? theme.accentColor.withValues(alpha: 0.16)
+            : (attention
+                ? const Color(0xFFF59E0B).withValues(alpha: 0.12)
+                : theme.surfaceBg),
         borderRadius: BorderRadius.circular(9),
         child: InkWell(
           onTap: onTap,
@@ -926,10 +1540,8 @@ class _SessionTile extends StatelessWidget {
               borderRadius: BorderRadius.circular(9),
               border: Border.all(
                 color: selected
-                    ? const Color(0xFF3B82F6)
-                    : (attention
-                        ? const Color(0xFF92400E)
-                        : const Color(0xFF1F2736)),
+                    ? theme.accentColor
+                    : (attention ? const Color(0xFFD97706) : theme.borderColor),
               ),
             ),
             child: Column(
@@ -957,8 +1569,8 @@ class _SessionTile extends StatelessWidget {
                               ? FontWeight.w700
                               : FontWeight.w500,
                           color: term.state == 'live'
-                              ? const Color(0xFFE8ECF2)
-                              : const Color(0xFF64748B),
+                              ? theme.textPrimary
+                              : theme.textMuted,
                         ),
                       ),
                     ),

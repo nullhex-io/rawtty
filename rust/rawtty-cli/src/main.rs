@@ -6,6 +6,7 @@ mod auth_keys;
 #[allow(dead_code)]
 mod devices;
 mod notify;
+mod usage;
 
 use auth_keys::{
     format_bootstrap_key_line, format_permanent_key_line, now_unix_secs, remove_device_keys,
@@ -600,6 +601,31 @@ fn cmd_revoke(device_id: &str) -> ExitCode {
     }
 }
 
+fn cmd_usage(args: &[String]) -> ExitCode {
+    let publish = args.iter().any(|a| a == "--publish");
+    let snap = usage::collect_usage_snapshot();
+    // Never overwrite an existing cached usage doc with an empty snapshot on transient failures.
+    if publish && !snap.providers.is_empty() {
+        let sock = notify::herdr_socket_path();
+        if sock.exists() {
+            let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+            if let Err(e) = rt.block_on(usage::publish_usage_doc(&sock, &snap)) {
+                eprintln!("WARN: publish usage doc failed: {e}");
+            }
+        }
+    }
+    match serde_json::to_string_pretty(&snap) {
+        Ok(s) => {
+            println!("{s}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("ERROR serializing usage snapshot: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn cmd_doctor() -> ExitCode {
     println!("rawtty doctor:");
     println!("  herdr socket: {} (exists={})", notify::herdr_socket_path().display(), notify::herdr_socket_path().exists());
@@ -651,9 +677,10 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("usage") => cmd_usage(&args[2..]),
         Some("doctor") => cmd_doctor(),
         _ => {
-            eprintln!("Usage: rawtty <pair | devices | revoke <id> | notify [--install-systemd] | doctor>");
+            eprintln!("Usage: rawtty <pair | devices | revoke <id> | notify [--install-systemd] | usage [--publish] | doctor>");
             ExitCode::from(2)
         }
     }

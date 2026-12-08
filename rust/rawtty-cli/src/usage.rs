@@ -1,0 +1,660 @@
+//! Host-side AI provider usage/quota collector (`rawtty usage [--publish]`)
+//! and periodic publisher into `herdr-core`'s `doc.set("rawtty-usage")` document.
+//!
+//! Collects display-only quota windows from whichever CLI tools exist on this host:
+//! - Antigravity (`agy usage --json`): Gemini Models + 3p Claude/GPT pools
+//! - Codex (`codex app-server --stdio` `account/rateLimits/read`): 5h / 7d / 30d windows
+//! - Claude & Muse (via `RAWTTY_USAGE_SCRIPT` or local `herdr_usage.py --json` if installed)
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
+use tokio::net::UnixStream;
+
+pub const USAGE_DOC_NAME: &str = "rawtty-usage";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageWindow {
+    pub label: String,
+    pub used_percent: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reset_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reset_label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageProvider {
+    pub id: String,
+    pub name: String,
+    pub windows: Vec<UsageWindow>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageSnapshot {
+    pub schema_version: u32,
+    pub updated_at_ms: u64,
+    pub providers: Vec<UsageProvider>,
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn resolve_bin(name: &str) -> Option<PathBuf> {
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            // Skip relative/empty PATH segments so arbitrary CWD can never hijack execution.
+            if !dir.is_absolute() {
+                continue;
+            }
+            let cand = dir.join(name);
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let local = PathBuf::from(home).join(".local/bin").join(name);
+        if local.is_file() {
+            return Some(local);
+        }
+    }
+    None
+}
+
+fn kill_process_group(pid: u32) {
+    if pid > 0 {
+        let Some(kill_bin) = resolve_bin("kill") else {
+            return;
+        };
+        let _ = Command::new(kill_bin)
+            .args(["-9", "--", &format!("-{pid}")])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+fn run_command_with_timeout(mut cmd: Command, timeout: Duration) -> Option<String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut child = cmd.spawn().ok()?;
+    let pid = child.id();
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        let mut limited = std::io::Read::take(stdout, 512 * 1024);
+        let _ = std::io::Read::read_to_end(&mut limited, &mut buf);
+        let _ = tx.send(String::from_utf8_lossy(&buf).into_owned());
+    });
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    kill_process_group(pid);
+                    return None;
+                }
+                // Bounded receive so stray grandchildren holding stdout open never stall the daemon.
+                let res = rx.recv_timeout(Duration::from_millis(500)).ok();
+                if res.is_none() {
+                    kill_process_group(pid);
+                }
+                return res;
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    kill_process_group(pid);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(40));
+            }
+            Err(_) => {
+                kill_process_group(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Converts a Unix timestamp (seconds) into an RFC 3339 UTC string (`YYYY-MM-DDTHH:MM:SSZ`).
+pub fn unix_secs_to_rfc3339(secs: i64) -> Option<String> {
+    if !(946_684_800..=4_102_444_800).contains(&secs) {
+        return None;
+    }
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let hh = sod / 3600;
+    let mm = (sod % 3600) / 60;
+    let ss = sod % 60;
+
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+
+    Some(format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z"))
+}
+
+fn format_window_mins(mins: u64) -> String {
+    if mins == 300 {
+        "5h".into()
+    } else if mins == 10_080 {
+        "7d".into()
+    } else if mins == 43_200 {
+        "30d".into()
+    } else if mins >= 1440 && mins % 1440 == 0 {
+        format!("{}d", mins / 1440)
+    } else if mins >= 60 {
+        format!("{}h", mins / 60)
+    } else {
+        format!("{mins}m")
+    }
+}
+
+pub fn parse_agy_usage_json(raw: &str) -> Vec<UsageProvider> {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(groups) = val
+        .pointer("/command/data/groups")
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+
+    let mut out: Vec<UsageProvider> = Vec::new();
+    for g in groups {
+        let gname = g.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let (id, display) = if gname.to_ascii_lowercase().contains("gemini") {
+            ("gemini".to_string(), "Gemini".to_string())
+        } else if gname.to_ascii_lowercase().contains("claude")
+            || gname.to_ascii_lowercase().contains("gpt")
+        {
+            ("agy_3p".to_string(), "AGY 3p".to_string())
+        } else if !gname.is_empty() {
+            (
+                gname.to_ascii_lowercase().replace(' ', "_"),
+                gname.to_string(),
+            )
+        } else {
+            continue;
+        };
+
+        let mut windows: Vec<UsageWindow> = Vec::new();
+        if let Some(buckets) = g.get("buckets").and_then(|v| v.as_array()) {
+            for b in buckets {
+                let Some(rem) = b.get("remaining_fraction").and_then(|v| v.as_f64()) else {
+                    continue;
+                };
+                let used = ((1.0 - rem).clamp(0.0, 1.0) * 100.0).round() as u16;
+                let raw_win = b.get("window").and_then(|v| v.as_str()).unwrap_or("");
+                let label = match raw_win {
+                    "weekly" => "7d".to_string(),
+                    "5h" => "5h".to_string(),
+                    other if !other.is_empty() => other.to_string(),
+                    _ => b
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("quota")
+                        .to_string(),
+                };
+                let reset_at = b
+                    .get("reset_time")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty() && !s.starts_with("1970-01-01"))
+                    .map(|s| s.to_string());
+                let candidate = UsageWindow {
+                    label,
+                    used_percent: used,
+                    reset_at,
+                    reset_label: None,
+                };
+                if let Some(prev) = windows.iter_mut().find(|w| w.label == candidate.label) {
+                    if candidate.used_percent > prev.used_percent {
+                        *prev = candidate;
+                    } else if candidate.used_percent == prev.used_percent && prev.reset_at.is_none() {
+                        prev.reset_at = candidate.reset_at;
+                    }
+                } else {
+                    windows.push(candidate);
+                }
+            }
+        }
+        if windows.is_empty() {
+            continue;
+        }
+        if let Some(existing) = out.iter_mut().find(|p| p.id == id) {
+            for w in windows {
+                if let Some(prev) = existing.windows.iter_mut().find(|ew| ew.label == w.label) {
+                    if w.used_percent > prev.used_percent {
+                        *prev = w;
+                    } else if w.used_percent == prev.used_percent && prev.reset_at.is_none() {
+                        prev.reset_at = w.reset_at;
+                    }
+                } else {
+                    existing.windows.push(w);
+                }
+            }
+            existing.windows.sort_by_key(|w| match w.label.as_str() {
+                "5h" => 0,
+                "7d" => 1,
+                "30d" => 2,
+                _ => 3,
+            });
+        } else {
+            windows.sort_by_key(|w| match w.label.as_str() {
+                "5h" => 0,
+                "7d" => 1,
+                "30d" => 2,
+                _ => 3,
+            });
+            out.push(UsageProvider {
+                id,
+                name: display,
+                windows,
+            });
+        }
+    }
+    out
+}
+
+pub fn parse_codex_ratelimits_json(raw_line: &str) -> Option<UsageProvider> {
+    let val: Value = serde_json::from_str(raw_line).ok()?;
+    let res = val.get("result")?;
+    let rl = res
+        .pointer("/rateLimitsByLimitId/codex")
+        .or_else(|| res.get("rateLimits"))?;
+
+    let mut windows = Vec::new();
+    for key in ["primary", "secondary"] {
+        let Some(w) = rl.get(key).filter(|v| v.is_object()) else {
+            continue;
+        };
+        let Some(pct) = w.get("usedPercent").and_then(|v| v.as_f64()) else {
+            continue;
+        };
+        let mins = w
+            .get("windowDurationMins")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let label = if mins > 0 {
+            format_window_mins(mins)
+        } else {
+            key.to_string()
+        };
+        let reset_at = w
+            .get("resetsAt")
+            .and_then(|v| v.as_i64())
+            .and_then(unix_secs_to_rfc3339);
+        windows.push(UsageWindow {
+            label,
+            used_percent: pct.clamp(0.0, 1000.0).round() as u16,
+            reset_at,
+            reset_label: None,
+        });
+    }
+    if windows.is_empty() {
+        return None;
+    }
+    Some(UsageProvider {
+        id: "codex".into(),
+        name: "Codex".into(),
+        windows,
+    })
+}
+
+pub fn parse_herdr_usage_json(raw: &str) -> Vec<UsageProvider> {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (id, name) in [("claude", "Claude"), ("muse", "Muse")] {
+        let Some(obj) = val.get(id).filter(|v| v.is_object()) else {
+            continue;
+        };
+        let mut windows: Vec<UsageWindow> = Vec::new();
+        for (prefix, label) in [("five_hour", "5h"), ("week", "7d")] {
+            let pct_key = format!("{prefix}_used_percent");
+            let Some(pct) = obj.get(&pct_key).and_then(|v| v.as_f64()) else {
+                continue;
+            };
+            let reset_at = obj
+                .get(format!("{prefix}_resets_at"))
+                .and_then(|v| v.as_i64())
+                .and_then(unix_secs_to_rfc3339);
+            let reset_label = obj
+                .get(format!("{prefix}_reset_label"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string());
+            windows.push(UsageWindow {
+                label: label.into(),
+                used_percent: pct.clamp(0.0, 1000.0).round() as u16,
+                reset_at,
+                reset_label,
+            });
+        }
+        if !windows.is_empty() {
+            out.push(UsageProvider {
+                id: id.into(),
+                name: name.into(),
+                windows,
+            });
+        }
+    }
+    out
+}
+
+fn collect_agy() -> Vec<UsageProvider> {
+    let Some(bin) = resolve_bin("agy") else {
+        return Vec::new();
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args(["usage", "--json"])
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "1");
+    match run_command_with_timeout(cmd, Duration::from_secs(10)) {
+        Some(raw) => parse_agy_usage_json(&raw),
+        None => Vec::new(),
+    }
+}
+
+fn collect_codex() -> Option<UsageProvider> {
+    let bin = resolve_bin("codex")?;
+    let mut cmd = Command::new(bin);
+    cmd.args(["app-server", "--stdio"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0);
+    let mut child = cmd.spawn().ok()?;
+    let pid = child.id();
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = writeln!(
+            stdin,
+            "{}",
+            json!({
+                "id": 1,
+                "method": "initialize",
+                "params": { "clientInfo": { "name": "rawtty-usage", "version": "1" } }
+            })
+        );
+        let _ = stdin.flush();
+
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        let deadline = Instant::now() + Duration::from_secs(7);
+        while Instant::now() < deadline {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        if v.get("id").and_then(|x| x.as_u64()) == Some(1) {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        let _ = writeln!(stdin, "{}", json!({"method": "initialized"}));
+        let _ = writeln!(
+            stdin,
+            "{}",
+            json!({"id": 2, "method": "account/rateLimits/read"})
+        );
+        let _ = stdin.flush();
+
+        while Instant::now() < deadline {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => return,
+                Ok(_) => {
+                    if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                        if v.get("id").and_then(|x| x.as_u64()) == Some(2) {
+                            let _ = tx.send(parse_codex_ratelimits_json(&line));
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let res = rx.recv_timeout(Duration::from_secs(8)).ok().flatten();
+    kill_process_group(pid);
+    let _ = child.kill();
+    let _ = child.wait();
+    res
+}
+
+fn collect_herdr_usage() -> Vec<UsageProvider> {
+    let script = std::env::var("RAWTTY_USAGE_SCRIPT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .map(|h| PathBuf::from(h).join("dev/infra/cw/lib/herdr_usage.py"))
+        });
+    let Some(script) = script.filter(|p| p.is_file()) else {
+        return Vec::new();
+    };
+    let Some(py_bin) = resolve_bin("python3") else {
+        return Vec::new();
+    };
+    let mut cmd = Command::new(py_bin);
+    cmd.arg(&script).arg("--json");
+    match run_command_with_timeout(cmd, Duration::from_secs(22)) {
+        Some(raw) => parse_herdr_usage_json(&raw),
+        None => Vec::new(),
+    }
+}
+
+/// Collects live display-only quota across installed providers in parallel.
+pub fn collect_usage_snapshot() -> UsageSnapshot {
+    let t_agy = thread::spawn(collect_agy);
+    let t_codex = thread::spawn(collect_codex);
+    let t_herdr = thread::spawn(collect_herdr_usage);
+
+    let mut providers = Vec::new();
+    if let Ok(mut agy) = t_agy.join() {
+        providers.append(&mut agy);
+    }
+    if let Ok(mut herdr) = t_herdr.join() {
+        providers.append(&mut herdr);
+    }
+    if let Ok(Some(codex)) = t_codex.join() {
+        providers.push(codex);
+    }
+
+    UsageSnapshot {
+        schema_version: 1,
+        updated_at_ms: now_epoch_ms(),
+        providers,
+    }
+}
+
+async fn read_rpc_reply_by_id<R: AsyncBufReadExt + Unpin>(
+    reader: &mut R,
+    expected_id: u64,
+) -> Result<Value, String> {
+    let mut line = String::new();
+    for _ in 0..32 {
+        line.clear();
+        let n = reader
+            .read_line(&mut line)
+            .await
+            .map_err(|e| format!("read rpc id={expected_id}: {e}"))?;
+        if n == 0 {
+            return Err("herdr-core socket EOF".into());
+        }
+        if let Ok(val) = serde_json::from_str::<Value>(&line) {
+            if val.get("id").and_then(|v| v.as_u64()) == Some(expected_id) {
+                return Ok(val);
+            }
+        }
+    }
+    Err(format!("RPC reply id={expected_id} not received"))
+}
+
+/// Publishes `snapshot` into local `herdr-core`'s `doc.set("rawtty-usage")` document
+/// with a bounded 10s I/O timeout and strict JSON-RPC ID matching.
+pub async fn publish_usage_doc(sock: &Path, snapshot: &UsageSnapshot) -> Result<(), String> {
+    tokio::time::timeout(Duration::from_secs(10), async move {
+        let stream = UnixStream::connect(sock)
+            .await
+            .map_err(|e| format!("connect {}: {e}", sock.display()))?;
+        let (read_half, mut write_half) = stream.into_split();
+        let mut reader = TokioBufReader::new(read_half);
+
+        let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{"framed":false,"generation":1}});
+        write_half
+            .write_all(format!("{hello}\n").as_bytes())
+            .await
+            .map_err(|e| format!("write hello: {e}"))?;
+        let _ = read_rpc_reply_by_id(&mut reader, 1).await?;
+
+        for attempt in 0..2u64 {
+            let get_id = 10 + attempt * 2;
+            let get_req = json!({
+                "jsonrpc": "2.0",
+                "id": get_id,
+                "method": "doc.get",
+                "params": { "name": USAGE_DOC_NAME }
+            });
+            write_half
+                .write_all(format!("{get_req}\n").as_bytes())
+                .await
+                .map_err(|e| format!("write doc.get: {e}"))?;
+            let get_val = read_rpc_reply_by_id(&mut reader, get_id).await?;
+            let version = get_val
+                .pointer("/result/version")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0);
+
+            let set_id = get_id + 1;
+            let set_req = json!({
+                "jsonrpc": "2.0",
+                "id": set_id,
+                "method": "doc.set",
+                "params": {
+                    "name": USAGE_DOC_NAME,
+                    "version": version,
+                    "value": snapshot
+                }
+            });
+            write_half
+                .write_all(format!("{set_req}\n").as_bytes())
+                .await
+                .map_err(|e| format!("write doc.set: {e}"))?;
+            let set_val = read_rpc_reply_by_id(&mut reader, set_id).await?;
+            if set_val.get("error").is_none() {
+                return Ok(());
+            }
+        }
+        Err("doc.set rawtty-usage failed after version retry".into())
+    })
+    .await
+    .map_err(|_| "publish_usage_doc timed out after 10s".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_agy_codex_and_herdr_usage_payloads() {
+        let agy_raw = r#"{
+          "command": {
+            "data": {
+              "groups": [
+                {
+                  "name": "Gemini Models",
+                  "buckets": [
+                    {"window": "weekly", "remaining_fraction": 0.69, "reset_time": "2026-12-13T02:29:52Z"},
+                    {"window": "5h", "remaining_fraction": 0.91, "reset_time": "2026-12-09T00:16:23Z"}
+                  ]
+                },
+                {
+                  "name": "Claude and GPT models",
+                  "buckets": [
+                    {"window": "weekly", "remaining_fraction": 0.50, "reset_time": "1970-01-01T00:00:00Z"}
+                  ]
+                },
+                {
+                  "name": "Claude extras",
+                  "buckets": [
+                    {"window": "5h", "remaining_fraction": 0.80},
+                    {"window": "weekly", "remaining_fraction": 0.10, "reset_time": "2026-12-14T01:00:00Z"}
+                  ]
+                }
+              ]
+            }
+          }
+        }"#;
+        let agy = parse_agy_usage_json(agy_raw);
+        assert_eq!(agy.len(), 2); // duplicate agy_3p merged cleanly!
+        assert_eq!(agy[0].id, "gemini");
+        assert_eq!(agy[0].windows[0].label, "5h");
+        assert_eq!(agy[0].windows[0].used_percent, 9);
+        assert_eq!(agy[0].windows[1].label, "7d");
+        assert_eq!(agy[0].windows[1].used_percent, 31);
+        assert_eq!(agy[1].id, "agy_3p");
+        assert_eq!(agy[1].windows.len(), 2);
+        assert_eq!(agy[1].windows[0].label, "5h");
+        assert_eq!(agy[1].windows[0].used_percent, 20);
+        // Same-label merge keeps the higher utilization (90% over 50%) and its real reset_at.
+        assert_eq!(agy[1].windows[1].label, "7d");
+        assert_eq!(agy[1].windows[1].used_percent, 90);
+        assert_eq!(
+            agy[1].windows[1].reset_at.as_deref(),
+            Some("2026-12-14T01:00:00Z")
+        );
+
+        let codex_raw = r#"{"id":2,"result":{"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":7,"windowDurationMins":43200,"resetsAt":1797089205},"secondary":null}}}}"#;
+        let codex = parse_codex_ratelimits_json(codex_raw).expect("codex parsed");
+        assert_eq!(codex.id, "codex");
+        assert_eq!(codex.windows[0].label, "30d");
+        assert_eq!(codex.windows[0].used_percent, 7);
+        assert!(codex.windows[0].reset_at.as_deref().unwrap().starts_with("2026-12-"));
+
+        let herdr_raw = r#"{"claude":{"week_used_percent":82.0,"five_hour_used_percent":null},"muse":{"week_used_percent":null}}"#;
+        let herdr = parse_herdr_usage_json(herdr_raw);
+        assert_eq!(herdr.len(), 1);
+        assert_eq!(herdr[0].id, "claude");
+        assert_eq!(herdr[0].windows[0].label, "7d");
+        assert_eq!(herdr[0].windows[0].used_percent, 82);
+    }
+}

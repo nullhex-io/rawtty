@@ -10,9 +10,11 @@ import '../push/push_debug_drawer.dart';
 import '../push/push_service.dart';
 import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
+import '../theme/rawtty_theme.dart';
 import 'layout_traits.dart';
 import 'session_pane.dart';
 import 'session_sidebar.dart';
+import 'settings_sheet.dart';
 
 /// Root adaptive foldable & iPhone Duo shell.
 ///
@@ -74,7 +76,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
 
     final pendingTid = widget.deepLinkRouter.consumeTerminalId();
     final hosts = widget.store.hosts;
-    if (hosts.isNotEmpty) {
+    if (hosts.isNotEmpty && widget.controller.activeHost == null) {
       final preferred =
           widget.store.hostById(widget.store.prefs.lastHostId) ?? hosts.first;
       await widget.controller.selectHost(
@@ -162,6 +164,18 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     _scaffoldKey.currentState?.openEndDrawer();
   }
 
+  Future<void> _openSettings() async {
+    _scaffoldKey.currentState?.closeDrawer();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          store: widget.store,
+          onOpenPushDrawer: _openPushDrawer,
+        ),
+      ),
+    );
+  }
+
   void _openSessionsDrawer() {
     final st = _scaffoldKey.currentState;
     if (st != null && !st.isDrawerOpen) {
@@ -193,10 +207,11 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: Listenable.merge([widget.store, widget.controller]),
       builder: (context, _) {
+        final theme = RawttyThemePreset.byId(widget.store.prefs.themeId);
         if (!widget.store.loaded) {
-          return const Scaffold(
-            backgroundColor: Color(0xFF0C0E12),
-            body: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          return Scaffold(
+            backgroundColor: theme.scaffoldBg,
+            body: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
           );
         }
 
@@ -220,6 +235,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                 : _openSessionsDrawer,
             onOpenRepairHost: () =>
                 _openManualHost(widget.controller.activeHost),
+            onOpenSettings: _openSettings,
           ),
         );
 
@@ -241,14 +257,17 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
           onOpenQrPair: _openQrPair,
           onOpenManualHost: _openManualHost,
           onOpenPushDrawer: _openPushDrawer,
+          onOpenSettings: _openSettings,
         );
 
         final Widget mainArea;
         if (!hasHosts) {
           mainArea = _WelcomeScreen(
+            theme: theme,
             onPairQr: _openQrPair,
             onManualHost: () => _openManualHost(),
             onPushDrawer: _openPushDrawer,
+            onOpenSettings: _openSettings,
             warning: widget.store.loadWarning,
           );
         } else if (traits.isWideSplit && !_sidebarCollapsed) {
@@ -286,13 +305,13 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                   },
                   child: Container(
                     width: 8,
-                    color: const Color(0xFF0C0E12),
+                    color: theme.scaffoldBg,
                     alignment: Alignment.center,
                     child: Container(
                       width: 2,
                       height: 36,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF2B3548),
+                        color: theme.borderColor,
                         borderRadius: BorderRadius.circular(2),
                       ),
                     ),
@@ -310,7 +329,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
           children: [
             Scaffold(
               key: _scaffoldKey,
-              backgroundColor: const Color(0xFF0C0E12),
+              backgroundColor: theme.scaffoldBg,
               resizeToAvoidBottomInset: true,
               onDrawerChanged: (open) {
                 if (_drawerOpen != open) {
@@ -321,7 +340,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                   ? null
                   : Drawer(
                       width: (traits.usableWidth * 0.84).clamp(260.0, 340.0),
-                      backgroundColor: const Color(0xFF11151D),
+                      backgroundColor: theme.sidebarBg,
                       child: Padding(
                         padding: EdgeInsets.only(
                           left: traits.viewPadding.left,
@@ -367,19 +386,39 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
             // iPhone Duo Quick Rail in the unused OS status strip:
             // - Folded cover & unfolded horizontal: vertical rail below Wi-Fi/battery & above keyboard.
             // - Unfolded vertical: horizontal rail in the empty top-left strip beside clock/Island.
-            if (hasHosts && traits.hasDuoRail)
+            if (hasHosts && traits.hasDuoRail && widget.store.prefs.showDuoRail)
               Positioned.fromRect(
                 rect: traits.duoRailRect!,
                 child: _DuoQuickRail(
+                  theme: theme,
                   axis: traits.duoRailAxis!,
                   maxSlots: traits.duoRailMaxSlots,
                   isWideSplit: traits.isWideSplit,
+                  isConnected: widget.controller.connectionState == 'connected',
                   attentionCount: widget.controller.totalAttentionCount,
+                  otherAttentionCount: widget.controller.otherAttentionCount,
                   isTabsActive: traits.isWideSplit ? !_sidebarCollapsed : _drawerOpen,
                   isChatMode: widget.store.prefs.viewMode == SessionViewMode.chat,
+                  hasNextTarget:
+                      widget.controller.resolveNextTargetTerminalId() != null,
+                  hasPreviousTarget:
+                      widget.controller.previousLiveTerminalId != null,
+                  peakUsagePercent: widget.controller.peakUsagePercent,
                   onToggleSessions: traits.isWideSplit
                       ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)
                       : _toggleSessionsDrawer,
+                  onJumpNext: () => unawaited(
+                    widget.controller.selectNextAttentionOrLiveTerminal(),
+                  ),
+                  onJumpPrevious: () => unawaited(
+                    widget.controller.selectPreviousTerminal(),
+                  ),
+                  onNewSession: () => unawaited(
+                    showNewSessionSheet(context, widget.controller),
+                  ),
+                  onOpenUsage: () => unawaited(
+                    showUsageDetailsSheet(context, widget.store, widget.controller),
+                  ),
                   onToggleViewMode: () {
                     final next =
                         widget.store.prefs.viewMode == SessionViewMode.chat
@@ -390,7 +429,9 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                   onSendEsc: () => widget.controller.sendRawBytes(const [0x1b]),
                   onSendTab: () => widget.controller.sendRawBytes(const [0x09]),
                   onLongPressInterrupt: () {
-                    HapticFeedback.mediumImpact();
+                    if (widget.store.prefs.hapticsEnabled) {
+                      HapticFeedback.mediumImpact();
+                    }
                     unawaited(widget.controller.interruptActiveTerminal());
                   },
                 ),
@@ -410,26 +451,46 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
 /// the terminal's soft keyboard, and `^C` requires a deliberate long-press + haptic.
 class _DuoQuickRail extends StatelessWidget {
   const _DuoQuickRail({
+    required this.theme,
     required this.axis,
     required this.maxSlots,
     required this.isWideSplit,
+    required this.isConnected,
     required this.attentionCount,
+    required this.otherAttentionCount,
     required this.isTabsActive,
     required this.isChatMode,
+    required this.hasNextTarget,
+    required this.hasPreviousTarget,
+    required this.peakUsagePercent,
     required this.onToggleSessions,
+    required this.onJumpNext,
+    required this.onJumpPrevious,
+    required this.onNewSession,
+    required this.onOpenUsage,
     required this.onToggleViewMode,
     required this.onSendEsc,
     required this.onSendTab,
     required this.onLongPressInterrupt,
   });
 
+  final RawttyThemePreset theme;
   final DuoRailAxis axis;
   final int maxSlots;
   final bool isWideSplit;
+  final bool isConnected;
   final int attentionCount;
+  final int otherAttentionCount;
   final bool isTabsActive;
   final bool isChatMode;
+  final bool hasNextTarget;
+  final bool hasPreviousTarget;
+  final int? peakUsagePercent;
   final VoidCallback onToggleSessions;
+  final VoidCallback onJumpNext;
+  final VoidCallback onJumpPrevious;
+  final VoidCallback onNewSession;
+  final VoidCallback onOpenUsage;
   final VoidCallback onToggleViewMode;
   final VoidCallback onSendEsc;
   final VoidCallback onSendTab;
@@ -438,51 +499,136 @@ class _DuoQuickRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isHorizontal = axis == DuoRailAxis.horizontalTop;
-    final items = <Widget>[
-      // Slot 1: Tabs drawer toggle (folded) OR Sidebar hide/show toggle (unfolded)
-      _DuoRailButton(
-        icon: isWideSplit
-            ? (isTabsActive
-                ? Icons.keyboard_double_arrow_left
-                : Icons.view_sidebar_outlined)
-            : Icons.layers_outlined,
-        label: isWideSplit ? (isTabsActive ? 'Hide' : 'List') : 'Tabs',
-        active: isTabsActive,
-        badgeCount: attentionCount,
-        compactHorizontal: isHorizontal,
-        onTap: onToggleSessions,
-      ),
-      if (maxSlots >= 2)
+    final items = <Widget>[];
+
+    if (isWideSplit) {
+      // Unfolded Duo (horizontal right rail & vertical top rail): zero duplication with
+      // SessionPane header/keybar — dedicated session & workspace shortcuts!
+      items.add(
         _DuoRailButton(
-          icon: isChatMode ? Icons.terminal : Icons.chat_bubble_outline,
-          label: isChatMode ? 'VT' : 'Chat',
-          active: isChatMode,
+          theme: theme,
+          icon: isTabsActive
+              ? Icons.keyboard_double_arrow_left
+              : Icons.view_sidebar_outlined,
+          label: isTabsActive ? 'Hide' : 'List',
+          active: isTabsActive,
+          badgeCount: maxSlots == 1 ? attentionCount : 0,
           compactHorizontal: isHorizontal,
-          onTap: onToggleViewMode,
+          onTap: onToggleSessions,
         ),
-      if (maxSlots >= 3)
+      );
+      if (maxSlots >= 2) {
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: otherAttentionCount > 0 ? Icons.bolt : Icons.skip_next_rounded,
+            label: otherAttentionCount > 0 ? 'Next !' : 'Next',
+            badgeCount: otherAttentionCount,
+            accentTint: otherAttentionCount > 0 ? const Color(0xFFF59E0B) : null,
+            enabled: hasNextTarget,
+            compactHorizontal: isHorizontal,
+            onTap: hasNextTarget ? onJumpNext : null,
+          ),
+        );
+      }
+      if (maxSlots >= 3) {
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: Icons.swap_horiz,
+            label: 'Last',
+            enabled: hasPreviousTarget,
+            compactHorizontal: isHorizontal,
+            onTap: hasPreviousTarget ? onJumpPrevious : null,
+          ),
+        );
+      }
+      if (maxSlots >= 4) {
+        final peak = peakUsagePercent;
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: Icons.speed,
+            label: peak != null ? '$peak%' : 'Usage',
+            accentTint: peak != null ? usageMeterColor(peak) : null,
+            enabled: isConnected || peak != null,
+            compactHorizontal: isHorizontal,
+            onTap: (isConnected || peak != null) ? onOpenUsage : null,
+          ),
+        );
+      }
+      if (maxSlots >= 5) {
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: Icons.add_box_outlined,
+            label: 'New +',
+            enabled: isConnected,
+            compactHorizontal: isHorizontal,
+            onTap: isConnected ? onNewSession : null,
+          ),
+        );
+      }
+    } else {
+      // Folded cover screen: compact one-handed drawer + quick terminal keys.
+      items.add(
         _DuoRailButton(
-          icon: Icons.keyboard_return,
-          label: 'Esc',
+          theme: theme,
+          icon: Icons.layers_outlined,
+          label: 'Tabs',
+          active: isTabsActive,
+          badgeCount: attentionCount,
           compactHorizontal: isHorizontal,
-          onTap: onSendEsc,
+          onTap: onToggleSessions,
         ),
-      if (maxSlots >= 5)
-        _DuoRailButton(
-          icon: Icons.keyboard_tab,
-          label: 'Tab',
-          compactHorizontal: isHorizontal,
-          onTap: onSendTab,
-        ),
-      if (maxSlots >= 4)
-        _DuoRailButton(
-          icon: Icons.stop_circle_outlined,
-          label: 'Hold ^C',
-          danger: true,
-          compactHorizontal: isHorizontal,
-          onLongPress: onLongPressInterrupt,
-        ),
-    ];
+      );
+      if (maxSlots >= 2) {
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: isChatMode ? Icons.terminal : Icons.chat_bubble_outline,
+            label: isChatMode ? 'VT' : 'Chat',
+            active: isChatMode,
+            compactHorizontal: isHorizontal,
+            onTap: onToggleViewMode,
+          ),
+        );
+      }
+      if (maxSlots >= 3) {
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: Icons.keyboard_return,
+            label: 'Esc',
+            compactHorizontal: isHorizontal,
+            onTap: onSendEsc,
+          ),
+        );
+      }
+      if (maxSlots >= 5) {
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: Icons.keyboard_tab,
+            label: 'Tab',
+            compactHorizontal: isHorizontal,
+            onTap: onSendTab,
+          ),
+        );
+      }
+      if (maxSlots >= 4) {
+        items.add(
+          _DuoRailButton(
+            theme: theme,
+            icon: Icons.stop_circle_outlined,
+            label: 'Hold ^C',
+            danger: true,
+            compactHorizontal: isHorizontal,
+            onLongPress: onLongPressInterrupt,
+          ),
+        );
+      }
+    }
 
     return Focus(
       canRequestFocus: false,
@@ -518,106 +664,117 @@ class _DuoQuickRail extends StatelessWidget {
 
 class _DuoRailButton extends StatelessWidget {
   const _DuoRailButton({
+    required this.theme,
     required this.icon,
     required this.label,
     this.badgeCount = 0,
     this.active = false,
     this.danger = false,
+    this.enabled = true,
+    this.accentTint,
     this.compactHorizontal = false,
     this.onTap,
     this.onLongPress,
   });
 
+  final RawttyThemePreset theme;
   final IconData icon;
   final String label;
   final int badgeCount;
   final bool active;
   final bool danger;
+  final bool enabled;
+  final Color? accentTint;
   final bool compactHorizontal;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
+    final tint = accentTint;
     final bg = danger
         ? const Color(0xFF3F1519)
-        : active
-            ? const Color(0xFF1A2F4F)
-            : const Color(0xFF151A24);
+        : tint != null
+            ? tint.withValues(alpha: 0.16)
+            : active
+                ? theme.accentColor.withValues(alpha: 0.22)
+                : theme.surfaceBg;
     final border = danger
         ? const Color(0xFF991B1B)
-        : active
-            ? const Color(0xFF38BDF8)
-            : const Color(0xFF252E3F);
+        : tint != null
+            ? tint.withValues(alpha: 0.65)
+            : active
+                ? theme.accentColor
+                : theme.borderColor;
+    final iconColor = danger
+        ? const Color(0xFFFCA5A5)
+        : tint ?? (active ? theme.accentColor : theme.textPrimary);
+    final labelColor = danger
+        ? const Color(0xFFFCA5A5)
+        : tint ?? (active ? theme.accentColor : theme.textMuted);
 
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Container(
-          width: compactHorizontal ? 68 : 64,
-          height: compactHorizontal ? 46 : 44,
-          decoration: BoxDecoration(
-            color: bg,
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(color: border),
-          ),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    icon,
-                    size: 17,
-                    color: danger
-                        ? const Color(0xFFFCA5A5)
-                        : active
-                            ? const Color(0xFF7DD3FC)
-                            : const Color(0xFFD5DCE6),
-                  ),
-                  const SizedBox(height: 1),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    style: TextStyle(
-                      fontSize: 8.5,
-                      fontWeight: FontWeight.w700,
-                      color: danger
-                          ? const Color(0xFFFCA5A5)
-                          : const Color(0xFF94A3B8),
-                    ),
-                  ),
-                ],
-              ),
-              if (badgeCount > 0)
-                Positioned(
-                  top: 3,
-                  right: 5,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 0.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEF4444),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      badgeCount > 99 ? '99+' : '$badgeCount',
-                      style: const TextStyle(
+      child: Opacity(
+        opacity: enabled ? 1.0 : 0.42,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? onTap : null,
+          onLongPress: enabled ? onLongPress : null,
+          child: Container(
+            width: compactHorizontal ? 68 : 64,
+            height: compactHorizontal ? 46 : 44,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: border),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(icon, size: 17, color: iconColor),
+                    const SizedBox(height: 1),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
                         fontSize: 8.5,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                        color: labelColor,
+                      ),
+                    ),
+                  ],
+                ),
+                if (badgeCount > 0)
+                  Positioned(
+                    top: 3,
+                    right: 5,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 0.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        badgeCount > 99 ? '99+' : '$badgeCount',
+                        style: const TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -627,15 +784,19 @@ class _DuoRailButton extends StatelessWidget {
 
 class _WelcomeScreen extends StatelessWidget {
   const _WelcomeScreen({
+    required this.theme,
     required this.onPairQr,
     required this.onManualHost,
     required this.onPushDrawer,
+    required this.onOpenSettings,
     this.warning,
   });
 
+  final RawttyThemePreset theme;
   final VoidCallback onPairQr;
   final VoidCallback onManualHost;
   final VoidCallback onPushDrawer;
+  final VoidCallback onOpenSettings;
   final String? warning;
 
   @override
@@ -653,23 +814,23 @@ class _WelcomeScreen extends StatelessWidget {
                   width: 44,
                   height: 44,
                   decoration: BoxDecoration(
-                    color: const Color(0xFF151A24),
+                    color: theme.surfaceBg,
                     borderRadius: BorderRadius.circular(11),
-                    border: Border.all(color: const Color(0xFF263042)),
+                    border: Border.all(color: theme.borderColor),
                   ),
                   alignment: Alignment.center,
-                  child: const Text(
+                  child: Text(
                     '>_',
                     style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 18,
                       fontWeight: FontWeight.w800,
-                      color: Color(0xFF4ADE80),
+                      color: theme.secondaryAccent,
                     ),
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -678,12 +839,12 @@ class _WelcomeScreen extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 22,
                           fontWeight: FontWeight.w800,
-                          color: Color(0xFFE8ECF2),
+                          color: theme.textPrimary,
                         ),
                       ),
                       Text(
                         'Native herdr-core terminal by nullhex',
-                        style: TextStyle(fontSize: 12, color: Color(0xFF8B98AB)),
+                        style: TextStyle(fontSize: 12, color: theme.textMuted),
                       ),
                     ],
                   ),
@@ -709,27 +870,27 @@ class _WelcomeScreen extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: const Color(0xFF131822),
+                color: theme.surfaceBg,
                 borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFF232C3B)),
+                border: Border.all(color: theme.borderColor),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
+                  Text(
                     'Connect your first host',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFFE8ECF2),
+                      color: theme.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
+                  Text(
                     'Run `rawtty pair` on your machine for 1-scan QR enrollment over SSH with hardware-backed keys, or add a host manually with fingerprint verification.',
                     style: TextStyle(
                       fontSize: 12.5,
-                      color: Color(0xFF9AA7B8),
+                      color: theme.textMuted,
                       height: 1.4,
                     ),
                   ),
@@ -752,6 +913,11 @@ class _WelcomeScreen extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 10),
+                  TextButton.icon(
+                    onPressed: onOpenSettings,
+                    icon: const Icon(Icons.tune, size: 17),
+                    label: const Text('Appearance & Terminal Settings'),
+                  ),
                   TextButton.icon(
                     onPressed: onPushDrawer,
                     icon: const Icon(Icons.notifications_outlined, size: 17),

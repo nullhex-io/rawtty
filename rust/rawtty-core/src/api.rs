@@ -143,6 +143,10 @@ pub fn host_put_file(
     host::host_put_file(&host_id, &terminal_id, &name, data)
 }
 
+pub fn host_get_usage(host_id: String, force_refresh: bool) -> Result<String, String> {
+    host::host_get_usage(&host_id, force_refresh)
+}
+
 /// Generates a fresh Ed25519 SSH keypair for on-device Keychain/Keystore storage.
 pub fn generate_ssh_keypair(comment: String) -> Result<GeneratedSshKeypair, String> {
     ssh::generate_ed25519_keypair(&comment)

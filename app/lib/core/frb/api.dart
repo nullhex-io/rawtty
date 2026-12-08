@@ -158,6 +158,14 @@ Future<PutFileOutcome> hostPutFile({
   data: data,
 );
 
+Future<String> hostGetUsage({
+  required String hostId,
+  required bool forceRefresh,
+}) => RustLib.instance.api.crateApiHostGetUsage(
+  hostId: hostId,
+  forceRefresh: forceRefresh,
+);
+
 /// Generates a fresh Ed25519 SSH keypair for on-device Keychain/Keystore storage.
 Future<GeneratedSshKeypair> generateSshKeypair({required String comment}) =>
     RustLib.instance.api.crateApiGenerateSshKeypair(comment: comment);

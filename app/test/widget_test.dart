@@ -16,8 +16,12 @@ import 'package:rawtty/state/host_controller.dart';
 import 'package:rawtty/storage/app_state_store.dart';
 import 'package:rawtty/storage/native_vault.dart';
 import 'package:rawtty/terminal/terminal_view_model.dart';
+import 'package:rawtty/theme/rawtty_theme.dart';
+import 'package:rawtty/ui/chat_transcript_parser.dart';
 import 'package:rawtty/ui/chat_view.dart';
 import 'package:rawtty/ui/layout_traits.dart';
+import 'package:rawtty/ui/rawtty_shell.dart';
+import 'package:rawtty/ui/settings_sheet.dart';
 
 HostTerminalInfo _term({
   required String address,
@@ -697,6 +701,330 @@ void main() {
       expect(uploadedBytes, equals(7));
       final tf = tester.widget<TextField>(find.byType(TextField));
       expect(tf.controller?.text, contains('/tmp/hc-t1/clip.png '));
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  testWidgets(
+    'SettingsScreen updates font, theme, custom background photo, and persists preferences safely',
+    (tester) async {
+      // Path-traversal guard on customBackgroundFile in prefs JSON.
+      final sanitized = AppPreferences.fromJson({
+        'custom_background_file': '../secret.png',
+        'theme_id': 'oled',
+        'font_id': 'jetbrains',
+        'line_height': 1.25,
+        'cursor_style': 'bar',
+        'show_keybar': false,
+        'show_duo_rail': false,
+        'haptics_enabled': false,
+        'agent_default_view': 'chat',
+      });
+      expect(sanitized.customBackgroundFile, isNull);
+      expect(sanitized.themeId, equals('oled'));
+      expect(sanitized.fontId, equals('jetbrains'));
+      expect(sanitized.lineHeight, equals(1.25));
+      expect(sanitized.cursorStyle, equals('bar'));
+      expect(sanitized.showKeybar, isFalse);
+      expect(sanitized.showDuoRail, isFalse);
+      expect(sanitized.hapticsEnabled, isFalse);
+      expect(sanitized.agentDefaultView, equals('chat'));
+
+      expect(RawttyFontPreset.all.length, greaterThanOrEqualTo(6));
+      expect(RawttyThemePreset.all.length, greaterThanOrEqualTo(9));
+
+      final tmp = Directory.systemTemp.createTempSync('rawtty_settings_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final vault = InMemoryNativeVault(tmp.path)
+        ..nextPickedImage = NativeImagePayload(
+          name: 'bg.png',
+          bytes: Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4]),
+        );
+      final store = AppStateStore(vault: vault);
+      await tester.runAsync(() => store.load());
+
+      await tester.pumpWidget(
+        MaterialApp(home: SettingsScreen(store: store)),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch font to JetBrains Mono
+      await tester.tap(find.text('JetBrains Mono'));
+      await tester.pumpAndSettle();
+      expect(store.prefs.fontId, equals('jetbrains'));
+
+      // Switch theme to OLED Black
+      await tester.scrollUntilVisible(find.text('OLED Black'), 200);
+      await tester.tap(find.text('OLED Black'));
+      await tester.pumpAndSettle();
+      expect(store.prefs.themeId, equals('oled'));
+
+      // Pick a custom background photo -> saved to appSupportDir + excluded from backup
+      await tester.scrollUntilVisible(find.text('Choose Background Photo'), 250);
+      await tester.runAsync(() async {
+        await store.saveCustomBackground(vault.nextPickedImage!.bytes, ext: 'png');
+      });
+      await tester.pumpAndSettle();
+      expect(store.prefs.backdropId, equals('image'));
+      expect(store.prefs.customBackgroundFile, isNotNull);
+      expect(File(store.customBackgroundPath!).existsSync(), isTrue);
+      expect(vault.excludedPaths, contains(store.customBackgroundPath));
+
+      // Reload from disk -> all visual preferences persist cleanly!
+      await tester.runAsync(() => store.flushNow());
+      final reloaded = AppStateStore(vault: vault);
+      await tester.runAsync(() => reloaded.load());
+      expect(reloaded.prefs.fontId, equals('jetbrains'));
+      expect(reloaded.prefs.themeId, equals('oled'));
+      expect(reloaded.prefs.backdropId, equals('image'));
+      expect(reloaded.prefs.customBackgroundFile, equals(store.prefs.customBackgroundFile));
+
+      // Reset clears custom wallpaper file on disk too.
+      final oldBg = store.customBackgroundPath!;
+      await tester.runAsync(() => store.resetAppearanceDefaults());
+      expect(store.prefs.themeId, equals('midnight'));
+      expect(store.prefs.fontId, equals('system'));
+      expect(store.prefs.backdropId, equals('solid'));
+      expect(File(oldBg).existsSync(), isFalse);
+
+      reloaded.dispose();
+      store.dispose();
+    },
+  );
+
+  test(
+    'ChatTranscriptParser strips TUI chrome, merges history + live output, and reflows agent prose',
+    () {
+      const backfill = '''
+> fix the failing tests in parser
+● Ran (cargo test --workspace)
+  all 17 tests passed
+
+All patched and live in Release 60 with the
+duplicate Telegram loop completely stopped.
+''';
+      final live = [
+        'All patched and live in Release 60 with the',
+        'duplicate Telegram loop completely stopped.',
+        '',
+        '```dart',
+        'final x = 1;',
+        '```',
+        '──────────────────────────────',
+        '> ',
+        '? for shortcuts   Gemini 4 Neon · high',
+      ];
+
+      final merged = ChatTranscriptParser.mergeHistoryAndLive(
+        backfillText: backfill,
+        liveLines: live,
+      );
+      expect(merged.any((l) => l.contains('for shortcuts')), isFalse);
+
+      final blocks = ChatTranscriptParser.parse(merged, terminalCols: 54);
+      expect(blocks.length, equals(3));
+      expect(blocks[0].kind, equals(ChatBlockKind.user));
+      expect(blocks[0].text, equals('fix the failing tests in parser'));
+      expect(blocks[1].kind, equals(ChatBlockKind.tool));
+      expect(blocks[1].summary, contains('Ran (cargo test'));
+      expect(blocks[2].kind, equals(ChatBlockKind.agent));
+      // Wrapped prose lines joined cleanly while fenced code block preserved verbatim!
+      expect(
+        blocks[2].text,
+        contains('All patched and live in Release 60 with the duplicate Telegram loop completely stopped.'),
+      );
+      expect(blocks[2].text, contains('```dart\nfinal x = 1;\n```'));
+
+      // Regression checks from independent review:
+      // 1) Claude Code 2-space continuation indent reflows cleanly;
+      // 2) User prompt & prose mentioning "gpt-4" / "claude sonnet" are NEVER stripped;
+      // 3) Short separate file paths are NOT glued together.
+      final regBlocks = ChatTranscriptParser.parse([
+        '> compare gpt-4 and claude sonnet on this diff',
+        '⏺ Both gpt-4 and claude sonnet flagged the same',
+        '  two-space wrapped continuation line cleanly.',
+        '',
+        'app/lib/a.dart',
+        'app/lib/b.dart',
+      ], terminalCols: 54);
+      expect(regBlocks.length, equals(2));
+      expect(regBlocks[0].kind, equals(ChatBlockKind.user));
+      expect(regBlocks[0].text, contains('gpt-4 and claude sonnet'));
+      expect(
+        regBlocks[1].text,
+        contains('Both gpt-4 and claude sonnet flagged the same two-space wrapped continuation line cleanly.'),
+      );
+      expect(regBlocks[1].text, contains('app/lib/a.dart\napp/lib/b.dart'));
+    },
+  );
+
+  test('HostUsageSnapshot parses multi-provider quota JSON cleanly', () {
+    const raw = '''
+    {
+      "schema_version": 1,
+      "updated_at_ms": 1796770972418,
+      "providers": [
+        {
+          "id": "gemini",
+          "name": "Gemini",
+          "windows": [
+            {"label": "5h", "used_percent": 10, "reset_at": "2026-12-09T00:16:23Z"},
+            {"label": "7d", "used_percent": 32}
+          ]
+        },
+        {
+          "id": "claude",
+          "name": "Claude",
+          "windows": [{"label": "7d", "used_percent": 83}]
+        }
+      ]
+    }
+    ''';
+    final snap = HostUsageSnapshot.tryParse(raw);
+    expect(snap, isNotNull);
+    expect(snap!.providers.length, equals(2));
+    expect(snap.providers[0].maxUsedPercent, equals(32));
+    expect(snap.providers[0].windows[0].resetAt, isNotNull);
+    expect(snap.providers[1].name, equals('Claude'));
+    expect(snap.providers[1].windows[0].usedPercent, equals(83));
+    expect(snap.peakUsedPercent, equals(83));
+  });
+
+  testWidgets(
+    'Unfolded Duo rail shows zero-duplicate shortcuts, resolves Next/Last targets, and opens Usage sheet without overflow',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_rail_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final vault = InMemoryNativeVault(tmp.path);
+      final store = AppStateStore(vault: vault);
+      await tester.runAsync(() async {
+        await store.load();
+        await store.upsertHost(
+          const SavedHost(
+            id: 'h1',
+            name: 'dex',
+            routes: ['192.0.2.10:22'],
+            username: 'matt',
+            hostKeyPins: ['SHA256:abc'],
+            remoteCommand: 'herdr-core connect',
+            sshKeyRef: 'k1',
+          ),
+          sshPrivateKeyPem: 'TEST-PEM',
+        );
+      });
+
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+
+      final snap = HostUsageSnapshot.tryParse('''
+      {
+        "schema_version": 1,
+        "updated_at_ms": 1796770972418,
+        "providers": [
+          {
+            "id": "claude",
+            "name": "Claude",
+            "windows": [
+              {"label": "7d", "used_percent": 83, "reset_label": "Monday 14:30 UTC very long reset label"}
+            ]
+          }
+        ]
+      }
+      ''');
+
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        activeHost: store.hosts.first,
+        selectedTerminalId: 't1',
+        previousTerminalId: 't2',
+        usageSnapshot: snap,
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'agent-1',
+            reported: true,
+            statusState: 'idle',
+            turn: 2,
+            seenTurn: 2,
+          ),
+          _term(
+            address: 't2',
+            name: 'agent-2',
+            reported: true,
+            statusState: 'done',
+            turn: 3,
+            seenTurn: 3,
+          ),
+          _term(
+            address: 't3',
+            name: 'agent-blocked',
+            reported: true,
+            statusState: 'blocked',
+            statusKind: 'permission',
+            turn: 4,
+            seenTurn: 3,
+          ),
+        ],
+      );
+
+      // Next jumps to other blocked/unread session t3; Last resolves previous live session t2.
+      expect(controller.otherAttentionCount, equals(1));
+      expect(controller.resolveNextTargetTerminalId(), equals('t3'));
+      expect(controller.previousLiveTerminalId, equals('t2'));
+
+      // Render unfolded horizontal iPhone Duo (951x669pt with 80pt right status strip).
+      tester.view.physicalSize = const Size(951, 669);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(951, 669),
+              viewPadding: EdgeInsets.only(right: 80, bottom: 20),
+            ),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Unfolded Duo rail renders the 5 non-duplicate controls (no Hold ^C / Esc / Tab duplicates).
+      expect(find.text('Hide'), findsOneWidget);
+      expect(find.text('Next !'), findsOneWidget);
+      expect(find.text('Last'), findsOneWidget);
+      expect(find.text('New +'), findsOneWidget);
+      expect(find.text('83%'), findsWidgets);
+      expect(find.text('Hold ^C'), findsNothing);
+
+      // Tapping Hide collapses the sidebar and flips label to List.
+      await tester.tap(find.text('Hide'));
+      await tester.pumpAndSettle();
+      expect(find.text('List'), findsOneWidget);
+
+      // Tapping the peak usage pill opens the AI Provider Usage sheet without overflow.
+      await tester.tap(find.text('83%').last);
+      await tester.pumpAndSettle();
+      expect(find.text('AI Provider Usage'), findsOneWidget);
+      expect(find.text('Claude'), findsOneWidget);
 
       controller.dispose();
       push.dispose();

@@ -8,10 +8,11 @@ import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
 import '../storage/native_vault.dart';
 import '../terminal/terminal_view_model.dart';
+import '../theme/rawtty_theme.dart';
+import 'chat_transcript_parser.dart';
 
 /// Pluggable data-source contract for Chat View (Option 3C):
-/// Milestone 1 ships [HerdrActivityDataSource] using universal `herdr-core` status/events +
-/// `libghostty-vt` primary screen extraction, keeping a clean seam for future adapters.
+/// Combines universal `herdr-core` `terminal.read` history + live `libghostty-vt` primary screen.
 abstract class ChatDataSource {
   List<ActivityEntry> entriesFor(String terminalId);
   List<String> screenLines(TerminalViewModel vm, String backfillFallback);
@@ -56,14 +57,14 @@ class HerdrActivityDataSource implements ChatDataSource {
   }
 }
 
-/// Toggleable Agent Activity & Safe Composer view alongside Raw VT.
-///
-/// Safety invariants:
-/// - Free-text `terminal.send` composer is DISABLED whenever `status.state == 'blocked'`
-///   (permission/question/auth picker) OR alternate screen is active (`htop`/`vim`/pickers),
-///   preventing Enter from approving a highlighted default option!
-/// - Instead surfaces live VT prompt peek + explicit raw-key strip (`↑`, `↓`, `Enter`, `Esc`,
-///   `y`, `n`, `Tab`) sent over the bound attach epoch + `Interrupt` + `Open in Raw VT`.
+/// High-space conversational Chat View alongside Raw VT:
+/// - Full-bleed edge-to-edge layout (more readable text per screen than Raw VT's fixed grid!)
+/// - Automatically loads scrollback history (`terminal.read`) and merges seamlessly with live
+///   streaming VT output while stripping trailing TUI prompt/shortcut chrome.
+/// - Reflows hard-wrapped agent paragraphs into clean proportional prose with inline code/bold,
+///   fenced monospace code panels, right-aligned user bubbles, and collapsible tool summaries.
+/// - Preserves strict safety invariant: disables free-text composer whenever `status == 'blocked'`
+///   or `altScreen == true`, surfacing raw prompt lines + explicit safe keys instead.
 class ChatActivityView extends StatefulWidget {
   const ChatActivityView({
     super.key,
@@ -84,25 +85,130 @@ class ChatActivityView extends StatefulWidget {
 
 class _ChatActivityViewState extends State<ChatActivityView> {
   final TextEditingController _composerCtrl = TextEditingController();
+  final ScrollController _scrollCtrl = ScrollController();
+
   String? _boundTerminalId;
+  String? _lastBackfilledTid;
+  int _lastBackfilledTurn = -1;
+  bool _backfillInFlight = false;
+  DateTime? _lastWorkingBackfillAt;
   bool _pickingImage = false;
+  bool _pinnedToBottom = true;
+  int _lastContentSignature = 0;
+  double _lastViewInsetBottom = 0;
+  final Set<String> _expandedTools = <String>{};
+
+  // Memoized parse result so rebuilds with unchanged backfill + live lines avoid O(n) re-parsing.
+  int _memoKey = 0;
+  List<ChatBlock> _memoBlocks = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+  }
 
   @override
   void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
     _composerCtrl.dispose();
     super.dispose();
   }
 
-  void _syncDraftBinding(String? tid) {
-    if (tid == _boundTerminalId) return;
-    if (_boundTerminalId != null) {
-      widget.controller.setDraft(_boundTerminalId!, _composerCtrl.text);
+  void _onScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    final nearBottom = (pos.maxScrollExtent - pos.pixels) <= 84.0;
+    if (nearBottom != _pinnedToBottom) {
+      setState(() => _pinnedToBottom = nearBottom);
     }
-    _boundTerminalId = tid;
-    _composerCtrl.text = tid != null ? widget.controller.draftFor(tid) : '';
-    _composerCtrl.selection = TextSelection.collapsed(
-      offset: _composerCtrl.text.length,
-    );
+  }
+
+  void _scrollToBottom({bool animated = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollCtrl.hasClients) return;
+      final target = _scrollCtrl.position.maxScrollExtent;
+      if (animated) {
+        _scrollCtrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      } else {
+        _scrollCtrl.jumpTo(target);
+        // Variable-height ListView.builder updates maxScrollExtent after first jump; re-settle once.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scrollCtrl.hasClients || !_pinnedToBottom) return;
+          final settled = _scrollCtrl.position.maxScrollExtent;
+          if ((settled - _scrollCtrl.position.pixels).abs() > 4.0) {
+            _scrollCtrl.jumpTo(settled);
+          }
+        });
+      }
+    });
+  }
+
+  void _scheduleTerminalSync(
+    String? tid,
+    HostTerminalInfo? term,
+    bool isLive,
+    bool isWorking,
+  ) {
+    if (!isLive) {
+      // Force fresh backfill upon reconnect even if turn number did not change.
+      _lastBackfilledTid = null;
+      _lastBackfilledTurn = -1;
+    }
+
+    if (tid != _boundTerminalId) {
+      final prevTid = _boundTerminalId;
+      final prevDraft = _composerCtrl.text;
+      _boundTerminalId = tid;
+      _expandedTools.clear();
+      _pinnedToBottom = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (prevTid != null) {
+          widget.controller.setDraft(prevTid, prevDraft);
+        }
+        if (_boundTerminalId == tid) {
+          final nextDraft = tid != null ? widget.controller.draftFor(tid) : '';
+          if (_composerCtrl.text != nextDraft) {
+            _composerCtrl.text = nextDraft;
+            _composerCtrl.selection = TextSelection.collapsed(
+              offset: nextDraft.length,
+            );
+          }
+        }
+      });
+    }
+
+    if (tid == null || !isLive || _backfillInFlight) return;
+    final turn = (term?.turn ?? BigInt.zero).toInt();
+    final needsTurnRefresh =
+        _lastBackfilledTid != tid || _lastBackfilledTurn != turn;
+    final now = DateTime.now();
+    final needsWorkingRefresh = isWorking &&
+        (_lastWorkingBackfillAt == null ||
+            now.difference(_lastWorkingBackfillAt!) >= const Duration(seconds: 5));
+
+    if (needsTurnRefresh || needsWorkingRefresh) {
+      _backfillInFlight = true;
+      if (isWorking) _lastWorkingBackfillAt = now;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          if (!mounted || widget.controller.selectedTerminalId != tid) return;
+          final ok = await widget.controller.refreshBackfill(tid, lines: 300);
+          if (ok && mounted && widget.controller.selectedTerminalId == tid) {
+            _lastBackfilledTid = tid;
+            _lastBackfilledTurn = turn;
+          }
+        } finally {
+          _backfillInFlight = false;
+        }
+      });
+    }
   }
 
   bool _isBlockedOrPicker(HostTerminalInfo? term, TerminalViewModel vm) {
@@ -119,11 +225,27 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     return '$h:$m';
   }
 
+  String _deliveryLabel(PromptDeliveryState s) {
+    switch (s) {
+      case PromptDeliveryState.sending:
+        return 'Sending…';
+      case PromptDeliveryState.waitingForDraft:
+        return 'Waiting for desktop draft…';
+      case PromptDeliveryState.delivered:
+        return 'Delivered';
+      case PromptDeliveryState.unknown:
+        return 'Check Raw VT';
+      case PromptDeliveryState.failed:
+        return 'Send failed';
+    }
+  }
+
   void _insertUploadedPathIntoComposer(String remotePath) {
     final token = HostController.formatShellPathForPaste(remotePath);
     if (token.isEmpty) return;
     final current = _composerCtrl.text;
-    final needsSpace = current.isNotEmpty && !current.endsWith(' ') && !current.endsWith('\n');
+    final needsSpace =
+        current.isNotEmpty && !current.endsWith(' ') && !current.endsWith('\n');
     final next = '$current${needsSpace ? ' ' : ''}$token ';
     _composerCtrl.text = next;
     _composerCtrl.selection = TextSelection.collapsed(offset: next.length);
@@ -147,7 +269,9 @@ class _ChatActivityViewState extends State<ChatActivityView> {
         messenger?.showSnackBar(
           SnackBar(
             duration: const Duration(seconds: 3),
-            content: Text('Uploaded ${img.name} for $targetTid (switched session; not inserted)'),
+            content: Text(
+              'Uploaded ${img.name} for $targetTid (switched session; not inserted)',
+            ),
           ),
         );
         return;
@@ -221,38 +345,140 @@ class _ChatActivityViewState extends State<ChatActivityView> {
 
   @override
   Widget build(BuildContext context) {
+    final viewInsetBottom = MediaQuery.viewInsetsOf(context).bottom;
+    if (viewInsetBottom != _lastViewInsetBottom) {
+      _lastViewInsetBottom = viewInsetBottom;
+      if (_pinnedToBottom && viewInsetBottom > 0) {
+        _scrollToBottom();
+      }
+    }
+
     return ListenableBuilder(
       listenable: Listenable.merge([
+        widget.store,
         widget.controller,
         widget.controller.terminalViewModel,
       ]),
       builder: (context, _) {
         final ctrl = widget.controller;
+        final prefs = widget.store.prefs;
+        final theme = RawttyThemePreset.byId(prefs.themeId);
+        final fontFamily = RawttyFontPreset.byId(prefs.fontId).resolveFamily();
+        final bgPath = widget.store.customBackgroundPath;
         final vm = ctrl.terminalViewModel;
         final term = ctrl.selectedTerminal;
         final tid = ctrl.selectedTerminalId;
-        _syncDraftBinding(tid);
-
-        final dataSource = HerdrActivityDataSource(ctrl);
-        final entries = tid != null ? dataSource.entriesFor(tid) : const <ActivityEntry>[];
-        final lines = dataSource.screenLines(
-          vm,
-          tid != null ? ctrl.backfillTextFor(tid) : '',
-        );
-
         final isLive = ctrl.connectionState == 'connected' &&
             ctrl.terminalEndedReason == null &&
             (term == null || term.state == 'live');
         final blockedOrAlt = _isBlockedOrPicker(term, vm);
+        final isWorking = isLive && term?.statusState == 'working';
+        final isError = term?.statusState == 'error';
+        final showSlimStatus = !isLive || isWorking || blockedOrAlt || isError;
+
+        _scheduleTerminalSync(tid, term, isLive, isWorking);
+
+        final dataSource = HerdrActivityDataSource(ctrl);
+        final backfill = tid != null ? ctrl.backfillTextFor(tid) : '';
+        final liveLines = dataSource.screenLines(vm, '');
+        final cols = term?.cols ?? ctrl.cols;
+
+        final memoKey = Object.hash(
+          tid,
+          backfill.length,
+          backfill.hashCode,
+          vm.paintVersion,
+          cols,
+        );
+        if (memoKey != _memoKey) {
+          _memoKey = memoKey;
+          final merged = ChatTranscriptParser.mergeHistoryAndLive(
+            backfillText: backfill,
+            liveLines: liveLines,
+          );
+          _memoBlocks = ChatTranscriptParser.parse(merged, terminalCols: cols);
+        }
+
+        final blocks = List<ChatBlock>.from(_memoBlocks);
+
+        // Append ONLY the most recent in-flight optimistic user prompt if not yet echoed in transcript.
+        final activities =
+            tid != null ? dataSource.entriesFor(tid) : const <ActivityEntry>[];
+        ActivityEntry? latestPending;
+        for (var i = activities.length - 1; i >= 0; i--) {
+          final a = activities[i];
+          if (a.kind == 'user_prompt') {
+            if (a.deliveryState == PromptDeliveryState.sending ||
+                a.deliveryState == PromptDeliveryState.waitingForDraft) {
+              latestPending = a;
+            }
+            break;
+          }
+        }
+        if (latestPending != null) {
+          final normPending =
+              ChatTranscriptParser.normalizeWhitespace(latestPending.text);
+          final tailStart = blocks.length > 6 ? blocks.length - 6 : 0;
+          var alreadyEchoed = false;
+          for (var i = blocks.length - 1; i >= tailStart; i--) {
+            if (blocks[i].kind == ChatBlockKind.user &&
+                ChatTranscriptParser.normalizeWhitespace(blocks[i].text) ==
+                    normPending) {
+              alreadyEchoed = true;
+              break;
+            }
+          }
+          if (!alreadyEchoed) {
+            blocks.add(
+              ChatBlock(
+                id: 'pending:${latestPending.id}',
+                kind: ChatBlockKind.user,
+                text: latestPending.text,
+                deliveryHint: _deliveryLabel(latestPending.deliveryState!),
+              ),
+            );
+          }
+        }
+
+        final sig = Object.hash(
+          tid,
+          blocks.length,
+          blocks.isNotEmpty ? blocks.last.text.length : 0,
+          liveLines.length,
+          liveLines.isNotEmpty ? liveLines.last.length : 0,
+          blockedOrAlt,
+        );
+        if (sig != _lastContentSignature) {
+          _lastContentSignature = sig;
+          if (_pinnedToBottom) {
+            _scrollToBottom();
+          }
+        }
+
+        // Clean proportional body size (slightly larger & easier to scan than fixed monospace grid).
+        final bodyFontSize = (prefs.fontSize + 1.8).clamp(11.5, 19.0);
+        final codeFontSize = (prefs.fontSize + 0.3).clamp(10.0, 17.5);
 
         return Column(
           children: [
-            // Live OSC 7501 status card
-            if (term != null)
+            // Zero wasted top space when idle/done! Slim 22dp banner ONLY when working/blocked/error/offline.
+            if (showSlimStatus && term != null)
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                color: const Color(0xFF131822),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: blockedOrAlt
+                      ? const Color(0xFF2B200B)
+                      : theme.surfaceBg,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: blockedOrAlt
+                          ? const Color(0xFFF59E0B)
+                          : theme.borderColor,
+                      width: 0.6,
+                    ),
+                  ),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -264,19 +490,23 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                               : (term.statusState ?? 'idle'),
                           kind: term.statusKind,
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 7),
                         Expanded(
                           child: Text(
                             (term.statusMsg ?? '').trim().isNotEmpty
                                 ? term.statusMsg!.trim()
                                 : (term.statusTitle ?? '').trim().isNotEmpty
                                     ? term.statusTitle!.trim()
-                                    : (term.statusApp ?? 'Live session'),
+                                    : (blockedOrAlt
+                                        ? 'Action required'
+                                        : 'Working…'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFFCBD5E1),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: blockedOrAlt
+                                  ? const Color(0xFFFDE68A)
+                                  : theme.textPrimary,
                             ),
                           ),
                         ),
@@ -288,13 +518,26 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                               color: Color(0xFFF59E0B),
                             ),
                           )
-                        else
-                          Text(
-                            'turn ${term.turn}',
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 10,
-                              color: Color(0xFF64748B),
+                        else if (isWorking)
+                          GestureDetector(
+                            onTap: () => unawaited(ctrl.interruptActiveTerminal()),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF7F1D1D),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text(
+                                'Stop',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
                           ),
                       ],
@@ -302,107 +545,180 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                     if (term.statusProgress != null &&
                         term.statusProgress! >= 0 &&
                         term.statusProgress! <= 100) ...[
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 4),
                       LinearProgressIndicator(
                         value: term.statusProgress! / 100.0,
-                        minHeight: 3,
-                        backgroundColor: const Color(0xFF1E293B),
+                        minHeight: 2,
+                        backgroundColor: theme.surfaceAltBg,
                       ),
                     ],
                   ],
                 ),
               ),
-            const Divider(height: 1, color: Color(0xFF1F2736)),
-            // Main activity + live screen excerpt feed
+
+            // Full-bleed edge-to-edge conversational feed (maximizes readable screen area!)
             Expanded(
-              child: Opacity(
-                opacity: isLive ? 1.0 : 0.72,
-                child: ListView(
-                  padding: const EdgeInsets.all(12),
+              child: TerminalBackdropLayer(
+                theme: theme,
+                backdropId: prefs.backdropId,
+                backgroundDim: prefs.backgroundDim,
+                customImagePath: bgPath,
+                hasCustomImage: widget.store.hasCustomBackground,
+                child: Stack(
                   children: [
-                    // Live cleaned terminal screen card
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF10141C),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: blockedOrAlt
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFF222B3B),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                vm.altScreen
-                                    ? 'INTERACTIVE TUI (ALT SCREEN)'
-                                    : (blockedOrAlt
-                                        ? 'AGENT PROMPT - ACTION REQUIRED'
-                                        : 'LIVE OUTPUT SNAPSHOT'),
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.8,
-                                  color: blockedOrAlt
-                                      ? const Color(0xFFFBBF24)
-                                      : const Color(0xFF7DD3FC),
-                                ),
-                              ),
-                              const Spacer(),
-                              if (tid != null && isLive)
-                                GestureDetector(
-                                  onTap: () => unawaited(ctrl.refreshBackfill(tid)),
-                                  child: const Text(
-                                    'Refresh',
+                    Opacity(
+                      opacity: isLive ? 1.0 : 0.78,
+                      child: blockedOrAlt
+                          // Interactive TUI pickers / permission prompts: preserve 1:1 columns cleanly.
+                          ? ListView(
+                              controller: _scrollCtrl,
+                              padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+                              children: [
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: SelectableText(
+                                    liveLines.isEmpty
+                                        ? '(waiting for interactive prompt...)'
+                                        : liveLines.join('\n'),
                                     style: TextStyle(
-                                      fontSize: 11,
-                                      color: Color(0xFF7DD3FC),
+                                      fontFamily: fontFamily,
+                                      fontSize: codeFontSize,
+                                      height: prefs.lineHeight,
+                                      color: theme.terminalFg,
                                     ),
                                   ),
                                 ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          SelectableText(
-                            lines.isEmpty
-                                ? '(waiting for terminal output...)'
-                                : lines.skip(lines.length > 36 ? lines.length - 36 : 0).join('\n'),
-                            style: const TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11.5,
-                              height: 1.32,
-                              color: Color(0xFFE2E8F0),
+                              ],
+                            )
+                          : RefreshIndicator(
+                              onRefresh: () async {
+                                if (tid != null) {
+                                  await ctrl.refreshBackfill(tid, lines: 300);
+                                }
+                              },
+                              child: blocks.isEmpty
+                                  ? ListView(
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(),
+                                      padding: const EdgeInsets.all(24),
+                                      children: [
+                                        const SizedBox(height: 36),
+                                        Center(
+                                          child: Text(
+                                            isLive
+                                                ? 'Waiting for agent output…'
+                                                : 'No transcript captured yet',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: theme.textMuted,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  : ListView.builder(
+                                      controller: _scrollCtrl,
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(),
+                                      padding: const EdgeInsets.fromLTRB(
+                                        10,
+                                        6,
+                                        10,
+                                        14,
+                                      ),
+                                      itemCount: blocks.length,
+                                      itemBuilder: (context, idx) {
+                                        final block = blocks[idx];
+                                        switch (block.kind) {
+                                          case ChatBlockKind.user:
+                                            return _UserChatBubble(
+                                              text: block.text,
+                                              deliveryHint: block.deliveryHint,
+                                              theme: theme,
+                                              fontSize: bodyFontSize,
+                                            );
+                                          case ChatBlockKind.tool:
+                                            final expanded =
+                                                _expandedTools.contains(block.id);
+                                            return _ToolChipRow(
+                                              summary:
+                                                  block.summary ?? block.text,
+                                              fullText: block.text,
+                                              expanded: expanded,
+                                              theme: theme,
+                                              fontFamily: fontFamily,
+                                              codeFontSize: codeFontSize - 0.5,
+                                              onToggle: () => setState(() {
+                                                if (expanded) {
+                                                  _expandedTools.remove(block.id);
+                                                } else {
+                                                  _expandedTools.add(block.id);
+                                                }
+                                              }),
+                                            );
+                                          case ChatBlockKind.agent:
+                                            return _AgentMessageBlock(
+                                              text: block.text,
+                                              theme: theme,
+                                              fontFamily: fontFamily,
+                                              bodyFontSize: bodyFontSize,
+                                              codeFontSize: codeFontSize,
+                                              lineHeight: (prefs.lineHeight + 0.15)
+                                                  .clamp(1.2, 1.55),
+                                            );
+                                        }
+                                      },
+                                    ),
+                            ),
+                    ),
+                    // Floating jump-to-latest pill when user scrolled up to read history.
+                    if (!_pinnedToBottom && (blocks.isNotEmpty || blockedOrAlt))
+                      Positioned(
+                        right: 12,
+                        bottom: 10,
+                        child: GestureDetector(
+                          onTap: () {
+                            setState(() => _pinnedToBottom = true);
+                            _scrollToBottom(animated: true);
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.surfaceBg.withValues(alpha: 0.92),
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: theme.accentColor),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.arrow_downward,
+                                  size: 13,
+                                  color: theme.accentColor,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Latest',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: theme.textPrimary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                    if (entries.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      const Text(
-                        'RECENT ACTIVITY',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.8,
-                          color: Color(0xFF64748B),
                         ),
                       ),
-                      const SizedBox(height: 6),
-                      ...entries.reversed.take(20).map(
-                        (e) => _ActivityRow(entry: e),
-                      ),
-                    ],
                   ],
                 ),
               ),
             ),
-            const Divider(height: 1, color: Color(0xFF1F2736)),
-            // Bottom composer OR Safe Blocked/Alt-Screen Control Bar
+
+            // Bottom Composer OR Safe Blocked/Alt-Screen Control Bar
             if (!isLive)
               _OfflineChatBar(
                 reason: ctrl.terminalEndedReason ?? ctrl.connectionDetail,
@@ -417,20 +733,24 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                 onOpenVt: widget.onSwitchToVt,
               )
             else
-              _SafeComposerBar(
+              _SlimComposerBar(
+                theme: theme,
                 controller: _composerCtrl,
                 sending: ctrl.sendingPrompt,
                 uploadingImage: ctrl.uploadingImage,
+                isWorking: isWorking,
                 onChanged: (v) {
                   if (tid != null) ctrl.setDraft(tid, v);
                 },
                 onSend: () async {
                   final text = _composerCtrl.text;
                   if (text.trim().isEmpty) return;
+                  setState(() => _pinnedToBottom = true);
                   final accepted = await ctrl.sendChatPrompt(text);
                   if (accepted && mounted && _composerCtrl.text == text) {
                     _composerCtrl.clear();
                   }
+                  _scrollToBottom(animated: true);
                 },
                 onInterrupt: () => unawaited(ctrl.interruptActiveTerminal()),
                 onPasteImage: () => unawaited(_pasteClipboardImage()),
@@ -442,6 +762,303 @@ class _ChatActivityViewState extends State<ChatActivityView> {
         );
       },
     );
+  }
+}
+
+class _UserChatBubble extends StatelessWidget {
+  const _UserChatBubble({
+    required this.text,
+    required this.theme,
+    required this.fontSize,
+    this.deliveryHint,
+  });
+
+  final String text;
+  final RawttyThemePreset theme;
+  final double fontSize;
+  final String? deliveryHint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.sizeOf(context).width * 0.84,
+        ),
+        margin: const EdgeInsets.only(top: 6, bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: theme.accentColor.withValues(alpha: theme.isLight ? 0.16 : 0.20),
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(13),
+            topRight: Radius.circular(13),
+            bottomLeft: Radius.circular(13),
+            bottomRight: Radius.circular(4),
+          ),
+          border: Border.all(
+            color: theme.accentColor.withValues(alpha: 0.42),
+            width: 0.8,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            SelectableText(
+              text,
+              style: TextStyle(
+                fontSize: fontSize,
+                height: 1.32,
+                color: theme.textPrimary,
+              ),
+            ),
+            if (deliveryHint != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                deliveryHint!,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  color: theme.textMuted,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ToolChipRow extends StatelessWidget {
+  const _ToolChipRow({
+    required this.summary,
+    required this.fullText,
+    required this.expanded,
+    required this.theme,
+    required this.fontFamily,
+    required this.codeFontSize,
+    required this.onToggle,
+  });
+
+  final String summary;
+  final String fullText;
+  final bool expanded;
+  final RawttyThemePreset theme;
+  final String fontFamily;
+  final double codeFontSize;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final isMultiLine = fullText.contains('\n') || fullText.length > 78;
+    return GestureDetector(
+      onTap: isMultiLine ? onToggle : null,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 2.5),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: theme.surfaceBg.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: theme.borderColor.withValues(alpha: 0.7)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    expanded ? fullText.split('\n').first.trim() : summary,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: codeFontSize.clamp(9.5, 13.0),
+                      color: theme.textMuted,
+                    ),
+                  ),
+                ),
+                if (isMultiLine)
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 14,
+                    color: theme.textMuted,
+                  ),
+              ],
+            ),
+            if (expanded) ...[
+              const SizedBox(height: 4),
+              SelectableText(
+                fullText,
+                style: TextStyle(
+                  fontFamily: fontFamily,
+                  fontSize: codeFontSize.clamp(9.5, 13.5),
+                  height: 1.28,
+                  color: theme.terminalFg.withValues(alpha: 0.88),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-width edge-to-edge agent message renderer supporting fenced monospace code blocks,
+/// bold headings, inline `` `code` `` chips, and `**bold**` text without card padding bloat.
+class _AgentMessageBlock extends StatelessWidget {
+  const _AgentMessageBlock({
+    required this.text,
+    required this.theme,
+    required this.fontFamily,
+    required this.bodyFontSize,
+    required this.codeFontSize,
+    required this.lineHeight,
+  });
+
+  static final RegExp _headingPattern = RegExp(r'^#{1,4}\s+(.+)$');
+  static final RegExp _inlineTokenPattern = RegExp(r'(`[^`\n]+`|\*\*[^*\n]+\*\*)');
+
+  final String text;
+  final RawttyThemePreset theme;
+  final String fontFamily;
+  final double bodyFontSize;
+  final double codeFontSize;
+  final double lineHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final segments = _splitCodeFences(text);
+    return Padding(
+      padding: const EdgeInsets.only(top: 3, bottom: 7),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final seg in segments)
+            if (seg.isCode)
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: theme.surfaceBg.withValues(alpha: 0.90),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: theme.borderColor),
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SelectableText(
+                    seg.text,
+                    style: TextStyle(
+                      fontFamily: fontFamily,
+                      fontSize: codeFontSize,
+                      height: 1.3,
+                      color: theme.terminalFg,
+                    ),
+                  ),
+                ),
+              )
+            else
+              SelectableText.rich(
+                _buildRichSpan(seg.text),
+                style: TextStyle(
+                  fontSize: bodyFontSize,
+                  height: lineHeight,
+                  color: theme.terminalFg,
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  TextSpan _buildRichSpan(String prose) {
+    final lines = prose.split('\n');
+    final children = <InlineSpan>[];
+
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0) children.add(const TextSpan(text: '\n'));
+      final line = lines[i];
+      final trimmed = line.trimLeft();
+
+      final headingMatch = _headingPattern.firstMatch(trimmed);
+      if (headingMatch != null) {
+        children.add(
+          TextSpan(
+            text: headingMatch.group(1),
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: bodyFontSize + 0.8,
+              color: theme.accentColor,
+            ),
+          ),
+        );
+        continue;
+      }
+
+      var cursor = 0;
+      for (final m in _inlineTokenPattern.allMatches(line)) {
+        if (m.start > cursor) {
+          children.add(TextSpan(text: line.substring(cursor, m.start)));
+        }
+        final tok = m.group(0)!;
+        if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
+          children.add(
+            TextSpan(
+              text: tok.substring(1, tok.length - 1),
+              style: TextStyle(
+                fontFamily: fontFamily,
+                fontSize: codeFontSize,
+                color: theme.accentColor,
+                backgroundColor: theme.surfaceAltBg.withValues(alpha: 0.7),
+              ),
+            ),
+          );
+        } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
+          children.add(
+            TextSpan(
+              text: tok.substring(2, tok.length - 2),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          );
+        } else {
+          children.add(TextSpan(text: tok));
+        }
+        cursor = m.end;
+      }
+      if (cursor < line.length) {
+        children.add(TextSpan(text: line.substring(cursor)));
+      }
+    }
+
+    return TextSpan(children: children);
+  }
+
+  static List<({bool isCode, String text})> _splitCodeFences(String raw) {
+    final out = <({bool isCode, String text})>[];
+    final lines = raw.split('\n');
+    final buf = <String>[];
+    var inCode = false;
+
+    void flush() {
+      if (buf.isEmpty) return;
+      final joined = buf.join('\n').trimRight();
+      buf.clear();
+      if (joined.isNotEmpty) {
+        out.add((isCode: inCode, text: joined));
+      }
+    }
+
+    for (final line in lines) {
+      if (line.trim().startsWith('```')) {
+        flush();
+        inCode = !inCode;
+      } else {
+        buf.add(line);
+      }
+    }
+    flush();
+    return out;
   }
 }
 
@@ -470,91 +1087,19 @@ class _StatusBadge extends StatelessWidget {
         ? 'BLOCKED: ${kind!.toUpperCase()}'
         : state.toUpperCase();
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.18),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(4),
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Text(
         text,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 9.5,
           fontWeight: FontWeight.w700,
           color: color,
         ),
-      ),
-    );
-  }
-}
-
-class _ActivityRow extends StatelessWidget {
-  const _ActivityRow({required this.entry});
-
-  final ActivityEntry entry;
-
-  String _deliveryLabel(PromptDeliveryState s) {
-    switch (s) {
-      case PromptDeliveryState.sending:
-        return 'Sending...';
-      case PromptDeliveryState.waitingForDraft:
-        return 'Waiting for desktop draft...';
-      case PromptDeliveryState.delivered:
-        return 'Delivered';
-      case PromptDeliveryState.unknown:
-        return 'Delivery unknown - check Raw VT';
-      case PromptDeliveryState.failed:
-        return 'Send failed';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final isUser = entry.kind == 'user_prompt';
-    return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-      decoration: BoxDecoration(
-        color: isUser ? const Color(0xFF17253B) : const Color(0xFF141923),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: isUser ? const Color(0xFF2563EB) : const Color(0xFF1F2736),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                isUser ? 'You' : (entry.status?.toUpperCase() ?? 'EVENT'),
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: isUser
-                      ? const Color(0xFF93C5FD)
-                      : const Color(0xFF94A3B8),
-                ),
-              ),
-              const Spacer(),
-              if (entry.deliveryState != null)
-                Text(
-                  _deliveryLabel(entry.deliveryState!),
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: entry.deliveryState == PromptDeliveryState.delivered
-                        ? const Color(0xFF4ADE80)
-                        : const Color(0xFFFBBF24),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 3),
-          Text(
-            entry.text,
-            style: const TextStyle(fontSize: 12.5, color: Color(0xFFE6EAF0)),
-          ),
-        ],
       ),
     );
   }
@@ -575,35 +1120,43 @@ class _SafePromptControlBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
+    final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: EdgeInsets.fromLTRB(8, 6, 8, kbOpen ? 6 : (6 + bottomInset)),
       color: const Color(0xFF1A1610),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              const Icon(Icons.shield_outlined, size: 15, color: Color(0xFFFBBF24)),
+              const Icon(Icons.shield_outlined, size: 14, color: Color(0xFFFBBF24)),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
                   isAltScreen
-                      ? 'Full-screen TUI active - free-text send disabled.'
-                      : 'Agent is waiting on a prompt - use explicit keys or Raw VT.',
-                  style: const TextStyle(fontSize: 11, color: Color(0xFFFDE68A)),
+                      ? 'Full-screen TUI active - use keys or Raw VT.'
+                      : 'AGENT PROMPT - ACTION REQUIRED',
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFFDE68A),
+                  ),
                 ),
               ),
               TextButton(
                 onPressed: onOpenVt,
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                child: const Text('Open Raw VT'),
+                child: const Text('Open Raw VT', style: TextStyle(fontSize: 11)),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 5),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -639,7 +1192,7 @@ class _RawKeyBtn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.only(right: 5),
       child: Material(
         color: bg,
         borderRadius: BorderRadius.circular(6),
@@ -647,12 +1200,12 @@ class _RawKeyBtn extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(6),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             child: Text(
               label,
               style: const TextStyle(
                 fontFamily: 'monospace',
-                fontSize: 12,
+                fontSize: 11.5,
                 fontWeight: FontWeight.w600,
                 color: Colors.white,
               ),
@@ -664,11 +1217,14 @@ class _RawKeyBtn extends StatelessWidget {
   }
 }
 
-class _SafeComposerBar extends StatelessWidget {
-  const _SafeComposerBar({
+/// Ultra-slim single-pill composer maximizing vertical reading space.
+class _SlimComposerBar extends StatelessWidget {
+  const _SlimComposerBar({
+    required this.theme,
     required this.controller,
     required this.sending,
     required this.uploadingImage,
+    required this.isWorking,
     required this.onChanged,
     required this.onSend,
     required this.onInterrupt,
@@ -677,9 +1233,11 @@ class _SafeComposerBar extends StatelessWidget {
     required this.onKeyboardContentInserted,
   });
 
+  final RawttyThemePreset theme;
   final TextEditingController controller;
   final bool sending;
   final bool uploadingImage;
+  final bool isWorking;
   final ValueChanged<String> onChanged;
   final VoidCallback onSend;
   final VoidCallback onInterrupt;
@@ -692,124 +1250,167 @@ class _SafeComposerBar extends StatelessWidget {
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return Container(
-      padding: EdgeInsets.fromLTRB(6, 8, 10, kbOpen ? 8 : (8 + bottomInset)),
-      color: const Color(0xFF131822),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          IconButton(
-            tooltip: 'Stop / Interrupt',
-            visualDensity: VisualDensity.compact,
-            onPressed: onInterrupt,
-            icon: const Icon(Icons.stop_circle_outlined, color: Color(0xFFF87171)),
-          ),
-          PopupMenuButton<String>(
-            tooltip: 'Paste or pick image',
-            enabled: !uploadingImage && !sending,
-            color: const Color(0xFF171D28),
-            onSelected: (choice) {
-              if (choice == 'clipboard') {
-                onPasteImage();
-              } else if (choice == 'photos') {
-                onPickImage();
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'clipboard',
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.content_paste, size: 16, color: Color(0xFF7DD3FC)),
-                    SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        'Paste clipboard image',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: Color(0xFFE6EAF0)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'photos',
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.photo_library_outlined, size: 16, color: Color(0xFF7DD3FC)),
-                    SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        'Choose from Photos',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, color: Color(0xFFE6EAF0)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            icon: uploadingImage
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(
-                    Icons.add_photo_alternate_outlined,
-                    color: Color(0xFF9AA7B8),
+      padding: EdgeInsets.fromLTRB(8, 5, 8, kbOpen ? 5 : (5 + bottomInset)),
+      decoration: BoxDecoration(
+        color: theme.surfaceBg,
+        border: Border(top: BorderSide(color: theme.borderColor, width: 0.6)),
+      ),
+      child: ValueListenableBuilder<TextEditingValue>(
+        valueListenable: controller,
+        builder: (context, val, _) {
+          final hasText = val.text.trim().isNotEmpty;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: theme.scaffoldBg,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: theme.borderColor),
                   ),
-          ),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              enabled: !sending,
-              minLines: 1,
-              maxLines: 4,
-              onChanged: onChanged,
-              contentInsertionConfiguration: ContentInsertionConfiguration(
-                allowedMimeTypes: const [
-                  'image/png',
-                  'image/jpeg',
-                  'image/webp',
-                  'image/gif',
-                ],
-                onContentInserted: onKeyboardContentInserted,
-              ),
-              style: const TextStyle(fontSize: 13.5, color: Color(0xFFE6EAF0)),
-              decoration: InputDecoration(
-                hintText: 'Message agent...',
-                hintStyle: const TextStyle(color: Color(0xFF64748B)),
-                filled: true,
-                fillColor: const Color(0xFF0C0E12),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 9,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: 'Paste or pick image',
+                        enabled: !uploadingImage && !sending,
+                        padding: const EdgeInsets.all(6),
+                        constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                        color: theme.surfaceBg,
+                        onSelected: (choice) {
+                          if (choice == 'clipboard') {
+                            onPasteImage();
+                          } else if (choice == 'photos') {
+                            onPickImage();
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'clipboard',
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.content_paste, size: 16, color: theme.accentColor),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'Paste clipboard image',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13, color: theme.textPrimary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          PopupMenuItem(
+                            value: 'photos',
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.photo_library_outlined, size: 16, color: theme.accentColor),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Text(
+                                    'Choose from Photos',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13, color: theme.textPrimary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        icon: uploadingImage
+                            ? const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(
+                                Icons.add_photo_alternate_outlined,
+                                size: 18,
+                                color: theme.textMuted,
+                              ),
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: controller,
+                          enabled: !sending,
+                          minLines: 1,
+                          maxLines: 5,
+                          onChanged: onChanged,
+                          contentInsertionConfiguration: ContentInsertionConfiguration(
+                            allowedMimeTypes: const [
+                              'image/png',
+                              'image/jpeg',
+                              'image/webp',
+                              'image/gif',
+                            ],
+                            onContentInserted: onKeyboardContentInserted,
+                          ),
+                          style: TextStyle(fontSize: 13.5, color: theme.textPrimary),
+                          decoration: InputDecoration(
+                            hintText: 'Message agent…',
+                            hintStyle: TextStyle(color: theme.textMuted, fontSize: 13),
+                            isDense: true,
+                            filled: false,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            contentPadding: const EdgeInsets.fromLTRB(2, 8, 8, 8),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: Color(0xFF242E40)),
-                ),
               ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            onPressed: sending ? null : onSend,
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(44, 40),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-            ),
-            child: sending
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.arrow_upward, size: 18),
-          ),
-        ],
+              const SizedBox(width: 6),
+              if (isWorking && !hasText)
+                Material(
+                  color: const Color(0xFF7F1D1D),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: onInterrupt,
+                    child: const SizedBox(
+                      width: 34,
+                      height: 34,
+                      child: Icon(Icons.stop, size: 17, color: Colors.white),
+                    ),
+                  ),
+                )
+              else
+                Material(
+                  color: (sending || !hasText)
+                      ? theme.surfaceAltBg
+                      : theme.accentColor,
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: (sending || !hasText) ? null : onSend,
+                    child: SizedBox(
+                      width: 34,
+                      height: 34,
+                      child: sending
+                          ? const Padding(
+                              padding: EdgeInsets.all(9),
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              Icons.arrow_upward,
+                              size: 17,
+                              color: hasText
+                                  ? (theme.isLight ? Colors.white : const Color(0xFF0C0E12))
+                                  : theme.textMuted,
+                            ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -828,19 +1429,20 @@ class _OfflineChatBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.fromLTRB(10, 8, 10, 8 + bottomInset),
       color: const Color(0xFF1B1517),
       child: Row(
         children: [
-          const Icon(Icons.link_off, size: 16, color: Color(0xFFFCA5A5)),
+          const Icon(Icons.link_off, size: 15, color: Color(0xFFFCA5A5)),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               reason.isEmpty ? 'Session disconnected' : reason,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: Color(0xFFFCA5A5)),
+              style: const TextStyle(fontSize: 11.5, color: Color(0xFFFCA5A5)),
             ),
           ),
           TextButton(onPressed: onBackToSessions, child: const Text('Sessions')),
