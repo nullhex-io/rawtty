@@ -84,6 +84,7 @@ nse_target.build_configurations.each do |config|
   config.base_configuration_reference = generated_xcconfig
   bs = config.build_settings
   bs['DEVELOPMENT_TEAM'] = TEAM_ID
+  bs['PRODUCT_NAME'] = '$(TARGET_NAME)'
   bs['PRODUCT_BUNDLE_IDENTIFIER'] = NSE_BUNDLE_ID
   bs['INFOPLIST_FILE'] = "#{NSE_TARGET_NAME}/Info.plist"
   bs['CODE_SIGN_ENTITLEMENTS'] = "#{NSE_TARGET_NAME}/#{NSE_TARGET_NAME}.entitlements"
@@ -94,6 +95,7 @@ nse_target.build_configurations.each do |config|
   bs['MARKETING_VERSION'] = '$(FLUTTER_BUILD_NAME)'
   bs['CURRENT_PROJECT_VERSION'] = '$(FLUTTER_BUILD_NUMBER)'
   bs['GENERATE_INFOPLIST_FILE'] = 'NO'
+  bs['LD_RUNPATH_SEARCH_PATHS'] = ['$(inherited)', '@executable_path/Frameworks', '@executable_path/../../Frameworks']
   # Ensure pure-Swift NSE has zero inherited Flutter/Rust linker flags.
   bs['OTHER_LDFLAGS'] = ['$(inherited)', '-framework', 'UserNotifications', '-framework', 'Security']
   if ENV['IOS_SIGNING_STYLE'] == 'Manual'
