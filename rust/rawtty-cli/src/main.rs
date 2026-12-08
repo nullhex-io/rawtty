@@ -18,7 +18,7 @@ use devices::{
     pairing_dir, remove_device_record, seal_push_token_host_side, terminate_device_sessions,
     upsert_device, EnrolledDevice,
 };
-use qrcode::{Color, QrCode};
+use qrcode::{Color, EcLevel, QrCode};
 use rand_core::{OsRng, RngCore};
 use rawtty_crypto::{derive_pairing_sas, generate_random_b64url};
 use russh::keys::ssh_key::private::Ed25519Keypair;
@@ -33,19 +33,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const PAIR_TTL_SECS: u64 = 120;
-
-#[derive(Debug, Serialize)]
-struct QrPayloadV1 {
-    v: u8,
-    host: String,
-    user: String,
-    routes: Vec<String>,
-    fp: String,
-    nonce: String,
-    secret: String,
-    bkey: String,
-    exp: u64,
-}
 
 #[derive(Debug, Serialize)]
 struct PairingSessionMeta {
@@ -65,9 +52,10 @@ struct PendingEnrollFile {
 }
 
 fn render_qr_half_blocks(data: &str) -> Result<String, String> {
-    let code = QrCode::new(data.as_bytes()).map_err(|e| format!("QR encode failed: {e}"))?;
+    let code = QrCode::with_error_correction_level(data.as_bytes(), EcLevel::L)
+        .map_err(|e| format!("QR encode failed: {e}"))?;
     let w = code.width();
-    let quiet = 2usize;
+    let quiet = 1usize;
     let total = w + quiet * 2;
     let is_dark = |x: usize, y: usize| -> bool {
         if x < quiet || y < quiet || x >= quiet + w || y >= quiet + w {
@@ -140,8 +128,21 @@ fn detect_host_routes(ssh_port: u16) -> Vec<String> {
     routes
 }
 
+fn pct_encode_query(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b':' | b',') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn read_local_ssh_host_fingerprints() -> String {
-    let mut fps = Vec::new();
+    // Prefer Ed25519 host key (single compact 43-char SHA-256 fingerprint negotiated first by russh);
+    // fall back to ECDSA / RSA only if Ed25519 host key is absent.
     for p in [
         "/etc/ssh/ssh_host_ed25519_key.pub",
         "/etc/ssh/ssh_host_ecdsa_key.pub",
@@ -149,14 +150,11 @@ fn read_local_ssh_host_fingerprints() -> String {
     ] {
         if let Ok(raw) = fs::read_to_string(p) {
             if let Ok(pk) = russh::keys::PublicKey::from_openssh(raw.trim()) {
-                let fp = pk.fingerprint(HashAlg::Sha256).to_string();
-                if !fps.contains(&fp) {
-                    fps.push(fp);
-                }
+                return pk.fingerprint(HashAlg::Sha256).to_string();
             }
         }
     }
-    fps.join(",")
+    String::new()
 }
 
 fn resolve_gate_path() -> Result<String, String> {
@@ -272,13 +270,10 @@ fn cmd_pair(args: &[String]) -> ExitCode {
         .public_key()
         .to_openssh()
         .expect("encode bootstrap pubkey");
-    let bootstrap_pem = bootstrap_key
-        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
-        .expect("encode bootstrap pem")
-        .to_string();
+    let bseed_b64 = URL_SAFE_NO_PAD.encode(&*bseed);
 
     let nonce = format!("p{}", generate_random_b64url(9).replace(['-', '_'], "a"));
-    let pair_secret_b64 = generate_random_b64url(32);
+    let pair_secret_b64 = generate_random_b64url(24);
     let expires_at = now_unix_secs() + PAIR_TTL_SECS;
 
     let _ = fs::create_dir_all(&pdir);
@@ -317,20 +312,23 @@ fn cmd_pair(args: &[String]) -> ExitCode {
         return ExitCode::from(1);
     }
 
-    let qr_obj = QrPayloadV1 {
-        v: 1,
-        host: host_name.clone(),
-        user: user.clone(),
-        routes: routes.clone(),
-        fp: host_fps,
-        nonce: nonce.clone(),
-        secret: pair_secret_b64.clone(),
-        bkey: URL_SAFE_NO_PAD.encode(bootstrap_pem.as_bytes()),
-        exp: expires_at,
-    };
+    // Compact URL-safe pairing URI (~230 chars -> Version 9 QR, ~28 terminal rows tall!).
+    // Converts SHA256:<b64> fingerprint into URL-safe base64 (`+`->`-`, `/`->`_`) to avoid `%` overhead.
+    let compact_fp = host_fps
+        .strip_prefix("SHA256:")
+        .unwrap_or(&host_fps)
+        .replace('+', "-")
+        .replace('/', "_");
     let qr_uri = format!(
-        "rawtty://pair?d={}",
-        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&qr_obj).unwrap())
+        "rawtty://pair?v=1&h={}&u={}&r={}&f={}&n={}&s={}&k={}&e={}",
+        pct_encode_query(&host_name),
+        pct_encode_query(&user),
+        pct_encode_query(&routes.join(",")),
+        compact_fp,
+        nonce,
+        pair_secret_b64,
+        bseed_b64,
+        expires_at
     );
 
     let used_alt_screen = io::stdout().is_terminal() && !print_payload;

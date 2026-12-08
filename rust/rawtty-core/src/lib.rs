@@ -163,6 +163,22 @@ mod tests {
         assert!(kp.fingerprint_sha256.starts_with("SHA256:"));
         // Must decode cleanly in russh
         russh::keys::decode_secret_key(&kp.private_key_pem, None).expect("decode private key");
+
+        // Compact `seed:<b64url>` bootstrap format must decode deterministically to the same Ed25519 key.
+        use base64::Engine;
+        let raw_seed = [42u8; 32];
+        let encoded = format!(
+            "seed:{}",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw_seed)
+        );
+        let from_seed = crate::ssh::decode_host_private_key(&encoded, None).expect("seed decode");
+        let direct = russh::keys::PrivateKey::from(
+            russh::keys::ssh_key::private::Ed25519Keypair::from_seed(&raw_seed),
+        );
+        assert_eq!(
+            from_seed.public_key().to_openssh().unwrap(),
+            direct.public_key().to_openssh().unwrap()
+        );
     }
 
     #[test]

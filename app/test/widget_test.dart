@@ -291,6 +291,23 @@ void main() {
       throwsFormatException,
     );
     expect(() => QrPairingPayload.parse(''), throwsFormatException);
+
+    // Compact v1 query format (~230 chars -> 28-row terminal QR) with 32-byte raw Ed25519 seed.
+    final seedB64 = base64Url.encode(List<int>.filled(32, 7)).replaceAll('=', '');
+    final compactUri =
+        'rawtty://pair?v=1&h=dex&u=matt&r=192.168.1.10:22,100.64.0.10:22'
+        '&f=A5HozGqT4SPo7YejKlPtbdI-OOsCAF0DbUIXX0qLEm4'
+        '&n=p123456789012&s=secret12345678901234567890123456&k=$seedB64&e=4102444800';
+    final compact = QrPairingPayload.parse(compactUri);
+    expect(compact.hostName, equals('dex'));
+    expect(compact.username, equals('matt'));
+    expect(compact.routes, equals(['192.168.1.10:22', '100.64.0.10:22']));
+    expect(
+      compact.hostKeyPins,
+      equals(['SHA256:A5HozGqT4SPo7YejKlPtbdI+OOsCAF0DbUIXX0qLEm4']),
+    );
+    expect(compact.bootstrapKeyPem, equals('seed:$seedB64'));
+    expect(compact.isExpired, isFalse);
   });
 
   test('SessionClassifier filters agents vs terminals, sorts attention-first, and groups Spaces', () {

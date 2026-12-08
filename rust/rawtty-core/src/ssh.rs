@@ -1,6 +1,8 @@
 //! Direct `russh` SSH transport with Happy Eyeballs LAN/Tailscale route racing,
 //! strict host-key pinning, interactive TOFU probing, and Ed25519 key generation.
 
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine;
 use rand_core::{OsRng, RngCore};
 use russh::client::{self, AuthResult, Config, Handle, Handler};
 use russh::keys::ssh_key::private::Ed25519Keypair;
@@ -301,6 +303,28 @@ async fn authenticate_single_route(
     Ok(AuthenticatedHandle { handle, route })
 }
 
+pub(crate) fn decode_host_private_key(
+    raw: &str,
+    passphrase: Option<&str>,
+) -> Result<PrivateKey, String> {
+    let trimmed = raw.trim();
+    if let Some(seed_b64) = trimmed.strip_prefix("seed:") {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(seed_b64.trim())
+            .map_err(|e| format!("Invalid Ed25519 seed base64url: {e}"))?;
+        if bytes.len() != 32 {
+            return Err(format!(
+                "Invalid Ed25519 seed length (expected 32 bytes, got {})",
+                bytes.len()
+            ));
+        }
+        let mut seed = Zeroizing::new([0u8; 32]);
+        seed.copy_from_slice(&bytes);
+        return Ok(PrivateKey::from(Ed25519Keypair::from_seed(&seed)));
+    }
+    decode_secret_key(trimmed, passphrase).map_err(|e| e.to_string())
+}
+
 async fn connect_raced_auth(
     config: &HostConfig,
     allow_unpinned: bool,
@@ -313,11 +337,8 @@ async fn connect_raced_auth(
         return Err(SshConnectError::Transient("SSH username is empty".into()));
     }
 
-    let secret = decode_secret_key(
-        config.private_key_pem.trim(),
-        config.passphrase.as_deref(),
-    )
-    .map_err(|e| SshConnectError::AuthFailed(format!("Invalid SSH private key: {e}")))?;
+    let secret = decode_host_private_key(&config.private_key_pem, config.passphrase.as_deref())
+        .map_err(|e| SshConnectError::AuthFailed(format!("Invalid SSH private key: {e}")))?;
     let key = Arc::new(secret);
     let username = config.username.trim().to_string();
     let pins = parse_pins(&config.expected_host_key_sha256);

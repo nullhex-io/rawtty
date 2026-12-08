@@ -1,6 +1,9 @@
 import 'dart:convert';
 
-/// Parsed payload from `rawtty pair` QR code (`rawtty://pair?d=<base64url JSON>`).
+/// Parsed payload from `rawtty pair` QR code:
+/// - Compact v1 query format (~230 chars -> 28-row terminal QR):
+///   `rawtty://pair?v=1&h=<host>&u=<user>&r=<r1,r2>&f=<urlsafe_sha256>&n=<nonce>&s=<secret>&k=<32B_ed25519_seed_b64url>&e=<exp>`
+/// - Legacy JSON format (`rawtty://pair?d=<base64url JSON>`).
 class QrPairingPayload {
   const QrPairingPayload({
     required this.version,
@@ -21,6 +24,8 @@ class QrPairingPayload {
   final List<String> hostKeyPins;
   final String nonce;
   final String pairSecretB64;
+
+  /// Either an OpenSSH PEM private key or `"seed:<base64url-32-byte-ed25519-seed>"`.
   final String bootstrapKeyPem;
   final int expiresAtEpochSec;
 
@@ -35,21 +40,84 @@ class QrPairingPayload {
       throw const FormatException('Empty pairing payload');
     }
 
-    String b64Data;
     if (trimmed.startsWith('rawtty://')) {
       final uri = Uri.tryParse(trimmed);
       if (uri == null || uri.host.toLowerCase() != 'pair') {
-        throw const FormatException('Expected rawtty://pair?d=... URI');
+        throw const FormatException('Expected rawtty://pair?... URI');
       }
-      final d = uri.queryParameters['d'];
+      final q = uri.queryParameters;
+      if (q.containsKey('k')) {
+        return _parseCompactQuery(q);
+      }
+      final d = q['d'];
       if (d == null || d.isEmpty) {
-        throw const FormatException('Missing ?d= payload parameter');
+        throw const FormatException('Missing pairing payload parameters');
       }
-      b64Data = d;
-    } else {
-      b64Data = trimmed;
+      return _parseLegacyBase64Json(d);
     }
 
+    return _parseLegacyBase64Json(trimmed);
+  }
+
+  static QrPairingPayload _parseCompactQuery(Map<String, String> q) {
+    final version = int.tryParse((q['v'] ?? '').trim()) ?? 0;
+    if (version != 1) {
+      throw FormatException('Unsupported pairing QR version: $version');
+    }
+    final hostName = (q['h'] ?? '').trim();
+    final username = (q['u'] ?? '').trim();
+    final routes = (q['r'] ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final hostKeyPins = (q['f'] ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .map(_normalizeSha256Pin)
+        .toList();
+    final nonce = (q['n'] ?? '').trim();
+    final secret = (q['s'] ?? '').trim();
+    final seedB64 = (q['k'] ?? '').trim();
+    final exp = int.tryParse((q['e'] ?? '').trim()) ?? 0;
+
+    if (username.isEmpty ||
+        routes.isEmpty ||
+        hostKeyPins.isEmpty ||
+        nonce.isEmpty ||
+        secret.isEmpty ||
+        seedB64.isEmpty ||
+        exp <= 0) {
+      throw const FormatException('Pairing QR is missing required fields');
+    }
+
+    final seedBytes = _decodeBase64Url(seedB64);
+    if (seedBytes.length != 32) {
+      throw const FormatException('Invalid bootstrap Ed25519 seed length');
+    }
+
+    return QrPairingPayload(
+      version: version,
+      hostName: hostName.isEmpty ? routes.first : hostName,
+      username: username,
+      routes: routes,
+      hostKeyPins: hostKeyPins,
+      nonce: nonce,
+      pairSecretB64: secret,
+      bootstrapKeyPem: 'seed:$seedB64',
+      expiresAtEpochSec: exp,
+    );
+  }
+
+  static String _normalizeSha256Pin(String raw) {
+    if (raw.startsWith('SHA256:')) return raw;
+    // Restore standard base64 characters from compact URL-safe encoding.
+    final std = raw.replaceAll('-', '+').replaceAll('_', '/');
+    return 'SHA256:$std';
+  }
+
+  static QrPairingPayload _parseLegacyBase64Json(String b64Data) {
     final jsonBytes = _decodeBase64Url(b64Data);
     final decoded = jsonDecode(utf8.decode(jsonBytes));
     if (decoded is! Map<String, dynamic>) {
