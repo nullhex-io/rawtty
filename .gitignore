@@ -1,0 +1,9 @@
+.planning/
+.council/
+.DS_Store
+node_modules/
+build/
+dist/
+*.log
+.env
+.env.*
