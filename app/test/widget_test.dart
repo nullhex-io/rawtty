@@ -38,6 +38,7 @@ HostTerminalInfo _term({
   String? statusState,
   String? statusKind,
   String? statusMsg,
+  String? statusApp,
   int turn = 0,
   int seenTurn = 0,
   int createdMs = 1000,
@@ -58,6 +59,7 @@ HostTerminalInfo _term({
     statusState: statusState,
     statusKind: statusKind,
     statusMsg: statusMsg,
+    statusApp: statusApp,
     statusMs: statusMs != null ? BigInt.from(statusMs) : null,
     turn: BigInt.from(turn),
     seenTurn: BigInt.from(seenTurn),
@@ -1748,6 +1750,164 @@ duplicate Telegram loop completely stopped.
       expect(privateSummary.hostName, equals('rawtty'));
       expect(privateSummary.headlineTitle, equals('Active Agents'));
       expect(privateSummary.headlineDetail, isNot(contains('Bash')));
+    },
+  );
+
+  testWidgets(
+    'Prompt bar answers a recognised Claude Code dialog once and only on the live screen',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_prompt_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      const host = SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'user',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      );
+      await tester.runAsync(() async {
+        await store.load();
+        await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+      });
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      final sent = <List<int>>[];
+      controller.sendRawBytesOverride = sent.add;
+
+      void show(String fixture, String kind, {int? statusMs}) {
+        final rows = File('test/fixtures/prompts/$fixture.txt').readAsLinesSync();
+        controller.debugSeedSession(
+          connectionState: 'connected',
+          activeHost: host,
+          selectedTerminalId: 't1',
+          terminals: [
+            _term(
+              address: 't1',
+              name: 'claude',
+              reported: true,
+              statusState: kind == 'working' ? 'working' : 'blocked',
+              statusKind: kind == 'working' ? null : kind,
+              statusApp: 'claude-code',
+              statusMs: statusMs,
+            ),
+          ],
+        );
+        controller.terminalViewModel.applySnapshot(
+          TerminalSnapshot(
+            fullRedraw: true,
+            cols: 200,
+            rows: rows.length,
+            defaultFgArgb: 0xFFE6EAF0,
+            defaultBgArgb: 0xFF0C0E12,
+            cursor: const CursorSnapshot(x: 0, y: 0, visible: false, style: 1),
+            dirtyRows: [
+              for (var y = 0; y < rows.length; y++)
+                DirtyRow(
+                  y: y,
+                  runs: [
+                    for (var x = 0; x < rows[y].length; x++)
+                      TerminalRun(
+                        startCol: x,
+                        colSpan: 1,
+                        text: rows[y][x],
+                        fgArgb: 0xFFE6EAF0,
+                        bgArgb: 0xFF0C0E12,
+                        flags: 0,
+                        isWide: false,
+                      ),
+                  ],
+                ),
+            ],
+            title: '',
+            altScreen: false,
+            bracketedPaste: false,
+            appCursorKeys: false,
+          ),
+        );
+      }
+
+      show('cc-bash-narrow', 'permission');
+      tester.view.physicalSize = const Size(951, 669);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(951, 669)),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Deny presses the dialog's own "4. No", then the keys are gone: one answer per prompt.
+      await tester.tap(find.text('Deny'));
+      await tester.pump();
+      expect(sent, [
+        [0x34],
+      ]);
+      const sentLabel = 'Sent. If nothing changes, answer in the terminal.';
+      expect(find.text(sentLabel), findsOneWidget);
+      expect(find.text('Approve'), findsNothing);
+      // The lock is the controller's, so it survives the bar being rebuilt from scratch.
+      expect(controller.permissionAnswered('t1'), isTrue);
+      // A new status report while still blocked is the next prompt: its keys come back.
+      show('cc-write', 'permission', statusMs: 2000);
+      await tester.pump();
+      expect(find.text('Approve'), findsOneWidget);
+      await tester.tap(find.text('Approve'));
+      await tester.pump();
+      expect(sent.last, [0x31]);
+
+      // The screen decides the keys: a status still saying "question" over a permission
+      // dialog must not turn its "don't ask again" options into number keys.
+      // The same status report under a redrawn screen is still the answered prompt.
+      show('cc-bash', 'question', statusMs: 2000);
+      await tester.pump();
+      expect(find.text(sentLabel), findsOneWidget);
+      show('cc-ask', 'working');
+      await tester.pump();
+      show('cc-bash', 'question');
+      await tester.pump();
+      expect(find.text('Approve'), findsOneWidget);
+      expect(find.text('2'), findsNothing);
+
+      // A question gets its option numbers and Enter.
+      show('cc-ask', 'question');
+      await tester.pump();
+      expect(find.text('Approve'), findsNothing);
+      await tester.tap(find.text('2'));
+      await tester.pump();
+      expect(sent.last, [0x32]);
+
+      // Scrolled back, the grid is not the live screen: no keys.
+      show('cc-bash', 'permission');
+      await tester.pump();
+      expect(find.text('Approve'), findsOneWidget);
+      controller.scrollTerminal(5);
+      await tester.pump();
+      expect(find.text('Approve'), findsNothing);
+      expect(find.text('Scrolled back. Answer with the keyboard.'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
     },
   );
 

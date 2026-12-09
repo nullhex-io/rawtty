@@ -379,6 +379,50 @@ class HostController extends ChangeNotifier {
   String? _selectedTerminalId;
   String? _previousTerminalId;
   BigInt _activeAttachGen = BigInt.zero;
+
+  // The Raw VT grid can show scrollback and the core does not report when. So after any
+  // scroll the view counts as not live until input or a fresh attach has snapped it back
+  // and a snapshot has arrived since.
+  bool _viewScrolled = false;
+  bool _awaitingSnapshot = false;
+
+  /// True while the terminal grid shows the live screen, not scrollback. Errs towards false.
+  bool get viewIsLive => !_viewScrolled && !_awaitingSnapshot;
+
+  /// True after the user scrolled Raw VT and before input or a re-attach brought it back.
+  bool get viewScrolled => _viewScrolled;
+
+  // Sessions whose permission prompt was answered from the prompt bar, with the time of
+  // the status report that prompt came with. Kept here, not in the bar, so leaving and
+  // returning to the session cannot offer a second answer. An entry goes when its session
+  // stops being blocked or reports again, which is how a following prompt gets its keys.
+  final Map<String, BigInt?> _answeredPrompts = <String, BigInt?>{};
+
+  bool permissionAnswered(String terminalId) => _answeredPrompts.containsKey(terminalId);
+
+  void markPermissionAnswered(String terminalId) {
+    for (final t in _terminals) {
+      if (t.address == terminalId) _answeredPrompts[terminalId] = t.statusMs;
+    }
+    notifyListeners();
+  }
+
+  void _pruneAnsweredPrompts() {
+    _answeredPrompts.removeWhere(
+      (id, statusMs) => !_terminals.any(
+        (t) => t.address == id && t.statusState == 'blocked' && t.statusMs == statusMs,
+      ),
+    );
+  }
+
+  /// True when [sendRawBytes] would send, not drop.
+  bool get canSendInput =>
+      sendRawBytesOverride != null ||
+      (_activeHost != null &&
+          _selectedTerminalId != null &&
+          _connectionState == 'connected' &&
+          _activeAttachGen != BigInt.zero &&
+          _terminalEndedReason == null);
   String? _attachInFlightTid;
   int _cols = 80;
   int _rows = 24;
@@ -645,6 +689,10 @@ class HostController extends ChangeNotifier {
   }
 
   Future<void> disconnectActiveHost() async {
+    // Session ids repeat across hosts, so nothing remembered about one may carry over.
+    _answeredPrompts.clear();
+    _viewScrolled = false;
+    _awaitingSnapshot = false;
     _seenDwellTimer?.cancel();
     _draftWaitTimer?.cancel();
     await _hostSub?.cancel();
@@ -816,6 +864,11 @@ class HostController extends ChangeNotifier {
         _terminalEndedReason != null) {
       return;
     }
+    if (bytes.isNotEmpty && _viewScrolled) {
+      // The core snaps a scrolled-back view to the live screen on input and repaints.
+      _viewScrolled = false;
+      _awaitingSnapshot = true;
+    }
     final hostId = host.id;
     final attachGen = _activeAttachGen;
     final send = hostSendInputOverride;
@@ -836,6 +889,10 @@ class HostController extends ChangeNotifier {
   void scrollTerminal(int deltaLines) {
     final host = _activeHost;
     if (host == null) return;
+    if (deltaLines != 0 && !_viewScrolled) {
+      _viewScrolled = true;
+      notifyListeners();
+    }
     unawaited(
       RawttyBridge.hostScrollTerminal(host.id, deltaLines).catchError((_) {}),
     );
@@ -1120,6 +1177,8 @@ class HostController extends ChangeNotifier {
     switch (ev.kind) {
       case 'connection_state':
         _connectionState = ev.state ?? 'disconnected';
+        // The grid keeps the pre-drop screen until the re-attach's first snapshot.
+        if (_connectionState != 'connected') _awaitingSnapshot = true;
         _connectionRoute = ev.route ?? _connectionRoute;
         _connectionDetail = ev.detail ?? '';
         terminalViewModel.applyEvent(
@@ -1142,6 +1201,7 @@ class HostController extends ChangeNotifier {
           _coreName = ev.coreName!;
         }
         _terminals = ev.terminals;
+        _pruneAnsweredPrompts();
         _spaces = ev.spaces;
         _pruneDeadPinsForActiveHost();
 
@@ -1204,6 +1264,9 @@ class HostController extends ChangeNotifier {
       case 'attach_ready':
         if (ev.terminalAddress == _selectedTerminalId) {
           _activeAttachGen = ev.attachGen;
+          // A fresh attach starts at the live screen, once its first snapshot replaces the grid.
+          _viewScrolled = false;
+          _awaitingSnapshot = true;
           _attachInFlightTid = null;
           _terminalEndedReason = null;
           _terminalEndedExitCode = null;
@@ -1226,6 +1289,7 @@ class HostController extends ChangeNotifier {
         if (ev.terminalAddress == _selectedTerminalId &&
             ev.attachGen == _activeAttachGen &&
             ev.snapshot != null) {
+          _awaitingSnapshot = false;
           terminalViewModel.applyEvent(
             TerminalEvent(kind: 'snapshot', snapshot: ev.snapshot),
           );
@@ -1361,6 +1425,7 @@ class HostController extends ChangeNotifier {
     }
     _connectionState = connectionState;
     _terminals = terminals;
+    _pruneAnsweredPrompts();
     _spaces = spaces;
     _selectedTerminalId = selectedTerminalId;
     if (previousTerminalId != null) {

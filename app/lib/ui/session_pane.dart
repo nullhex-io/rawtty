@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../core/screen_prompt.dart';
 import '../core/terminal_input_adapter.dart';
 import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
@@ -679,6 +680,13 @@ class _SessionPaneState extends State<SessionPane> {
                               },
                             ),
                           ),
+                          if (!sessionDown)
+                            _PromptBar(
+                              key: ValueKey('prompt-${ctrl.selectedTerminalId}'),
+                              controller: ctrl,
+                              theme: theme,
+                              haptics: prefs.hapticsEnabled,
+                            ),
                           // Compact themed keybar (toggleable in Settings): a column in the unused
                           // side strip beside a camera cutout when the window has one, else 1 row here.
                           if (prefs.showKeybar && sideStrip != null)
@@ -784,6 +792,220 @@ class _ModeTab extends StatelessWidget {
             fontSize: 11,
             fontWeight: FontWeight.w700,
             color: active ? Colors.white : theme.textMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Answers the dialog Claude Code or Codex is showing in Raw VT, while the live screen
+/// shows one that [matchClaudeCodePrompt] or [matchCodexPrompt] recognises: Approve and
+/// Deny for a yes/no permission prompt, number keys and Enter for a question. What the screen shows decides which;
+/// the agent's reported status only gates whether there is a bar at all.
+class _PromptBar extends StatefulWidget {
+  const _PromptBar({
+    super.key,
+    required this.controller,
+    required this.theme,
+    required this.haptics,
+  });
+
+  final HostController controller;
+  final RawttyThemePreset theme;
+  final bool haptics;
+
+  @override
+  State<_PromptBar> createState() => _PromptBarState();
+}
+
+class _PromptBarState extends State<_PromptBar> {
+  // A permission answer is sent once: the controller remembers it until the session
+  // stops being blocked. A question can take several keys (one per part, then submit),
+  // so its keys only lock until the screen they were sent to changes, or until the wait
+  // below runs out.
+  int? _questionScreen;
+  bool _questionWaiting = false;
+  bool _noChange = false;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  bool get _blockedOnPrompt {
+    final term = widget.controller.selectedTerminal;
+    return term != null &&
+        (term.statusApp == 'claude-code' || term.statusApp == 'codex') &&
+        term.statusState == 'blocked' &&
+        (term.statusKind == 'permission' || term.statusKind == 'question');
+  }
+
+  /// The prompt on the live screen right now and a hash of that screen, or null.
+  (ScreenPrompt, int)? _read() {
+    final ctrl = widget.controller;
+    if (!_blockedOnPrompt || !ctrl.canSendInput || !ctrl.viewIsLive) return null;
+    final vm = ctrl.terminalViewModel;
+    final rows = [for (var r = 0; r < vm.gridRows.length; r++) vm.extractLine(r)];
+    final prompt = ctrl.selectedTerminal?.statusApp == 'codex'
+        ? matchCodexPrompt(rows)
+        : matchClaudeCodePrompt(rows);
+    // Under a permission status only the yes/no form is answered: a permission dialog
+    // worded some other way must not get a number key per option.
+    if (prompt == null ||
+        (!prompt.isYesNo && ctrl.selectedTerminal?.statusKind == 'permission')) {
+      return null;
+    }
+    return (prompt, Object.hashAll(rows));
+  }
+
+  void _clearQuestion() {
+    _timer?.cancel();
+    _questionScreen = null;
+    _questionWaiting = false;
+    _noChange = false;
+  }
+
+  /// Sends [byte], which was chosen for the screen with hash [drawn], only if that is
+  /// still the screen now.
+  void _press(int drawn, int byte) {
+    final ctrl = widget.controller;
+    final tid = ctrl.selectedTerminalId;
+    final now = _read();
+    if (tid == null || now == null || now.$2 != drawn) return;
+    final permission = now.$1.isYesNo;
+    if (permission
+        ? ctrl.permissionAnswered(tid)
+        : (_questionWaiting && _questionScreen == drawn)) {
+      return;
+    }
+    if (widget.haptics) unawaited(HapticFeedback.mediumImpact());
+    ctrl.sendRawBytes([byte]);
+    if (permission) {
+      ctrl.markPermissionAnswered(tid);
+      return;
+    }
+    _timer?.cancel();
+    // An unchanged screen means the key did not arrive or did nothing: say so and give
+    // the keys back.
+    _timer = Timer(const Duration(seconds: 4), () {
+      if (!mounted) return;
+      setState(() {
+        _noChange = true;
+        _questionWaiting = false;
+      });
+    });
+    setState(() {
+      _noChange = false;
+      _questionScreen = drawn;
+      _questionWaiting = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = widget.controller;
+    return ListenableBuilder(
+      listenable: Listenable.merge([ctrl, ctrl.terminalViewModel]),
+      builder: (context, _) {
+        final tid = ctrl.selectedTerminalId;
+        if (tid != null && ctrl.permissionAnswered(tid)) {
+          _clearQuestion();
+          return _bar('Sent. If nothing changes, answer in the terminal.', const []);
+        }
+        final now = _read();
+        if (now == null) {
+          _clearQuestion();
+          return _blockedOnPrompt && ctrl.canSendInput && ctrl.viewScrolled
+              ? _bar('Scrolled back. Answer with the keyboard.', const [])
+              : const SizedBox.shrink();
+        }
+        final (prompt, screen) = now;
+        if (prompt.isYesNo) {
+          _clearQuestion();
+          return _bar('Permission prompt', [
+            _button('Deny', () => _press(screen, 0x30 + prompt.denyOption!)),
+            _button('Approve', () => _press(screen, 0x31), primary: true),
+          ]);
+        }
+        if (_questionScreen != screen) _clearQuestion();
+        return _bar(
+          _questionWaiting ? 'Sent' : (_noChange ? 'No change' : 'Answer'),
+          [
+            for (var n = 1; n <= prompt.optionCount; n++)
+              _button('$n', _questionWaiting ? null : () => _press(screen, 0x30 + n)),
+            _button(
+              '↵',
+              _questionWaiting ? null : () => _press(screen, 0x0D),
+              primary: true,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _bar(String label, List<Widget> actions) {
+    final theme = widget.theme;
+    final text = Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: theme.textMuted, fontSize: 12),
+    );
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.surfaceBg,
+        border: Border(top: BorderSide(color: theme.borderColor)),
+      ),
+      padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+      constraints: const BoxConstraints(minHeight: 46),
+      child: Row(
+        children: [
+          if (actions.isEmpty) Expanded(child: text) else text,
+          // Many options scroll sideways; the last ones and Enter stay in view.
+          if (actions.isNotEmpty)
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                child: Row(children: actions),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _button(String text, VoidCallback? onTap, {bool primary = false}) {
+    final theme = widget.theme;
+    final enabled = onTap != null;
+    final bg = primary ? theme.accentColor : theme.surfaceAltBg;
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Opacity(
+        opacity: enabled ? 1 : 0.4,
+        child: Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(6),
+            child: Container(
+              constraints: const BoxConstraints(minWidth: 44, minHeight: 36),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                text,
+                style: TextStyle(
+                  color: primary ? Colors.white : theme.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ),
         ),
       ),

@@ -1,0 +1,14 @@
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: May I write codex-note.txt containing hello in the current directory?
+
+  $ printf 'hello\n' > codex-note.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `printf 'hello\n' > codex-note.txt` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

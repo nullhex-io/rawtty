@@ -1,0 +1,45 @@
+  the page, or you can enable WebFetch and I'll run it
+  again.
+
+✻ Baked for 2s · done 6:30 PM
+
+❯ <hc from="t1 demo">Use the AskUserQuestion tool
+  to ask me one question: which color, with options
+  Red and Blue. Nothing else.</hc>
+
+● Declined to answer Claude's questions:
+  ⎿  · Which color do you choose? (Red / Blue)
+
+❯ <hc from="t1 demo">Run exactly this one bash
+  command, nothing else, no commentary: mkdir -p
+  build/output && cp notes.txt
+  build/output/notes-copy.txt && ls -la
+  build/output</hc>
+
+● Creating build/output, copying notes.txt into it,
+  and listing the directory
+  ⎿  $ mkdir -p build/output && cp notes.txt
+     build/output/notes-copy.txt && ls -la
+     build/output
+
+──────────────────────────────────────────────────────
+ Bash command
+ Create build/output, copy notes.txt into it, and
+ list the directory
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ mkdir -p build/output && cp notes.txt
+ │ build/output/notes-copy.txt && ls -la build/output
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for mkdir -p
+      build/output and cp notes.txt
+      build/output/notes-copy.txt commands in
+      /home/user/project
+   3. Yes, and switch to auto mode · auto mode
+      handles these prompts for you
+   4. No
+
+ Tab to amend · Esc to cancel

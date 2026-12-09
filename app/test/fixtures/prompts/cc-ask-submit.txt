@@ -1,0 +1,20 @@
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────
+  Ask  Color ✔   Size ✔   Submit
+
+  Color:  Blue
+  Size:   Small
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel
