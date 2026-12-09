@@ -26,6 +26,7 @@ object RawttyLiveActivityManager {
     const val NOTIFICATION_ID = 42001
     private const val PREFS_NAME = "rawtty_live_activity_prefs"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_SCOPE = "scope"
     private const val KEY_SHOW_DETAILS = "show_details"
     private const val KEY_LAST_HOST = "last_host_name"
     private const val KEY_LAST_WORKING = "last_working_count"
@@ -36,6 +37,26 @@ object RawttyLiveActivityManager {
     fun isEnabled(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getBoolean(KEY_ENABLED, true)
+    }
+
+    fun getScope(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SCOPE, "needs_input") ?: "needs_input"
+        return when (raw) {
+            "needs_input", "alerts", "all", "pinned" -> raw
+            else -> "needs_input"
+        }
+    }
+
+    fun setScope(context: Context, scope: String) {
+        val normalized = when (scope) {
+            "needs_input", "alerts", "all", "pinned" -> scope
+            else -> "needs_input"
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SCOPE, normalized)
+            .apply()
     }
 
     fun isShowDetails(context: Context): Boolean {
@@ -71,9 +92,11 @@ object RawttyLiveActivityManager {
         headlineDetail: String,
         targetTerminalId: String,
         shortChipText: String,
+        scope: String = "needs_input",
         showDetails: Boolean = true,
     ) {
         setEnabled(context, true)
+        setScope(context, scope)
         setShowDetails(context, showDetails)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -87,13 +110,23 @@ object RawttyLiveActivityManager {
 
         val cleanHost = hostName.trim().ifEmpty { "rawtty" }
         val cleanTitle = headlineTitle.trim().ifEmpty { cleanHost }
-        val contentTitle = if (cleanTitle.equals(cleanHost, ignoreCase = true)) {
-            cleanTitle
-        } else {
-            "$cleanHost · $cleanTitle"
+        val normStatus = headlineStatus.lowercase().trim()
+        val statusLabel = when (normStatus) {
+            "blocked" -> "Needs Input"
+            "error" -> "Error"
+            "working" -> "Running"
+            "done" -> "Done"
+            else -> "Pinned"
+        }
+        val accentColor = when (normStatus) {
+            "blocked" -> 0xFFF59E0B.toInt()
+            "error" -> 0xFFF43F5E.toInt()
+            "working" -> 0xFF38BDF8.toInt()
+            "done" -> 0xFF22C55E.toInt()
+            else -> 0xFF818CF8.toInt()
         }
         val cleanDetail = headlineDetail.trim().ifEmpty {
-            when (headlineStatus) {
+            when (normStatus) {
                 "blocked" -> "Waiting for confirmation"
                 "error" -> "Agent reported an error"
                 "working" -> "Agent running"
@@ -102,22 +135,44 @@ object RawttyLiveActivityManager {
             }
         }
         val countsParts = buildList {
-            if (blockedCount > 0) add("$blockedCount blocked")
-            if (workingCount > 0) add("$workingCount working")
-            if (unreadCount > 0) add("$unreadCount unread")
+            if (blockedCount > 0) add("$blockedCount waiting")
+            if (workingCount > 0) add("$workingCount running")
+            if (blockedCount == 0 && workingCount == 0 && unreadCount > 1) {
+                add("$unreadCount finished")
+            }
         }
         val subText = if (countsParts.isNotEmpty()) {
-            countsParts.joinToString(" · ")
+            "$cleanHost · ${countsParts.joinToString(" · ")}"
         } else {
-            headlineStatus.uppercase()
+            "$cleanHost · $statusLabel"
         }
 
         val chip = shortChipText.trim().ifEmpty {
             when {
-                blockedCount > 0 -> "${blockedCount}!"
-                workingCount > 0 -> "${workingCount}▶"
-                unreadCount > 0 -> "${unreadCount}✓"
-                else -> "LIVE"
+                blockedCount > 0 -> if (normStatus == "error" && blockedCount == 1) {
+                    "Error"
+                } else if (blockedCount > 99) {
+                    "99+!"
+                } else if (blockedCount > 1) {
+                    "$blockedCount wait"
+                } else {
+                    "Action"
+                }
+                workingCount > 0 -> if (workingCount > 99) {
+                    "99+ run"
+                } else if (workingCount > 1) {
+                    "$workingCount live"
+                } else {
+                    "Active"
+                }
+                unreadCount > 0 -> if (unreadCount > 99) {
+                    "99+ ok"
+                } else if (unreadCount > 1) {
+                    "$unreadCount done"
+                } else {
+                    "Done"
+                }
+                else -> "Pinned"
             }
         }.take(7)
 
@@ -138,14 +193,14 @@ object RawttyLiveActivityManager {
 
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_rawtty)
-            .setContentTitle(contentTitle)
+            .setColor(accentColor)
+            .setContentTitle(cleanTitle)
             .setContentText(cleanDetail)
             .setSubText(subText)
             .setStyle(Notification.BigTextStyle().bigText(cleanDetail))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setShowWhen(true)
-            .setWhen(System.currentTimeMillis())
+            .setShowWhen(false)
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(pendingIntent)
@@ -180,6 +235,16 @@ object RawttyLiveActivityManager {
         if (!isEnabled(context)) return
         // While foregrounded, live SSH HostController owns the Live Update state directly.
         if (MainActivity.isAppForeground) return
+
+        val scope = getScope(context)
+        val normalized = status.lowercase().trim()
+        val isBlocked = normalized == "blocked" || normalized == "error"
+        // Honor user's Live Activity scope for background alerts too:
+        // - needs_input: ignore non-blocking ("done") alerts
+        // - pinned: background push payload doesn't include pinned state; do not spawn unpinned capsules
+        if (scope == "needs_input" && !isBlocked) return
+        if (scope == "pinned") return
+
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val showDetails = isShowDetails(context)
         val prevHost = prefs.getString(KEY_LAST_HOST, "rawtty") ?: "rawtty"
@@ -187,16 +252,39 @@ object RawttyLiveActivityManager {
         val prevBlocked = prefs.getInt(KEY_LAST_BLOCKED, 0)
         val prevUnread = prefs.getInt(KEY_LAST_UNREAD, 0)
 
-        val normalized = status.lowercase().trim()
-        val isBlocked = normalized == "blocked" || normalized == "error"
         val nextBlocked = if (isBlocked) prevBlocked + 1 else prevBlocked
-        val nextWorking = if (normalized == "done") (prevWorking - 1).coerceAtLeast(0) else prevWorking
-        val nextUnread = prevUnread + 1
+        val nextWorking = if (scope == "needs_input" || scope == "alerts") {
+            0
+        } else if (normalized == "done") {
+            (prevWorking - 1).coerceAtLeast(0)
+        } else {
+            prevWorking
+        }
+        val nextUnread = if (scope == "needs_input") 0 else (prevUnread + 1)
         val chip = when {
-            isBlocked && nextWorking > 0 -> "${nextBlocked}! ${nextWorking}▶"
-            isBlocked -> "${nextBlocked}!"
-            nextWorking > 0 -> "${nextWorking}▶"
-            else -> "${nextUnread}✓"
+            isBlocked -> if (normalized == "error" && nextBlocked == 1) {
+                "Error"
+            } else if (nextBlocked > 99) {
+                "99+!"
+            } else if (nextBlocked > 1) {
+                "$nextBlocked wait"
+            } else {
+                "Action"
+            }
+            nextWorking > 0 -> if (nextWorking > 99) {
+                "99+ run"
+            } else if (nextWorking > 1) {
+                "$nextWorking live"
+            } else {
+                "Active"
+            }
+            else -> if (nextUnread > 99) {
+                "99+ ok"
+            } else if (nextUnread > 1) {
+                "$nextUnread done"
+            } else {
+                "Done"
+            }
         }
         val safeHost = if (showDetails) prevHost else "rawtty"
         val safeTitle = if (showDetails) title else "Active Agents"
@@ -218,6 +306,7 @@ object RawttyLiveActivityManager {
             headlineDetail = safeDetail,
             targetTerminalId = terminalId.orEmpty(),
             shortChipText = chip,
+            scope = scope,
             showDetails = showDetails,
         )
     }

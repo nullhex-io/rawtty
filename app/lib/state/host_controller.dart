@@ -1351,7 +1351,13 @@ class HostController extends ChangeNotifier {
 
   void _syncLiveActivity() {
     if (!store.prefs.liveActivityEnabled) {
-      unawaited(_liveActivity.end(disabled: true));
+      unawaited(
+        _liveActivity.end(
+          disabled: true,
+          scope: store.prefs.liveActivityScope,
+          showDetails: store.prefs.liveActivityShowDetails,
+        ),
+      );
       return;
     }
     // Preserve active Dynamic Island / Capsule when OS suspends background SSH sockets;

@@ -76,28 +76,47 @@ final class NotificationService: UNNotificationServiceExtension {
 
             #if canImport(ActivityKit)
             if #available(iOS 16.2, *), RawttyActivityAttributes.isUserEnabled() {
-                let activities = Activity<RawttyActivityAttributes>.activities
+                let scope = RawttyActivityAttributes.scope()
+                let normStatus = alert.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                let isBlocked = normStatus == "blocked" || normStatus == "error"
+                let allowUpdate = (scope != "needs_input" || isBlocked) && scope != "pinned"
+                let activities = allowUpdate ? Activity<RawttyActivityAttributes>.activities : []
                 if !activities.isEmpty {
                     let showDetails = RawttyActivityAttributes.isShowDetailsEnabled()
-                    let normStatus = alert.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-                    let isBlocked = normStatus == "blocked" || normStatus == "error"
                     Task {
                         for act in activities {
                             let prev = act.content.state
                             let nextBlocked = isBlocked ? (prev.blockedCount + 1) : prev.blockedCount
-                            let nextWorking = (normStatus == "done")
-                                ? max(0, prev.workingCount - 1)
-                                : prev.workingCount
-                            let nextUnread = prev.unreadCount + 1
-                            let chip: String
-                            if isBlocked && nextWorking > 0 {
-                                chip = "\(nextBlocked)! \(nextWorking)▶"
-                            } else if isBlocked {
-                                chip = "\(nextBlocked)!"
-                            } else if nextWorking > 0 {
-                                chip = "\(nextWorking)▶"
+                            let nextWorking: Int
+                            if scope == "needs_input" || scope == "alerts" {
+                                nextWorking = 0
+                            } else if normStatus == "done" {
+                                nextWorking = max(0, prev.workingCount - 1)
                             } else {
-                                chip = "\(nextUnread)✓"
+                                nextWorking = prev.workingCount
+                            }
+                            let nextUnread = scope == "needs_input" ? 0 : (prev.unreadCount + 1)
+                            let chip: String
+                            if isBlocked {
+                                if normStatus == "error" && nextBlocked == 1 {
+                                    chip = "Error"
+                                } else if nextBlocked > 99 {
+                                    chip = "99+!"
+                                } else {
+                                    chip = nextBlocked > 1 ? "\(nextBlocked) wait" : "Action"
+                                }
+                            } else if nextWorking > 0 {
+                                if nextWorking > 99 {
+                                    chip = "99+ run"
+                                } else {
+                                    chip = nextWorking > 1 ? "\(nextWorking) live" : "Active"
+                                }
+                            } else {
+                                if nextUnread > 99 {
+                                    chip = "99+ ok"
+                                } else {
+                                    chip = nextUnread > 1 ? "\(nextUnread) done" : "Done"
+                                }
                             }
                             let safeTitle = showDetails
                                 ? (alert.title.isEmpty ? prev.headlineTitle : alert.title)

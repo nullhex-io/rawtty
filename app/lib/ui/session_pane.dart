@@ -157,12 +157,6 @@ class _SessionPaneState extends State<SessionPane> {
     _input.sendSpecialKey(key);
   }
 
-  void _adjustFontSize(double delta) {
-    widget.store.updatePrefs(
-      (p) => p.copyWith(fontSize: (p.fontSize + delta).clamp(8.0, 22.0)),
-    );
-  }
-
   Color _connDot(String state) {
     switch (state) {
       case 'connected':
@@ -184,7 +178,6 @@ class _SessionPaneState extends State<SessionPane> {
       listenable: Listenable.merge([
         widget.store,
         widget.controller,
-        widget.controller.terminalViewModel,
       ]),
       builder: (context, _) {
         final ctrl = widget.controller;
@@ -223,12 +216,14 @@ class _SessionPaneState extends State<SessionPane> {
           hasCustomImage: widget.store.hasCustomBackground,
         );
 
+        final showHeaderSettings = !widget.isWideSplit || widget.isSidebarCollapsed;
+
         return Column(
           children: [
-            // Compact 28dp top header flush at y = 0 (no wasted 56dp AppBar)
+            // Clean 36dp top header with comfortable touch targets (font sizing lives in Settings)
             Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
                 color: theme.surfaceBg,
                 border: Border(bottom: BorderSide(color: theme.borderColor, width: 0.5)),
@@ -245,7 +240,7 @@ class _SessionPaneState extends State<SessionPane> {
                       behavior: HitTestBehavior.opaque,
                       onTap: widget.onToggleSidebar,
                       child: Padding(
-                        padding: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
+                        padding: const EdgeInsets.fromLTRB(2, 6, 8, 6),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -255,7 +250,7 @@ class _SessionPaneState extends State<SessionPane> {
                                   : (widget.isSidebarCollapsed
                                       ? Icons.view_sidebar_outlined
                                       : Icons.keyboard_double_arrow_left),
-                              size: 16,
+                              size: 18,
                               color: (!widget.isWideSplit || widget.isSidebarCollapsed)
                                   ? theme.textPrimary
                                   : theme.textMuted,
@@ -263,10 +258,10 @@ class _SessionPaneState extends State<SessionPane> {
                             if ((!widget.isWideSplit || widget.isSidebarCollapsed) &&
                                 ctrl.totalAttentionCount > 0)
                               Container(
-                                margin: const EdgeInsets.only(left: 2),
+                                margin: const EdgeInsets.only(left: 3),
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 4,
-                                  vertical: 0.5,
+                                  horizontal: 4.5,
+                                  vertical: 1,
                                 ),
                                 decoration: BoxDecoration(
                                   color: const Color(0xFFEF4444),
@@ -275,7 +270,7 @@ class _SessionPaneState extends State<SessionPane> {
                                 child: Text(
                                   '${ctrl.totalAttentionCount}',
                                   style: const TextStyle(
-                                    fontSize: 9,
+                                    fontSize: 9.5,
                                     fontWeight: FontWeight.w700,
                                     color: Colors.white,
                                   ),
@@ -287,14 +282,14 @@ class _SessionPaneState extends State<SessionPane> {
                     ),
                   ),
                   Container(
-                    width: 7,
-                    height: 7,
+                    width: 8,
+                    height: 8,
                     decoration: BoxDecoration(
                       color: _connDot(ctrl.connectionState),
                       shape: BoxShape.circle,
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 7),
                   Expanded(
                     child: Text(
                       title,
@@ -302,7 +297,7 @@ class _SessionPaneState extends State<SessionPane> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: fontFamily,
-                        fontSize: 11.5,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w600,
                         color: theme.textPrimary,
                       ),
@@ -313,22 +308,25 @@ class _SessionPaneState extends State<SessionPane> {
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => ctrl.togglePinTerminal(ctrl.selectedTerminalId!),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+                      child: SizedBox(
+                        width: 34,
+                        height: 34,
                         child: Icon(
                           isPinned ? Icons.push_pin : Icons.push_pin_outlined,
-                          size: 14,
+                          size: 16,
                           color: isPinned ? theme.accentColor : theme.textMuted,
                         ),
                       ),
                     ),
                   ),
+                  const SizedBox(width: 2),
                   // 1-tap Raw VT | Chat mode pill
                   Container(
-                    height: 20,
+                    height: 26,
+                    padding: const EdgeInsets.all(2),
                     decoration: BoxDecoration(
                       color: theme.scaffoldBg,
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: theme.borderColor),
                     ),
                     child: Row(
@@ -353,65 +351,40 @@ class _SessionPaneState extends State<SessionPane> {
                       ],
                     ),
                   ),
-                  if (!isChat) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      '${ctrl.cols}x${ctrl.rows}',
-                      style: TextStyle(
-                        fontFamily: fontFamily,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: theme.accentColor,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    GestureDetector(
-                      onTap: () => _adjustFontSize(-1.0),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: Text(
-                          'A-',
-                          style: TextStyle(fontSize: 10, color: theme.textMuted),
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () => _adjustFontSize(1.0),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: Text(
-                          'A+',
-                          style: TextStyle(fontSize: 10, color: theme.textMuted),
-                        ),
-                      ),
-                    ),
-                  ],
-                  GestureDetector(
-                    onTap: ctrl.retryConnection,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: Icon(
-                        Icons.refresh,
-                        size: 14,
-                        color: theme.textMuted,
-                      ),
-                    ),
-                  ),
+                  const SizedBox(width: 2),
                   Tooltip(
-                    message: 'Settings',
+                    message: 'Reconnect',
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onTap: widget.onOpenSettings,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+                      onTap: ctrl.retryConnection,
+                      child: SizedBox(
+                        width: 34,
+                        height: 34,
                         child: Icon(
-                          Icons.tune,
-                          size: 15,
+                          Icons.refresh,
+                          size: 17,
                           color: theme.textMuted,
                         ),
                       ),
                     ),
                   ),
+                  if (showHeaderSettings)
+                    Tooltip(
+                      message: 'Settings',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.onOpenSettings,
+                        child: SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: Icon(
+                            Icons.tune,
+                            size: 17,
+                            color: theme.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -678,9 +651,11 @@ class _ModeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2.5),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: active ? const Color(0xFF2563EB) : Colors.transparent,
           borderRadius: BorderRadius.circular(4),
@@ -688,7 +663,7 @@ class _ModeTab extends StatelessWidget {
         child: Text(
           label,
           style: TextStyle(
-            fontSize: 10,
+            fontSize: 11,
             fontWeight: FontWeight.w700,
             color: active ? Colors.white : theme.textMuted,
           ),

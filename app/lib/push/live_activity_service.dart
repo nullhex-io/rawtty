@@ -20,6 +20,7 @@ class LiveActivitySummary {
     required this.headlineDetail,
     required this.targetTerminalId,
     required this.shortChipText,
+    this.scope = 'needs_input',
     this.showDetails = true,
   });
 
@@ -37,6 +38,7 @@ class LiveActivitySummary {
   /// Ultra-compact <= 7-character label for iOS Dynamic Island trailing pill
   /// and Android 16 `setShortCriticalText(...)` status-bar chip.
   final String shortChipText;
+  final String scope;
   final bool showDetails;
 
   static const LiveActivitySummary inactive = LiveActivitySummary(
@@ -53,8 +55,30 @@ class LiveActivitySummary {
     shortChipText: '',
   );
 
+  /// Returns an inactive marker carrying the current user prefs so native background
+  /// push handlers stay in sync even when no Live Activity is currently displayed.
+  static LiveActivitySummary inactiveWithPrefs({
+    String scope = 'needs_input',
+    bool showDetails = true,
+  }) =>
+      LiveActivitySummary(
+        active: false,
+        hostId: '',
+        hostName: '',
+        workingCount: 0,
+        blockedCount: 0,
+        unreadCount: 0,
+        headlineTitle: '',
+        headlineStatus: 'idle',
+        headlineDetail: '',
+        targetTerminalId: '',
+        shortChipText: '',
+        scope: scope,
+        showDetails: showDetails,
+      );
+
   /// Computes a deterministic Live Activity state from live host terminals.
-  /// Respects user-selected [scope] (`all`, `alerts`, `pinned`) and [showDetails] privacy toggle.
+  /// Respects user-selected [scope] (`needs_input`, `alerts`, `all`, `pinned`) and [showDetails] privacy toggle.
   static LiveActivitySummary fromHost({
     required bool enabled,
     required String connectionState,
@@ -63,23 +87,24 @@ class LiveActivitySummary {
     required List<HostTerminalInfo> terminals,
     required Set<String> pinnedIds,
     String? selectedTerminalId,
-    String scope = 'all',
+    String scope = 'needs_input',
     bool showDetails = true,
   }) {
+    final none = inactiveWithPrefs(scope: scope, showDetails: showDetails);
     if (!enabled ||
         hostId == null ||
         hostId.isEmpty ||
         connectionState != 'connected') {
-      return inactive;
+      return none;
     }
 
     final live = terminals.where(SessionClassifier.isLive).toList();
-    if (live.isEmpty) return inactive;
+    if (live.isEmpty) return none;
 
     final pool = scope == 'pinned'
         ? live.where((t) => pinnedIds.contains(t.address)).toList()
         : live;
-    if (pool.isEmpty) return inactive;
+    if (pool.isEmpty) return none;
 
     final blocked = <HostTerminalInfo>[];
     final working = <HostTerminalInfo>[];
@@ -100,13 +125,15 @@ class LiveActivitySummary {
       }
     }
 
-    if (scope == 'alerts') {
-      if (blocked.isEmpty && unread.isEmpty) return inactive;
+    if (scope == 'needs_input') {
+      if (blocked.isEmpty) return none;
+    } else if (scope == 'alerts') {
+      if (blocked.isEmpty && unread.isEmpty) return none;
     } else if (scope == 'pinned') {
-      if (pinned.isEmpty) return inactive;
+      if (pinned.isEmpty) return none;
     } else {
       if (blocked.isEmpty && working.isEmpty && unread.isEmpty && pinned.isEmpty) {
-        return inactive;
+        return none;
       }
     }
 
@@ -127,10 +154,10 @@ class LiveActivitySummary {
     if (blocked.isNotEmpty) {
       headline = blocked.first;
       status = headline.statusState == 'error' ? 'error' : 'blocked';
-    } else if (scope != 'alerts' && working.isNotEmpty) {
+    } else if (scope != 'alerts' && scope != 'needs_input' && working.isNotEmpty) {
       headline = working.first;
       status = 'working';
-    } else if (unread.isNotEmpty) {
+    } else if (scope != 'needs_input' && unread.isNotEmpty) {
       headline = unread.first;
       status = 'done';
     } else {
@@ -144,6 +171,10 @@ class LiveActivitySummary {
           : 'idle';
     }
 
+    final effectiveWorking =
+        (scope == 'alerts' || scope == 'needs_input') ? 0 : working.length;
+    final effectiveUnread = scope == 'needs_input' ? 0 : unread.length;
+
     final displayHost = showDetails
         ? _clip(hostName.isNotEmpty ? hostName : 'rawtty', 24)
         : 'rawtty';
@@ -155,22 +186,33 @@ class LiveActivitySummary {
             ? headline.statusMsg!.trim()
             : (headline.statusTitle ?? '').trim().isNotEmpty
                 ? headline.statusTitle!.trim()
-                : _defaultDetailFor(status, working.length, blocked.length, unread.length))
-        : _defaultDetailFor(status, working.length, blocked.length, unread.length);
+                : _defaultDetailFor(status, effectiveWorking, blocked.length, effectiveUnread))
+        : _defaultDetailFor(status, effectiveWorking, blocked.length, effectiveUnread);
     final detail = _clip(rawDetail, 110);
 
-    final effectiveWorking = scope == 'alerts' ? 0 : working.length;
     final String chip;
-    if (blocked.isNotEmpty && effectiveWorking > 0) {
-      chip = '${blocked.length}! $effectiveWorking▶';
-    } else if (blocked.isNotEmpty) {
-      chip = '${blocked.length}!';
+    if (blocked.isNotEmpty) {
+      if (status == 'error' && blocked.length == 1) {
+        chip = 'Error';
+      } else if (blocked.length > 99) {
+        chip = '99+!';
+      } else {
+        chip = blocked.length > 1 ? '${blocked.length} wait' : 'Action';
+      }
     } else if (effectiveWorking > 0) {
-      chip = '$effectiveWorking▶';
-    } else if (unread.isNotEmpty) {
-      chip = '${unread.length}✓';
+      if (effectiveWorking > 99) {
+        chip = '99+ run';
+      } else {
+        chip = effectiveWorking > 1 ? '$effectiveWorking live' : 'Active';
+      }
+    } else if (effectiveUnread > 0) {
+      if (effectiveUnread > 99) {
+        chip = '99+ ok';
+      } else {
+        chip = effectiveUnread > 1 ? '$effectiveUnread done' : 'Done';
+      }
     } else {
-      chip = 'PIN';
+      chip = 'Pinned';
     }
 
     return LiveActivitySummary(
@@ -179,12 +221,13 @@ class LiveActivitySummary {
       hostName: displayHost,
       workingCount: effectiveWorking,
       blockedCount: blocked.length,
-      unreadCount: unread.length,
+      unreadCount: effectiveUnread,
       headlineTitle: title,
       headlineStatus: status,
       headlineDetail: detail,
       targetTerminalId: headline.address,
       shortChipText: _clip(chip, 7),
+      scope: scope,
       showDetails: showDetails,
     );
   }
@@ -232,12 +275,13 @@ class LiveActivitySummary {
     'headline_detail': headlineDetail,
     'target_terminal_id': targetTerminalId,
     'short_chip_text': shortChipText,
+    'scope': scope,
     'show_details': showDetails,
   };
 
   /// Stable equality signature used to deduplicate native channel calls.
   String get dedupeKey =>
-      '$active|$hostId|$hostName|$workingCount|$blockedCount|$unreadCount|$headlineTitle|$headlineStatus|$headlineDetail|$targetTerminalId|$shortChipText|$showDetails';
+      '$active|$hostId|$hostName|$workingCount|$blockedCount|$unreadCount|$headlineTitle|$headlineStatus|$headlineDetail|$targetTerminalId|$shortChipText|$scope|$showDetails';
 }
 
 /// Bridges [LiveActivitySummary] updates to native iOS ActivityKit Dynamic Island
@@ -248,15 +292,22 @@ class LiveActivityService {
 
   final MethodChannel _channel;
   String? _lastKey;
+  String? _lastSyncedPrefKey;
   bool _wasActive = false;
   bool _wasDisabled = false;
 
   Future<void> sync(LiveActivitySummary summary) async {
     final key = summary.dedupeKey;
+    final prefKey = '${summary.scope}|${summary.showDetails}';
+    final prefsChanged = _lastSyncedPrefKey != prefKey;
     final reEnabling = _wasDisabled;
     final isFirstSync = _lastKey == null;
-    if (key == _lastKey && !reEnabling) return;
-    if (!summary.active && !_wasActive && !reEnabling && !isFirstSync) {
+    if (key == _lastKey && !reEnabling && !prefsChanged) return;
+    if (!summary.active &&
+        !_wasActive &&
+        !reEnabling &&
+        !isFirstSync &&
+        !prefsChanged) {
       _lastKey = key;
       return;
     }
@@ -270,15 +321,21 @@ class LiveActivityService {
         // rejects Activity.request while backgrounded, so returning to foreground retries).
         if (ok == true) {
           _lastKey = key;
+          _lastSyncedPrefKey = prefKey;
           _wasActive = true;
           _wasDisabled = false;
         }
       } else {
         await _channel.invokeMethod<void>(
           'endLiveActivity',
-          {'disabled': false},
+          {
+            'disabled': false,
+            'scope': summary.scope,
+            'show_details': summary.showDetails,
+          },
         );
         _lastKey = key;
+        _lastSyncedPrefKey = prefKey;
         _wasActive = false;
         _wasDisabled = false;
       }
@@ -289,17 +346,33 @@ class LiveActivityService {
     }
   }
 
-  Future<void> end({bool disabled = false}) async {
-    if (!disabled && !_wasActive && _lastKey == null) return;
-    if (disabled && _wasDisabled && !_wasActive) return;
+  Future<void> end({
+    bool disabled = false,
+    String? scope,
+    bool? showDetails,
+  }) async {
+    final prefKey = (scope != null && showDetails != null)
+        ? '$scope|$showDetails'
+        : null;
+    final prefsChanged = prefKey != null && _lastSyncedPrefKey != prefKey;
+    if (!disabled && !_wasActive && _lastKey == null && !prefsChanged) return;
+    if (disabled && _wasDisabled && !_wasActive && !prefsChanged) return;
     _wasActive = false;
     _wasDisabled = disabled;
-    _lastKey = LiveActivitySummary.inactive.dedupeKey;
+    if (prefKey != null) {
+      _lastSyncedPrefKey = prefKey;
+    }
+    _lastKey = (scope != null && showDetails != null)
+        ? LiveActivitySummary.inactiveWithPrefs(
+            scope: scope,
+            showDetails: showDetails,
+          ).dedupeKey
+        : LiveActivitySummary.inactive.dedupeKey;
+    final args = <String, dynamic>{'disabled': disabled};
+    if (scope != null) args['scope'] = scope;
+    if (showDetails != null) args['show_details'] = showDetails;
     try {
-      await _channel.invokeMethod<void>(
-        'endLiveActivity',
-        {'disabled': disabled},
-      );
+      await _channel.invokeMethod<void>('endLiveActivity', args);
     } on MissingPluginException {
       // Expected in tests.
     } catch (_) {}

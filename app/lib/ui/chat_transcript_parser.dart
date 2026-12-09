@@ -66,8 +66,44 @@ class ChatTranscriptParser {
   static final RegExp _codeLikeLine = RegExp(
     r'^(?:\s{4,}\S|\s*(?:fn |def |class |import |export |const |let |var |pub |struct |enum |if |for |while |return |\$ ))',
   );
+  static final RegExp _tableDivider = RegExp(r'^[\s─━═\-_+┼┬┴│|]{3,}$');
   static final RegExp _sentenceEnd = RegExp(r'[.!?]$');
   static final RegExp _whitespaceRun = RegExp(r'\s+');
+
+  static bool _isTableDivider(String line) {
+    final t = line.trim();
+    if (t.length < 3) return false;
+    final hasJunction = t.contains('┼') ||
+        (t.contains('+') && (t.contains('─') || t.contains('-'))) ||
+        ((t.contains('|') || t.contains('│')) &&
+            (t.contains('─') || t.contains('-')));
+    return hasJunction && _tableDivider.hasMatch(t);
+  }
+
+  static int _pipeCount(String line) {
+    var count = 0;
+    for (var i = 0; i < line.length; i++) {
+      final cu = line.codeUnitAt(i);
+      if (cu == 0x7c || cu == 0x2502) count++;
+    }
+    return count;
+  }
+
+  static bool _isTableLine(String line) {
+    final t = line.trim();
+    if (t.isEmpty) return false;
+    if (_isTableDivider(t)) return true;
+    final hasPipe = t.contains('|') || t.contains('│');
+    return hasPipe &&
+        (t.contains(' |') ||
+            t.contains('| ') ||
+            t.contains(' │') ||
+            t.contains('│ ') ||
+            t.startsWith('|') ||
+            t.endsWith('|') ||
+            t.startsWith('│') ||
+            t.endsWith('│'));
+  }
 
   static String normalizeWhitespace(String s) =>
       s.trim().replaceAll(_whitespaceRun, ' ');
@@ -360,7 +396,8 @@ class ChatTranscriptParser {
     // Lines wrapped by the remote PTY typically fill within ~14 chars of terminalCols (min 34).
     final wrapMinLen = (terminalCols - 16).clamp(32, 68);
 
-    for (final raw in lines) {
+    for (var idx = 0; idx < lines.length; idx++) {
+      final raw = lines[idx];
       final trimmed = raw.trim();
       if (trimmed.startsWith('```')) {
         inFence = !inFence;
@@ -370,6 +407,35 @@ class ChatTranscriptParser {
       if (inFence) {
         out.add(raw.trimRight());
         continue;
+      }
+      // Preserve contiguous ASCII/Markdown pipe tables as monospace fenced panels so columns stay aligned.
+      // Require either a real table divider line OR >=2 pipes per row so shell pipes (`cat a | grep b`) stay prose.
+      if (_isTableLine(raw)) {
+        var end = idx;
+        var hasDivider = _isTableDivider(raw);
+        var allMultiPipe = _pipeCount(raw) >= 2;
+        while (end + 1 < lines.length && _isTableLine(lines[end + 1])) {
+          end++;
+          final cand = lines[end];
+          if (_isTableDivider(cand)) {
+            hasDivider = true;
+          } else if (_pipeCount(cand) < 2) {
+            allMultiPipe = false;
+          }
+        }
+        if (end > idx && (hasDivider || allMultiPipe)) {
+          if (out.isNotEmpty && out.last.isNotEmpty) {
+            out.add('');
+          }
+          out.add('```');
+          for (var j = idx; j <= end; j++) {
+            out.add(lines[j].trimRight());
+          }
+          out.add('```');
+          out.add('');
+          idx = end;
+          continue;
+        }
       }
       if (trimmed.isEmpty) {
         if (out.isNotEmpty && out.last.isNotEmpty) {

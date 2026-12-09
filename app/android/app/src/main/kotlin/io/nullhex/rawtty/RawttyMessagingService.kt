@@ -56,7 +56,7 @@ class RawttyMessagingService : FirebaseMessagingService() {
             }
         }
 
-        showNotification(title = title, body = body, terminalId = terminalId)
+        showNotification(title = title, body = body, status = status, terminalId = terminalId)
         if (decrypted) {
             RawttyLiveActivityManager.updateFromPushAlert(
                 context = applicationContext,
@@ -68,7 +68,7 @@ class RawttyMessagingService : FirebaseMessagingService() {
         }
     }
 
-    private fun showNotification(title: String, body: String, terminalId: String?) {
+    private fun showNotification(title: String, body: String, status: String, terminalId: String?) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
@@ -97,10 +97,29 @@ class RawttyMessagingService : FirebaseMessagingService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val normStatus = status.lowercase().trim()
+        val accentColor = when (normStatus) {
+            "blocked" -> 0xFFF59E0B.toInt()
+            "error" -> 0xFFF43F5E.toInt()
+            "working" -> 0xFF38BDF8.toInt()
+            "done" -> 0xFF22C55E.toInt()
+            else -> 0xFF818CF8.toInt()
+        }
+        val subText = when (normStatus) {
+            "blocked" -> "Needs Input"
+            "error" -> "Error"
+            "working" -> "Running"
+            "done" -> "Done"
+            else -> null
+        }
+
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_rawtty)
+            .setColor(accentColor)
             .setContentTitle(title)
             .setContentText(body)
+            .setSubText(subText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setAutoCancel(true)

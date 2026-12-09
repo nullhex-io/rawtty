@@ -217,6 +217,7 @@ class MainActivity : FlutterActivity() {
                     val headlineDetail = call.argument<String>("headline_detail") ?: ""
                     val targetTerminalId = call.argument<String>("target_terminal_id") ?: ""
                     val shortChipText = call.argument<String>("short_chip_text") ?: ""
+                    val scope = call.argument<String>("scope") ?: "needs_input"
                     val showDetails = call.argument<Boolean>("show_details") ?: true
                     RawttyLiveActivityManager.update(
                         context = applicationContext,
@@ -229,12 +230,21 @@ class MainActivity : FlutterActivity() {
                         headlineDetail = headlineDetail,
                         targetTerminalId = targetTerminalId,
                         shortChipText = shortChipText,
+                        scope = scope,
                         showDetails = showDetails,
                     )
                     result.success(true)
                 }
                 "endLiveActivity" -> {
                     val disabled = call.argument<Boolean>("disabled") ?: false
+                    val scope = call.argument<String>("scope")
+                    val showDetails = call.argument<Boolean>("show_details")
+                    if (scope != null) {
+                        RawttyLiveActivityManager.setScope(applicationContext, scope)
+                    }
+                    if (showDetails != null) {
+                        RawttyLiveActivityManager.setShowDetails(applicationContext, showDetails)
+                    }
                     RawttyLiveActivityManager.setEnabled(applicationContext, !disabled)
                     RawttyLiveActivityManager.cancel(applicationContext)
                     result.success(true)

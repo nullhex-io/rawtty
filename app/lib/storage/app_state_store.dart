@@ -144,7 +144,7 @@ class AppPreferences {
     this.showDuoRail = true,
     this.hapticsEnabled = true,
     this.liveActivityEnabled = true,
-    this.liveActivityScope = 'all',
+    this.liveActivityScope = 'needs_input',
     this.liveActivityShowDetails = true,
     this.agentDefaultView = 'remember',
     this.lastHostId,
@@ -377,8 +377,8 @@ class AppPreferences {
       liveActivityEnabled: (json['live_activity_enabled'] as bool?) ?? true,
       liveActivityScope: parseChoice(
         json['live_activity_scope'],
-        const {'all', 'alerts', 'pinned'},
-        'all',
+        const {'needs_input', 'alerts', 'all', 'pinned'},
+        'needs_input',
       ),
       liveActivityShowDetails:
           (json['live_activity_show_details'] as bool?) ?? true,
@@ -675,7 +675,7 @@ class AppStateStore extends ChangeNotifier {
         showDuoRail: true,
         hapticsEnabled: true,
         liveActivityEnabled: true,
-        liveActivityScope: 'all',
+        liveActivityScope: 'needs_input',
         liveActivityShowDetails: true,
         agentDefaultView: 'remember',
       ),

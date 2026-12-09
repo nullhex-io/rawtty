@@ -12,100 +12,87 @@ struct RawttyLiveActivityBundle: WidgetBundle {
 struct RawttyLiveActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RawttyActivityAttributes.self) { context in
-            RawttyLockScreenLiveView(state: context.state)
+            RawttyLockScreenCard(state: context.state)
                 .widgetURL(context.state.deepLinkURL)
-                .activityBackgroundTint(Color(red: 0.06, green: 0.08, blue: 0.11).opacity(0.94))
+                .activityBackgroundTint(Color(red: 0.08, green: 0.09, blue: 0.12).opacity(0.94))
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             let state = context.state
-            let accent = RawttyLivePalette.color(for: state.headlineStatus)
+            let accent = RawttyLiveStyle.color(for: state.headlineStatus)
 
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 5) {
-                        Text(">_")
-                            .font(.system(size: 12, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(accent)
-                        Text(state.hostName)
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
+                    HStack(spacing: 10) {
+                        RawttyStatusGlyphBadge(
+                            status: state.headlineStatus,
+                            size: 32,
+                            iconSize: 15
+                        )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(state.headlineTitle)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(state.hostName)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.58))
+                                .lineLimit(1)
+                        }
                     }
                     .padding(.leading, 4)
+                    .padding(.top, 2)
                 }
 
                 DynamicIslandExpandedRegion(.trailing) {
-                    HStack(spacing: 4) {
-                        if state.blockedCount > 0 {
-                            RawttyCountPill(
-                                text: "\(state.blockedCount)!",
-                                color: RawttyLivePalette.amber
-                            )
-                        }
-                        if state.workingCount > 0 {
-                            RawttyCountPill(
-                                text: "\(state.workingCount)▶",
-                                color: RawttyLivePalette.cyan
-                            )
-                        }
-                        if state.blockedCount == 0 && state.workingCount == 0 && state.unreadCount > 0 {
-                            RawttyCountPill(
-                                text: "\(state.unreadCount)✓",
-                                color: RawttyLivePalette.green
-                            )
-                        }
-                    }
-                    .padding(.trailing, 4)
+                    Text(RawttyLiveStyle.pillTitle(for: state.headlineStatus))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(accent.opacity(0.18), in: Capsule())
+                        .padding(.trailing, 4)
+                        .padding(.top, 4)
                 }
 
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(accent)
-                                .frame(width: 7, height: 7)
-                            Text(state.headlineTitle)
-                                .font(.system(size: 13.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(RawttyLivePalette.badgeText(for: state.headlineStatus))
-                                .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
-                                .foregroundStyle(accent)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(accent.opacity(0.18), in: Capsule())
-                        }
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !state.headlineDetail.isEmpty {
                             Text(state.headlineDetail)
-                                .font(.system(size: 12, weight: .regular))
-                                .foregroundStyle(Color(white: 0.78))
+                                .font(.system(size: 13, weight: .regular))
+                                .foregroundStyle(Color.white.opacity(0.86))
                                 .lineLimit(2)
-                            Spacer(minLength: 4)
-                            Text(state.updatedAt, style: .relative)
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .foregroundStyle(Color(white: 0.55))
-                                .multilineTextAlignment(.trailing)
+                        }
+                        if let footer = RawttyLiveStyle.multiSessionSummary(state) {
+                            Text(footer)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.52))
+                                .lineLimit(1)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
-                    .padding(.top, 2)
+                    .padding(.top, 4)
                     .padding(.bottom, 4)
                 }
             } compactLeading: {
-                Image(systemName: RawttyLivePalette.symbol(for: state.headlineStatus))
-                    .font(.system(size: 13, weight: .bold))
+                Image(systemName: RawttyLiveStyle.symbol(for: state.headlineStatus))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(accent)
-                    .padding(.leading, 2)
+                    .padding(.leading, 3)
             } compactTrailing: {
-                Text(state.shortChipText.isEmpty ? "LIVE" : state.shortChipText)
-                    .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(accent)
-                    .lineLimit(1)
-                    .padding(.trailing, 2)
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 6, height: 6)
+                    Text(RawttyLiveStyle.compactLabel(for: state))
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .padding(.trailing, 3)
             } minimal: {
-                Image(systemName: RawttyLivePalette.symbol(for: state.headlineStatus))
-                    .font(.system(size: 12, weight: .bold))
+                Image(systemName: RawttyLiveStyle.symbol(for: state.headlineStatus))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(accent)
             }
             .widgetURL(state.deepLinkURL)
@@ -114,83 +101,75 @@ struct RawttyLiveActivityWidget: Widget {
     }
 }
 
-private struct RawttyLockScreenLiveView: View {
+private struct RawttyLockScreenCard: View {
     let state: RawttyActivityAttributes.ContentState
 
     var body: some View {
-        let accent = RawttyLivePalette.color(for: state.headlineStatus)
+        let accent = RawttyLiveStyle.color(for: state.headlineStatus)
+        let subtitle = RawttyLiveStyle.lockScreenSubtitle(state)
 
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
-                Text(">_")
-                    .font(.system(size: 12, weight: .heavy, design: .monospaced))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 11) {
+                RawttyStatusGlyphBadge(
+                    status: state.headlineStatus,
+                    size: 36,
+                    iconSize: 17
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(state.headlineTitle)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.58))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(RawttyLiveStyle.pillTitle(for: state.headlineStatus))
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(accent)
-                Text(state.hostName)
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if state.blockedCount > 0 {
-                    RawttyCountPill(text: "\(state.blockedCount) blocked", color: RawttyLivePalette.amber)
-                }
-                if state.workingCount > 0 {
-                    RawttyCountPill(text: "\(state.workingCount) working", color: RawttyLivePalette.cyan)
-                }
-                Text(state.updatedAt, style: .relative)
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Color(white: 0.6))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .background(accent.opacity(0.18), in: Capsule())
             }
 
-            HStack(alignment: .top, spacing: 8) {
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(accent)
-                    .frame(width: 3, height: 32)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(state.headlineTitle)
-                            .font(.system(size: 14, weight: .bold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        Text(RawttyLivePalette.badgeText(for: state.headlineStatus))
-                            .font(.system(size: 9.5, weight: .heavy, design: .monospaced))
-                            .foregroundStyle(accent)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(accent.opacity(0.18), in: Capsule())
-                    }
-                    Text(state.headlineDetail)
-                        .font(.system(size: 12.5, weight: .regular))
-                        .foregroundStyle(Color(white: 0.80))
-                        .lineLimit(2)
-                }
+            if !state.headlineDetail.isEmpty {
+                Text(state.headlineDetail)
+                    .font(.system(size: 13.5, weight: .regular))
+                    .foregroundStyle(Color.white.opacity(0.86))
+                    .lineLimit(2)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
     }
 }
 
-private struct RawttyCountPill: View {
-    let text: String
-    let color: Color
+private struct RawttyStatusGlyphBadge: View {
+    let status: String
+    let size: CGFloat
+    let iconSize: CGFloat
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 10, weight: .heavy, design: .monospaced))
-            .foregroundStyle(color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.18), in: Capsule())
+        let accent = RawttyLiveStyle.color(for: status)
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+                .fill(accent.opacity(0.18))
+            Image(systemName: RawttyLiveStyle.symbol(for: status))
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(accent)
+        }
+        .frame(width: size, height: size)
     }
 }
 
-private enum RawttyLivePalette {
-    static let amber = Color(red: 0.96, green: 0.62, blue: 0.04)
-    static let red = Color(red: 0.96, green: 0.25, blue: 0.37)
-    static let cyan = Color(red: 0.22, green: 0.74, blue: 0.97)
-    static let green = Color(red: 0.13, green: 0.77, blue: 0.37)
-    static let slate = Color(red: 0.58, green: 0.64, blue: 0.72)
+private enum RawttyLiveStyle {
+    static let amber = Color(red: 0.98, green: 0.68, blue: 0.14)
+    static let red = Color(red: 0.98, green: 0.34, blue: 0.42)
+    static let cyan = Color(red: 0.28, green: 0.78, blue: 0.98)
+    static let green = Color(red: 0.22, green: 0.84, blue: 0.48)
+    static let indigo = Color(red: 0.56, green: 0.64, blue: 0.98)
 
     static func color(for status: String) -> Color {
         switch status.lowercased() {
@@ -203,37 +182,81 @@ private enum RawttyLivePalette {
         case "done":
             return green
         default:
-            return slate
+            return indigo
         }
     }
 
     static func symbol(for status: String) -> String {
         switch status.lowercased() {
         case "blocked":
-            return "exclamationmark.triangle.fill"
+            return "exclamationmark.circle.fill"
         case "error":
-            return "xmark.octagon.fill"
+            return "xmark.circle.fill"
         case "working":
-            return "bolt.fill"
+            return "terminal.fill"
         case "done":
             return "checkmark.circle.fill"
         default:
-            return "terminal.fill"
+            return "pin.circle.fill"
         }
     }
 
-    static func badgeText(for status: String) -> String {
+    static func pillTitle(for status: String) -> String {
         switch status.lowercased() {
         case "blocked":
-            return "ACTION"
+            return "Needs Input"
         case "error":
-            return "ERROR"
+            return "Error"
         case "working":
-            return "WORKING"
+            return "Running"
         case "done":
-            return "DONE"
+            return "Done"
         default:
-            return "PINNED"
+            return "Pinned"
         }
+    }
+
+    static func compactLabel(for state: RawttyActivityAttributes.ContentState) -> String {
+        let clean = state.shortChipText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !clean.isEmpty {
+            return clean
+        }
+        switch state.headlineStatus.lowercased() {
+        case "blocked":
+            return state.blockedCount > 1 ? "\(state.blockedCount) wait" : "Action"
+        case "error":
+            return "Error"
+        case "working":
+            return state.workingCount > 1 ? "\(state.workingCount) live" : "Active"
+        case "done":
+            return state.unreadCount > 1 ? "\(state.unreadCount) done" : "Done"
+        default:
+            return "Pinned"
+        }
+    }
+
+    static func multiSessionSummary(_ state: RawttyActivityAttributes.ContentState) -> String? {
+        var parts: [String] = []
+        if state.blockedCount > 0 {
+            parts.append("\(state.blockedCount) waiting")
+        }
+        if state.workingCount > 0 {
+            parts.append("\(state.workingCount) running")
+        }
+        if state.blockedCount == 0 && state.workingCount == 0 && state.unreadCount > 1 {
+            parts.append("\(state.unreadCount) finished")
+        }
+        let totalActive = state.blockedCount + state.workingCount
+        if totalActive <= 1 && parts.count <= 1 && state.unreadCount <= 1 {
+            return nil
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func lockScreenSubtitle(_ state: RawttyActivityAttributes.ContentState) -> String {
+        if let summary = multiSessionSummary(state) {
+            return "\(state.hostName) · \(summary)"
+        }
+        return state.hostName
     }
 }

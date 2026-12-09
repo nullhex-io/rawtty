@@ -9,6 +9,7 @@ import ActivityKit
 public struct RawttyActivityAttributes: ActivityAttributes {
     public static let appGroupId = "group.io.nullhex.rawtty"
     public static let enabledDefaultsKey = "rawtty_live_activity_enabled"
+    public static let scopeDefaultsKey = "rawtty_live_activity_scope"
     public static let showDetailsDefaultsKey = "rawtty_live_activity_show_details"
 
     public struct ContentState: Codable, Hashable {
@@ -75,6 +76,30 @@ public struct RawttyActivityAttributes: ActivityAttributes {
 
     public static func setUserEnabled(_ enabled: Bool) {
         UserDefaults(suiteName: appGroupId)?.set(enabled, forKey: enabledDefaultsKey)
+    }
+
+    public static func scope() -> String {
+        guard let defaults = UserDefaults(suiteName: appGroupId),
+              let raw = defaults.string(forKey: scopeDefaultsKey) else {
+            return "needs_input"
+        }
+        switch raw {
+        case "needs_input", "alerts", "all", "pinned":
+            return raw
+        default:
+            return "needs_input"
+        }
+    }
+
+    public static func setScope(_ scope: String) {
+        let valid: String
+        switch scope {
+        case "needs_input", "alerts", "all", "pinned":
+            valid = scope
+        default:
+            valid = "needs_input"
+        }
+        UserDefaults(suiteName: appGroupId)?.set(valid, forKey: scopeDefaultsKey)
     }
 
     public static func isShowDetailsEnabled() -> Bool {

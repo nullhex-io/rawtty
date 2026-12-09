@@ -65,6 +65,9 @@ class FlutterTextInputAdapter
 
   bool _ctrlActive = false;
   TextEditingValue _currentValue = _baseValue;
+  Offset? _floatingCursorLastOffset;
+  double _floatingCursorAccumX = 0.0;
+  double _floatingCursorAccumY = 0.0;
 
   @override
   bool get ctrlActive => _ctrlActive;
@@ -377,7 +380,45 @@ class FlutterTextInputAdapter
   }
 
   @override
-  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+  void updateFloatingCursor(RawFloatingCursorPoint point) {
+    switch (point.state) {
+      case FloatingCursorDragState.Start:
+        _floatingCursorLastOffset = point.offset;
+        _floatingCursorAccumX = 0.0;
+        _floatingCursorAccumY = 0.0;
+      case FloatingCursorDragState.Update:
+        final offset = point.offset;
+        if (offset == null) return;
+        final prev = _floatingCursorLastOffset;
+        _floatingCursorLastOffset = offset;
+        if (prev == null) return;
+        _floatingCursorAccumX += offset.dx - prev.dx;
+        _floatingCursorAccumY += offset.dy - prev.dy;
+
+        const stepX = 12.0;
+        const stepY = 20.0;
+        while (_floatingCursorAccumX >= stepX) {
+          sendSpecialKey(TerminalSpecialKey.right);
+          _floatingCursorAccumX -= stepX;
+        }
+        while (_floatingCursorAccumX <= -stepX) {
+          sendSpecialKey(TerminalSpecialKey.left);
+          _floatingCursorAccumX += stepX;
+        }
+        while (_floatingCursorAccumY >= stepY) {
+          sendSpecialKey(TerminalSpecialKey.down);
+          _floatingCursorAccumY -= stepY;
+        }
+        while (_floatingCursorAccumY <= -stepY) {
+          sendSpecialKey(TerminalSpecialKey.up);
+          _floatingCursorAccumY += stepY;
+        }
+      case FloatingCursorDragState.End:
+        _floatingCursorLastOffset = null;
+        _floatingCursorAccumX = 0.0;
+        _floatingCursorAccumY = 0.0;
+    }
+  }
 
   @override
   void showAutocorrectionPromptRect(int start, int end) {}

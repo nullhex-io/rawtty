@@ -74,8 +74,7 @@ import UserNotifications
         self.handleUpdateLiveActivity(args: args, result: result)
       case "endLiveActivity":
         let args = call.arguments as? [String: Any] ?? [:]
-        let disabled = (args["disabled"] as? Bool) ?? false
-        self.handleEndLiveActivity(disabled: disabled, result: result)
+        self.handleEndLiveActivity(args: args, result: result)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -449,6 +448,8 @@ import UserNotifications
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       RawttyActivityAttributes.setUserEnabled(true)
+      let scope = (args["scope"] as? String) ?? "needs_input"
+      RawttyActivityAttributes.setScope(scope)
       let showDetails = (args["show_details"] as? Bool) ?? true
       RawttyActivityAttributes.setShowDetailsEnabled(showDetails)
       guard ActivityAuthorizationInfo().areActivitiesEnabled else {
@@ -514,9 +515,16 @@ import UserNotifications
     result(false)
   }
 
-  private func handleEndLiveActivity(disabled: Bool, result: @escaping FlutterResult) {
+  private func handleEndLiveActivity(args: [String: Any], result: @escaping FlutterResult) {
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
+      let disabled = (args["disabled"] as? Bool) ?? false
+      if let scope = args["scope"] as? String {
+        RawttyActivityAttributes.setScope(scope)
+      }
+      if let showDetails = args["show_details"] as? Bool {
+        RawttyActivityAttributes.setShowDetailsEnabled(showDetails)
+      }
       RawttyActivityAttributes.setUserEnabled(!disabled)
       let existing = Activity<RawttyActivityAttributes>.activities
       guard !existing.isEmpty else {

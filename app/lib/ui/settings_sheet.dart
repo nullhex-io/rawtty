@@ -332,7 +332,98 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           const SizedBox(height: 18),
 
-                          // 5. Cursor & Controls
+                          // 5. Live Notifications (Dynamic Island & Android Capsule)
+                          _SectionHeader(
+                            title: 'LIVE NOTIFICATIONS',
+                            theme: theme,
+                          ),
+                          const SizedBox(height: 8),
+                          _CardContainer(
+                            theme: theme,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _SwitchRow(
+                                  title: 'Live Activity (Island / Capsule)',
+                                  subtitle:
+                                      'Show live agent status in Dynamic Island & Android status chip',
+                                  value: prefs.liveActivityEnabled,
+                                  theme: theme,
+                                  onChanged: (v) => widget.store.updatePrefs(
+                                    (p) => p.copyWith(liveActivityEnabled: v),
+                                  ),
+                                ),
+                                if (prefs.liveActivityEnabled) ...[
+                                  Divider(height: 16, color: theme.borderColor),
+                                  Text(
+                                    'When to Show',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: theme.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: const [
+                                      ('needs_input', 'Needs Input'),
+                                      ('alerts', 'Input & Done'),
+                                      ('all', 'All Active'),
+                                      ('pinned', 'Pinned Only'),
+                                    ].map((opt) {
+                                      final selected =
+                                          prefs.liveActivityScope == opt.$1;
+                                      return _ChoicePill(
+                                        label: opt.$2,
+                                        selected: selected,
+                                        theme: theme,
+                                        onTap: () => widget.store.updatePrefs(
+                                          (p) => p.copyWith(
+                                            liveActivityScope: opt.$1,
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    switch (prefs.liveActivityScope) {
+                                      'needs_input' =>
+                                        'Only appears when an agent is blocked waiting for you or errored.',
+                                      'alerts' =>
+                                        'Appears when an agent needs input, errors, or finishes a turn.',
+                                      'pinned' =>
+                                        'Only tracks sessions you explicitly pinned.',
+                                      _ =>
+                                        'Stays live while any agent is running, waiting, unread, or pinned.',
+                                    },
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: theme.textMuted,
+                                    ),
+                                  ),
+                                  Divider(height: 16, color: theme.borderColor),
+                                  _SwitchRow(
+                                    title: 'Show Session Details on Lock Screen',
+                                    subtitle:
+                                        'Off hides host/session names and shows status counts only',
+                                    value: prefs.liveActivityShowDetails,
+                                    theme: theme,
+                                    onChanged: (v) => widget.store.updatePrefs(
+                                      (p) => p.copyWith(
+                                        liveActivityShowDetails: v,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+
+                          // 6. Cursor & Controls
                           _SectionHeader(title: 'TERMINAL & CONTROLS', theme: theme),
                           const SizedBox(height: 8),
                           _CardContainer(
@@ -428,63 +519,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     (p) => p.copyWith(hapticsEnabled: v),
                                   ),
                                 ),
-                                Divider(height: 12, color: theme.borderColor),
-                                _SwitchRow(
-                                  title: 'Live Activity (Island / Capsule)',
-                                  subtitle: 'Show live agent status in Dynamic Island & Android status chip',
-                                  value: prefs.liveActivityEnabled,
-                                  theme: theme,
-                                  onChanged: (v) => widget.store.updatePrefs(
-                                    (p) => p.copyWith(liveActivityEnabled: v),
-                                  ),
-                                ),
-                                if (prefs.liveActivityEnabled) ...[
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    'When to Show Live Activity',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: theme.textPrimary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: const [
-                                      ('all', 'All Active'),
-                                      ('alerts', 'Alerts Only'),
-                                      ('pinned', 'Pinned Only'),
-                                    ].map((opt) {
-                                      final selected =
-                                          prefs.liveActivityScope == opt.$1;
-                                      return _ChoicePill(
-                                        label: opt.$2,
-                                        selected: selected,
-                                        theme: theme,
-                                        onTap: () => widget.store.updatePrefs(
-                                          (p) => p.copyWith(
-                                            liveActivityScope: opt.$1,
-                                          ),
-                                        ),
-                                      );
-                                    }).toList(),
-                                  ),
-                                  Divider(height: 14, color: theme.borderColor),
-                                  _SwitchRow(
-                                    title: 'Show Session Details on Lock Screen',
-                                    subtitle:
-                                        'Off shows private status counts only',
-                                    value: prefs.liveActivityShowDetails,
-                                    theme: theme,
-                                    onChanged: (v) => widget.store.updatePrefs(
-                                      (p) => p.copyWith(
-                                        liveActivityShowDetails: v,
-                                      ),
-                                    ),
-                                  ),
-                                ],
                               ],
                             ),
                           ),

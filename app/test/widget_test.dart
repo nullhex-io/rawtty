@@ -99,6 +99,34 @@ void main() {
       adapter.sendPasteText('ok');
       expect(String.fromCharCodes(received.last), equals('ok'));
 
+      // iOS Spacebar floating-cursor trackpad drag emits arrow keys cleanly.
+      received.clear();
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(
+          offset: const Offset(100, 100),
+          state: FloatingCursorDragState.Start,
+        ),
+      );
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(
+          offset: const Offset(126, 100),
+          state: FloatingCursorDragState.Update,
+        ),
+      );
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(
+          offset: const Offset(112, 122),
+          state: FloatingCursorDragState.Update,
+        ),
+      );
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(state: FloatingCursorDragState.End),
+      );
+      expect(
+        received.map(String.fromCharCodes).toList(),
+        equals(['\x1b[C', '\x1b[C', '\x1b[D', '\x1b[B']),
+      );
+
       adapter.detach();
     },
   );
@@ -862,6 +890,32 @@ duplicate Telegram loop completely stopped.
         contains('Both gpt-4 and claude sonnet flagged the same two-space wrapped continuation line cleanly.'),
       );
       expect(regBlocks[1].text, contains('app/lib/a.dart\napp/lib/b.dart'));
+
+      // 4) Pipe tables with +/─ separators (including short 2-col dividers) stay intact,
+      //    while ordinary single-pipe shell commands stay normal prose (no false fencing).
+      final tableBlocks = ChatTranscriptParser.parse([
+        'Setting | Resolution | Notes',
+        '--------+------------+------',
+        'Current | 3456x1440  | Best',
+      ], terminalCols: 60);
+      expect(tableBlocks.length, equals(1));
+      expect(tableBlocks[0].text, contains('```\nSetting | Resolution | Notes'));
+      expect(tableBlocks[0].text, contains('Current | 3456x1440  | Best\n```'));
+
+      final shortTable = ChatTranscriptParser.parse([
+        'a | b',
+        '--|--',
+        '1 | 2',
+      ], terminalCols: 60);
+      expect(shortTable.length, equals(1));
+      expect(shortTable[0].text, contains('```\na | b'));
+
+      final shellPipeBlocks = ChatTranscriptParser.parse([
+        r'$ cat foo.log | grep error',
+        r'$ echo ok | wc -l',
+      ], terminalCols: 60);
+      expect(shellPipeBlocks.length, equals(1));
+      expect(shellPipeBlocks[0].text, isNot(contains('```')));
     },
   );
 
@@ -1026,6 +1080,36 @@ duplicate Telegram loop completely stopped.
       await tester.pumpAndSettle();
       expect(find.text('AI Provider Usage'), findsOneWidget);
       expect(find.text('Claude'), findsOneWidget);
+      Navigator.of(tester.element(find.text('AI Provider Usage'))).pop();
+      await tester.pumpAndSettle();
+
+      // Folded Duo cover posture (466x678pt, 68pt right strip) also removes duplicate Chat/Esc/Tab/Hold ^C.
+      tester.view.physicalSize = const Size(466, 678);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(466, 678),
+              viewPadding: EdgeInsets.only(right: 68, bottom: 20),
+            ),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Tabs'), findsOneWidget);
+      expect(find.text('Next !'), findsOneWidget);
+      expect(find.text('Last'), findsOneWidget);
+      expect(find.text('83%'), findsWidgets);
+      expect(find.text('New +'), findsOneWidget);
+      expect(find.text('Hold ^C'), findsNothing);
+      expect(find.text('A-'), findsNothing);
+      expect(find.text('A+'), findsNothing);
 
       controller.dispose();
       push.dispose();
@@ -1270,7 +1354,45 @@ duplicate Telegram loop completely stopped.
         createdMs: 1000,
       );
 
-      // Blocked beats working even with older statusMs, and chip shows both counts (<= 7 chars).
+      final tDone = _term(
+        address: 't4',
+        name: 'codex-done',
+        reported: true,
+        statusState: 'done',
+        statusMsg: 'Tests passed',
+        turn: 5,
+        seenTurn: 4,
+        statusMs: 6000,
+      );
+
+      // Default scope = 'needs_input': ignores working/done/pinned-idle and activates ONLY when blocked/error!
+      expect(const AppPreferences().liveActivityScope, equals('needs_input'));
+      final needsInputQuiet = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tWorking, tDone, tIdle],
+        pinnedIds: const {'t3'},
+      );
+      expect(needsInputQuiet.active, isFalse);
+
+      final needsInputBlocked = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tBlocked, tWorking, tDone],
+        pinnedIds: const {},
+      );
+      expect(needsInputBlocked.active, isTrue);
+      expect(needsInputBlocked.headlineTitle, equals('claude-auth'));
+      expect(needsInputBlocked.workingCount, equals(0));
+      expect(needsInputBlocked.unreadCount, equals(0));
+      expect(needsInputBlocked.blockedCount, equals(1));
+      expect(needsInputBlocked.shortChipText, equals('Action'));
+
+      // Scope = 'all': blocked beats working even with older statusMs, and preserves working count.
       final blockedSummary = LiveActivitySummary.fromHost(
         enabled: true,
         connectionState: 'connected',
@@ -1278,6 +1400,7 @@ duplicate Telegram loop completely stopped.
         hostName: 'dex',
         terminals: [tBlocked, tWorking, tIdle],
         pinnedIds: const {},
+        scope: 'all',
       );
       expect(blockedSummary.active, isTrue);
       expect(blockedSummary.headlineTitle, equals('claude-auth'));
@@ -1285,7 +1408,7 @@ duplicate Telegram loop completely stopped.
       expect(blockedSummary.targetTerminalId, equals('t1'));
       expect(blockedSummary.blockedCount, equals(1));
       expect(blockedSummary.workingCount, equals(1));
-      expect(blockedSummary.shortChipText, equals('1! 1▶'));
+      expect(blockedSummary.shortChipText, equals('Action'));
       expect(blockedSummary.shortChipText.length, lessThanOrEqualTo(7));
 
       // Disabled toggle always returns inactive.
@@ -1296,6 +1419,7 @@ duplicate Telegram loop completely stopped.
         hostName: 'dex',
         terminals: [tBlocked],
         pinnedIds: const {'t1'},
+        scope: 'all',
       );
       expect(disabledSummary.active, isFalse);
 
@@ -1307,10 +1431,11 @@ duplicate Telegram loop completely stopped.
         hostName: 'dex',
         terminals: [tIdle],
         pinnedIds: const {},
+        scope: 'all',
       );
       expect(idleSummary.active, isFalse);
 
-      // Pinned idle session keeps Live Activity active with PIN chip.
+      // Pinned idle session keeps Live Activity active under 'all' or 'pinned' with Pinned chip.
       final pinnedSummary = LiveActivitySummary.fromHost(
         enabled: true,
         connectionState: 'connected',
@@ -1318,10 +1443,11 @@ duplicate Telegram loop completely stopped.
         hostName: 'dex',
         terminals: [tIdle],
         pinnedIds: const {'t3'},
+        scope: 'all',
       );
       expect(pinnedSummary.active, isTrue);
       expect(pinnedSummary.targetTerminalId, equals('t3'));
-      expect(pinnedSummary.shortChipText, equals('PIN'));
+      expect(pinnedSummary.shortChipText, equals('Pinned'));
 
       // Scope = 'alerts' ignores working-only agents and activates on blocked/unread.
       final alertsWorking = LiveActivitySummary.fromHost(
@@ -1346,7 +1472,7 @@ duplicate Telegram loop completely stopped.
       );
       expect(alertsBlocked.active, isTrue);
       expect(alertsBlocked.workingCount, equals(0));
-      expect(alertsBlocked.shortChipText, equals('1!'));
+      expect(alertsBlocked.shortChipText, equals('Action'));
 
       // Scope = 'pinned' ignores unpinned blocked agents.
       final pinnedOnly = LiveActivitySummary.fromHost(
@@ -1383,9 +1509,13 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       const ch = MethodChannel('io.nullhex.rawtty/test_live_activity');
       final calls = <String>[];
+      final callArgs = <Map<Object?, Object?>>[];
       var updateShouldSucceed = false;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (call) async {
         calls.add(call.method);
+        if (call.arguments is Map) {
+          callArgs.add(Map<Object?, Object?>.from(call.arguments as Map));
+        }
         if (call.method == 'updateLiveActivity') return updateShouldSucceed;
         return true;
       });
@@ -1413,7 +1543,9 @@ duplicate Telegram loop completely stopped.
         headlineStatus: 'working',
         headlineDetail: 'Running tests',
         targetTerminalId: 't1',
-        shortChipText: '1▶',
+        shortChipText: 'Active',
+        scope: 'all',
+        showDetails: false,
       );
 
       // Failed native start (returns false) must NOT be cached -> next sync retries cleanly.
@@ -1425,6 +1557,91 @@ duplicate Telegram loop completely stopped.
       // Now cached -> identical sync is deduplicated.
       await svc.sync(active);
       expect(calls.length, equals(3));
+
+      // Calling end() without scope/showDetails omits them so disconnect never overwrites privacy/scope prefs.
+      await svc.end();
+      expect(calls.last, equals('endLiveActivity'));
+      expect(callArgs.last.containsKey('scope'), isFalse);
+      expect(callArgs.last.containsKey('show_details'), isFalse);
+    },
+  );
+
+  test(
+    'TerminalViewModel bumps rowVersions only for dirty rows and advances monotonically on reset',
+    () {
+      final vm = TerminalViewModel();
+      const cursor = CursorSnapshot(x: 0, y: 0, visible: true, style: 1);
+      const runA = TerminalRun(
+        startCol: 0,
+        colSpan: 5,
+        text: 'hello',
+        fgArgb: 0xFFE6EAF0,
+        bgArgb: 0xFF0C0E12,
+        flags: 0,
+        isWide: false,
+      );
+
+      vm.applySnapshot(
+        const TerminalSnapshot(
+          cols: 80,
+          rows: 4,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: cursor,
+          dirtyRows: [DirtyRow(y: 0, runs: [runA])],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+      final vAfterFull = List<int>.from(vm.rowVersions);
+      expect(vAfterFull, equals([1, 1, 1, 1]));
+
+      // Single dirty row update touches ONLY row 2; clean rows keep their previous versions.
+      vm.applySnapshot(
+        const TerminalSnapshot(
+          cols: 80,
+          rows: 4,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: cursor,
+          dirtyRows: [DirtyRow(y: 2, runs: [runA])],
+          fullRedraw: false,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+      expect(vm.rowVersions, equals([1, 1, 2, 1]));
+      final contentVerBeforeCursor = vm.contentVersion;
+
+      // Cursor-only blink (empty dirtyRows) bumps paintVersion but NOT contentVersion!
+      vm.applySnapshot(
+        const TerminalSnapshot(
+          cols: 80,
+          rows: 4,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: CursorSnapshot(x: 1, y: 2, visible: false, style: 1),
+          dirtyRows: [],
+          fullRedraw: false,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+      expect(vm.contentVersion, equals(contentVerBeforeCursor));
+      expect(vm.rowVersions, equals([1, 1, 2, 1]));
+
+      // Reset advances versions monotonically so persistent row caches never reuse stale rows.
+      vm.reset();
+      expect(vm.rowVersions, equals([4, 4, 4, 4]));
+      expect(vm.contentVersion, greaterThan(contentVerBeforeCursor));
+      vm.dispose();
     },
   );
 }

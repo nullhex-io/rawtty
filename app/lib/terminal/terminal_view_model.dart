@@ -19,6 +19,7 @@ class TerminalViewModel extends ChangeNotifier {
     24,
     (_) => const [],
   );
+  List<int> rowVersions = List<int>.filled(24, 0);
 
   String connectionState = 'connecting';
   String connectionRoute = '';
@@ -29,16 +30,20 @@ class TerminalViewModel extends ChangeNotifier {
   bool bracketedPaste = false;
   bool appCursorKeys = false;
   int paintVersion = 0;
+  int contentVersion = 0;
 
   void reset() {
+    final nextVer = paintVersion + 1;
     gridRows = List<List<TerminalRun>>.generate(rows, (_) => const []);
+    rowVersions = List<int>.filled(rows, nextVer);
     cursor = const CursorSnapshot(x: 0, y: 0, visible: true, style: 1);
     title = '';
     programStatus = null;
     altScreen = false;
     bracketedPaste = false;
     appCursorKeys = false;
-    paintVersion++;
+    paintVersion = nextVer;
+    contentVersion++;
     notifyListeners();
   }
 
@@ -80,17 +85,26 @@ class TerminalViewModel extends ChangeNotifier {
     bracketedPaste = snap.bracketedPaste;
     appCursorKeys = snap.appCursorKeys;
 
-    if (resized || snap.fullRedraw || gridRows.length != rows) {
+    final gridReplaced = resized || snap.fullRedraw || gridRows.length != rows;
+    if (gridReplaced) {
       gridRows = List<List<TerminalRun>>.generate(rows, (_) => const []);
+      rowVersions = List<int>.filled(rows, paintVersion + 1);
     }
 
+    final nextVer = paintVersion + 1;
+    var anyRowChanged = gridReplaced;
     for (final dirtyRow in snap.dirtyRows) {
       if (dirtyRow.y >= 0 && dirtyRow.y < gridRows.length) {
         gridRows[dirtyRow.y] = dirtyRow.runs;
+        rowVersions[dirtyRow.y] = nextVer;
+        anyRowChanged = true;
       }
     }
 
-    paintVersion++;
+    paintVersion = nextVer;
+    if (anyRowChanged) {
+      contentVersion++;
+    }
     notifyListeners();
   }
 }

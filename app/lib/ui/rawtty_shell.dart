@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 
 import '../core/deep_link_router.dart';
 import '../pairing/manual_host_sheet.dart';
@@ -398,7 +397,6 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                   attentionCount: widget.controller.totalAttentionCount,
                   otherAttentionCount: widget.controller.otherAttentionCount,
                   isTabsActive: traits.isWideSplit ? !_sidebarCollapsed : _drawerOpen,
-                  isChatMode: widget.store.prefs.viewMode == SessionViewMode.chat,
                   hasNextTarget:
                       widget.controller.resolveNextTargetTerminalId() != null,
                   hasPreviousTarget:
@@ -419,21 +417,6 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                   onOpenUsage: () => unawaited(
                     showUsageDetailsSheet(context, widget.store, widget.controller),
                   ),
-                  onToggleViewMode: () {
-                    final next =
-                        widget.store.prefs.viewMode == SessionViewMode.chat
-                            ? SessionViewMode.vt
-                            : SessionViewMode.chat;
-                    widget.store.updatePrefs((p) => p.copyWith(viewMode: next));
-                  },
-                  onSendEsc: () => widget.controller.sendRawBytes(const [0x1b]),
-                  onSendTab: () => widget.controller.sendRawBytes(const [0x09]),
-                  onLongPressInterrupt: () {
-                    if (widget.store.prefs.hapticsEnabled) {
-                      HapticFeedback.mediumImpact();
-                    }
-                    unawaited(widget.controller.interruptActiveTerminal());
-                  },
                 ),
               ),
           ],
@@ -459,7 +442,6 @@ class _DuoQuickRail extends StatelessWidget {
     required this.attentionCount,
     required this.otherAttentionCount,
     required this.isTabsActive,
-    required this.isChatMode,
     required this.hasNextTarget,
     required this.hasPreviousTarget,
     required this.peakUsagePercent,
@@ -468,10 +450,6 @@ class _DuoQuickRail extends StatelessWidget {
     required this.onJumpPrevious,
     required this.onNewSession,
     required this.onOpenUsage,
-    required this.onToggleViewMode,
-    required this.onSendEsc,
-    required this.onSendTab,
-    required this.onLongPressInterrupt,
   });
 
   final RawttyThemePreset theme;
@@ -482,7 +460,6 @@ class _DuoQuickRail extends StatelessWidget {
   final int attentionCount;
   final int otherAttentionCount;
   final bool isTabsActive;
-  final bool isChatMode;
   final bool hasNextTarget;
   final bool hasPreviousTarget;
   final int? peakUsagePercent;
@@ -491,144 +468,68 @@ class _DuoQuickRail extends StatelessWidget {
   final VoidCallback onJumpPrevious;
   final VoidCallback onNewSession;
   final VoidCallback onOpenUsage;
-  final VoidCallback onToggleViewMode;
-  final VoidCallback onSendEsc;
-  final VoidCallback onSendTab;
-  final VoidCallback onLongPressInterrupt;
 
   @override
   Widget build(BuildContext context) {
     final isHorizontal = axis == DuoRailAxis.horizontalTop;
-    final items = <Widget>[];
-
-    if (isWideSplit) {
-      // Unfolded Duo (horizontal right rail & vertical top rail): zero duplication with
-      // SessionPane header/keybar — dedicated session & workspace shortcuts!
-      items.add(
+    // Unified zero-duplicate workspace shortcuts across folded cover & unfolded Duo postures:
+    // VT/Chat lives in the top bar; Esc/Tab/Enter/Arrows/^C live in the keybar & nav pad.
+    final items = <Widget>[
+      _DuoRailButton(
+        theme: theme,
+        icon: isWideSplit
+            ? (isTabsActive
+                ? Icons.keyboard_double_arrow_left
+                : Icons.view_sidebar_outlined)
+            : Icons.layers_outlined,
+        label: isWideSplit ? (isTabsActive ? 'Hide' : 'List') : 'Tabs',
+        active: isTabsActive,
+        badgeCount: maxSlots == 1 ? attentionCount : 0,
+        compactHorizontal: isHorizontal,
+        onTap: onToggleSessions,
+      ),
+      if (maxSlots >= 2)
         _DuoRailButton(
           theme: theme,
-          icon: isTabsActive
-              ? Icons.keyboard_double_arrow_left
-              : Icons.view_sidebar_outlined,
-          label: isTabsActive ? 'Hide' : 'List',
-          active: isTabsActive,
-          badgeCount: maxSlots == 1 ? attentionCount : 0,
+          icon: otherAttentionCount > 0 ? Icons.bolt : Icons.skip_next_rounded,
+          label: otherAttentionCount > 0 ? 'Next !' : 'Next',
+          badgeCount: otherAttentionCount,
+          accentTint: otherAttentionCount > 0 ? const Color(0xFFF59E0B) : null,
+          enabled: hasNextTarget,
           compactHorizontal: isHorizontal,
-          onTap: onToggleSessions,
+          onTap: hasNextTarget ? onJumpNext : null,
         ),
-      );
-      if (maxSlots >= 2) {
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: otherAttentionCount > 0 ? Icons.bolt : Icons.skip_next_rounded,
-            label: otherAttentionCount > 0 ? 'Next !' : 'Next',
-            badgeCount: otherAttentionCount,
-            accentTint: otherAttentionCount > 0 ? const Color(0xFFF59E0B) : null,
-            enabled: hasNextTarget,
-            compactHorizontal: isHorizontal,
-            onTap: hasNextTarget ? onJumpNext : null,
-          ),
-        );
-      }
-      if (maxSlots >= 3) {
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: Icons.swap_horiz,
-            label: 'Last',
-            enabled: hasPreviousTarget,
-            compactHorizontal: isHorizontal,
-            onTap: hasPreviousTarget ? onJumpPrevious : null,
-          ),
-        );
-      }
-      if (maxSlots >= 4) {
-        final peak = peakUsagePercent;
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: Icons.speed,
-            label: peak != null ? '$peak%' : 'Usage',
-            accentTint: peak != null ? usageMeterColor(peak) : null,
-            enabled: isConnected || peak != null,
-            compactHorizontal: isHorizontal,
-            onTap: (isConnected || peak != null) ? onOpenUsage : null,
-          ),
-        );
-      }
-      if (maxSlots >= 5) {
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: Icons.add_box_outlined,
-            label: 'New +',
-            enabled: isConnected,
-            compactHorizontal: isHorizontal,
-            onTap: isConnected ? onNewSession : null,
-          ),
-        );
-      }
-    } else {
-      // Folded cover screen: compact one-handed drawer + quick terminal keys.
-      items.add(
+      if (maxSlots >= 3)
         _DuoRailButton(
           theme: theme,
-          icon: Icons.layers_outlined,
-          label: 'Tabs',
-          active: isTabsActive,
-          badgeCount: attentionCount,
+          icon: Icons.swap_horiz,
+          label: 'Last',
+          enabled: hasPreviousTarget,
           compactHorizontal: isHorizontal,
-          onTap: onToggleSessions,
+          onTap: hasPreviousTarget ? onJumpPrevious : null,
         ),
-      );
-      if (maxSlots >= 2) {
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: isChatMode ? Icons.terminal : Icons.chat_bubble_outline,
-            label: isChatMode ? 'VT' : 'Chat',
-            active: isChatMode,
-            compactHorizontal: isHorizontal,
-            onTap: onToggleViewMode,
-          ),
-        );
-      }
-      if (maxSlots >= 3) {
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: Icons.keyboard_return,
-            label: 'Esc',
-            compactHorizontal: isHorizontal,
-            onTap: onSendEsc,
-          ),
-        );
-      }
-      if (maxSlots >= 5) {
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: Icons.keyboard_tab,
-            label: 'Tab',
-            compactHorizontal: isHorizontal,
-            onTap: onSendTab,
-          ),
-        );
-      }
-      if (maxSlots >= 4) {
-        items.add(
-          _DuoRailButton(
-            theme: theme,
-            icon: Icons.stop_circle_outlined,
-            label: 'Hold ^C',
-            danger: true,
-            compactHorizontal: isHorizontal,
-            onLongPress: onLongPressInterrupt,
-          ),
-        );
-      }
-    }
+      if (maxSlots >= 4)
+        _DuoRailButton(
+          theme: theme,
+          icon: Icons.speed,
+          label: peakUsagePercent != null ? '$peakUsagePercent%' : 'Usage',
+          accentTint: peakUsagePercent != null
+              ? usageMeterColor(peakUsagePercent!)
+              : null,
+          enabled: isConnected || peakUsagePercent != null,
+          compactHorizontal: isHorizontal,
+          onTap: (isConnected || peakUsagePercent != null) ? onOpenUsage : null,
+        ),
+      if (maxSlots >= 5)
+        _DuoRailButton(
+          theme: theme,
+          icon: Icons.add_box_outlined,
+          label: 'New +',
+          enabled: isConnected,
+          compactHorizontal: isHorizontal,
+          onTap: isConnected ? onNewSession : null,
+        ),
+    ];
 
     return Focus(
       canRequestFocus: false,
@@ -669,12 +570,10 @@ class _DuoRailButton extends StatelessWidget {
     required this.label,
     this.badgeCount = 0,
     this.active = false,
-    this.danger = false,
     this.enabled = true,
     this.accentTint,
     this.compactHorizontal = false,
     this.onTap,
-    this.onLongPress,
   });
 
   final RawttyThemePreset theme;
@@ -682,36 +581,26 @@ class _DuoRailButton extends StatelessWidget {
   final String label;
   final int badgeCount;
   final bool active;
-  final bool danger;
   final bool enabled;
   final Color? accentTint;
   final bool compactHorizontal;
   final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final tint = accentTint;
-    final bg = danger
-        ? const Color(0xFF3F1519)
-        : tint != null
-            ? tint.withValues(alpha: 0.16)
-            : active
-                ? theme.accentColor.withValues(alpha: 0.22)
-                : theme.surfaceBg;
-    final border = danger
-        ? const Color(0xFF991B1B)
-        : tint != null
-            ? tint.withValues(alpha: 0.65)
-            : active
-                ? theme.accentColor
-                : theme.borderColor;
-    final iconColor = danger
-        ? const Color(0xFFFCA5A5)
-        : tint ?? (active ? theme.accentColor : theme.textPrimary);
-    final labelColor = danger
-        ? const Color(0xFFFCA5A5)
-        : tint ?? (active ? theme.accentColor : theme.textMuted);
+    final bg = tint != null
+        ? tint.withValues(alpha: 0.16)
+        : active
+            ? theme.accentColor.withValues(alpha: 0.22)
+            : theme.surfaceBg;
+    final border = tint != null
+        ? tint.withValues(alpha: 0.65)
+        : active
+            ? theme.accentColor
+            : theme.borderColor;
+    final iconColor = tint ?? (active ? theme.accentColor : theme.textPrimary);
+    final labelColor = tint ?? (active ? theme.accentColor : theme.textMuted);
 
     return Focus(
       canRequestFocus: false,
@@ -721,7 +610,6 @@ class _DuoRailButton extends StatelessWidget {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: enabled ? onTap : null,
-          onLongPress: enabled ? onLongPress : null,
           child: Container(
             width: compactHorizontal ? 68 : 64,
             height: compactHorizontal ? 46 : 44,
