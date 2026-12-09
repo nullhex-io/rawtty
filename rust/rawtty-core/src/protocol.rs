@@ -581,6 +581,18 @@ impl AttachInputGate {
     pub fn current_conn_epoch(&self) -> u64 {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).conn_epoch
     }
+
+    /// Returns `(conn_epoch, attach_gen, terminal_address)` only when an attach is active and ready.
+    pub fn snapshot_ready(&self) -> Option<(u64, u64, String)> {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if s.ready && s.conn_epoch != 0 {
+            s.terminal_address
+                .as_ref()
+                .map(|tid| (s.conn_epoch, s.attach_gen, tid.clone()))
+        } else {
+            None
+        }
+    }
 }
 
 /// Hard safety invariant: atomic connection-epoch gate shared between `send_input`

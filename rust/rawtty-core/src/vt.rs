@@ -176,6 +176,8 @@ pub struct VtEngine {
     // Raw pointer from Box::into_raw avoids Rust Stacked Borrows aliasing UB with
     // the raw `userdata` pointer stored inside Ghostty. Reclaimed in Drop.
     cb_state: *mut CallbackState,
+    cols: u16,
+    rows: u16,
     cached_title: String,
     last_modes: (bool, bool, bool),
     utf8_buf: Vec<u8>,
@@ -281,6 +283,8 @@ impl VtEngine {
             row_iter,
             row_cells,
             cb_state,
+            cols,
+            rows,
             cached_title: String::new(),
             last_modes: (false, false, false),
             utf8_buf: vec![0u8; 64],
@@ -337,7 +341,64 @@ impl VtEngine {
         if rc != GHOSTTY_SUCCESS {
             return Err(format!("ghostty_terminal_resize failed ({rc})"));
         }
+        self.cols = cols.max(1);
+        self.rows = rows.max(1);
         Ok(())
+    }
+
+    /// Encodes remote scroll input when the running TUI (e.g. Claude Code, tmux, vim, less)
+    /// owns its own viewport via mouse tracking (`?1000h`/`?1002h`/`?1003h` + `?1006h`)
+    /// or the alternate screen buffer (`?1049h`). Returns `None` on normal primary-screen
+    /// shells so the caller scrolls local libghostty-vt scrollback instead.
+    pub fn encode_scroll_bytes(&self, delta_lines: i32) -> Option<Vec<u8>> {
+        if delta_lines == 0 {
+            return None;
+        }
+        let mouse_tracking = self.query_mode(GHOSTTY_MODE_MOUSE_EVENT_NORMAL)
+            || self.query_mode(GHOSTTY_MODE_MOUSE_EVENT_BUTTON)
+            || self.query_mode(GHOSTTY_MODE_MOUSE_EVENT_ANY);
+
+        let scroll_up = delta_lines < 0;
+
+        if mouse_tracking {
+            let count = delta_lines.unsigned_abs().clamp(1, 20) as usize;
+            let cx = (self.cols / 2).max(1);
+            let cy = (self.rows / 2).max(1);
+            let btn: u8 = if scroll_up { 64 } else { 65 };
+            let mut out = Vec::with_capacity(count * 14);
+            if self.query_mode(GHOSTTY_MODE_MOUSE_FORMAT_SGR) {
+                let seq = format!("\x1b[<{btn};{cx};{cy}M");
+                for _ in 0..count {
+                    out.extend_from_slice(seq.as_bytes());
+                }
+            } else {
+                let x_enc = (32u16 + cx.min(223)) as u8;
+                let y_enc = (32u16 + cy.min(223)) as u8;
+                let seq = [0x1b, b'[', b'M', 32 + btn, x_enc, y_enc];
+                for _ in 0..count {
+                    out.extend_from_slice(&seq);
+                }
+            }
+            return Some(out);
+        }
+
+        if self.is_alt_screen() {
+            let count = delta_lines.unsigned_abs().clamp(1, 10) as usize;
+            let app_cursor = self.query_mode(GHOSTTY_MODE_CURSOR_KEYS);
+            let key: &[u8] = match (scroll_up, app_cursor) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1b[A",
+                (false, true) => b"\x1bOB",
+                (false, false) => b"\x1b[B",
+            };
+            let mut out = Vec::with_capacity(count * 3);
+            for _ in 0..count {
+                out.extend_from_slice(key);
+            }
+            return Some(out);
+        }
+
+        None
     }
 
     pub fn scroll_viewport(&mut self, delta: isize) {

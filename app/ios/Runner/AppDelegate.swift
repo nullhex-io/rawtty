@@ -184,6 +184,20 @@ import UserNotifications
       readClipboardImage(result: result)
     case "pickImage":
       presentNativePhotoPicker(result: result)
+    case "openExternalUrl":
+      guard let raw = args?["url"] as? String,
+            let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+            let scheme = url.scheme?.lowercased(),
+            (scheme == "http" || scheme == "https"),
+            url.host != nil else {
+        result(false)
+        return
+      }
+      DispatchQueue.main.async {
+        UIApplication.shared.open(url, options: [:]) { opened in
+          result(opened)
+        }
+      }
     default:
       result(FlutterMethodNotImplemented)
     }

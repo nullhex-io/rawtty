@@ -21,6 +21,8 @@ abstract class TerminalInputAdapter {
 
   void showKeyboard();
   void hideKeyboard();
+  void setAutocorrect(bool enabled);
+  void resetInputState();
   void toggleStickyCtrl();
   void sendRawBytes(List<int> bytes);
   void sendPasteText(String text);
@@ -46,15 +48,25 @@ enum TerminalSpecialKey {
   deleteKey,
 }
 
-/// Flutter `TextInputClient` implementation using a zero-width sentinel (`\u200B`)
-/// so pressing Backspace on an empty buffer reliably produces a DEL (`0x7f`) byte.
+/// Flutter `TextInputClient` implementation using a centered zero-width sentinel buffer
+/// (`\u200B` × 32, caret at offset 16) so:
+/// - Pressing Backspace on an empty buffer reliably produces DEL (`0x7f`)
+/// - Android Spacebar trackpad swipes (Gboard/Honor/SwiftKey `setSelection`) emit Left/Right arrows
+/// - iOS Spacebar floating-cursor trackpad drags receive a non-zero virtual editable box & caret rect
 class FlutterTextInputAdapter
     with TextInputClient
     implements TerminalInputAdapter {
   static const String _sentinel = '\u200B';
+  static const int _sentinelHalf = 16;
+  static const int _sentinelLen = _sentinelHalf * 2;
+  static const String _sentinelBuf =
+      '\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B'
+      '\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B'
+      '\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B'
+      '\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B';
   static const TextEditingValue _baseValue = TextEditingValue(
-    text: _sentinel,
-    selection: TextSelection.collapsed(offset: 1),
+    text: _sentinelBuf,
+    selection: TextSelection.collapsed(offset: _sentinelHalf),
   );
 
   TextInputConnection? _connection;
@@ -64,7 +76,11 @@ class FlutterTextInputAdapter
   bool Function() _isAppCursorKeys = () => false;
 
   bool _ctrlActive = false;
+  bool _autocorrect = false;
   TextEditingValue _currentValue = _baseValue;
+  String _committedWord = '';
+  int _lastSelectionOffset = _sentinelHalf;
+  bool _floatingCursorActive = false;
   Offset? _floatingCursorLastOffset;
   double _floatingCursorAccumX = 0.0;
   double _floatingCursorAccumY = 0.0;
@@ -88,26 +104,61 @@ class FlutterTextInputAdapter
     _isAppCursorKeys = isAppCursorKeys;
   }
 
+  TextInputConfiguration _buildConfig() => TextInputConfiguration(
+        inputType: TextInputType.text,
+        obscureText: false,
+        autocorrect: _autocorrect,
+        enableSuggestions: _autocorrect,
+        // Never allow Android keyboards to record terminal passwords or secrets into personal dictionaries.
+        enableIMEPersonalizedLearning: false,
+        smartDashesType: SmartDashesType.disabled,
+        smartQuotesType: SmartQuotesType.disabled,
+        inputAction: TextInputAction.newline,
+        keyboardAppearance: Brightness.dark,
+      );
+
+  void _syncEditableGeometry() {
+    final conn = _connection;
+    if (conn == null || !conn.attached) return;
+    // Provide a virtual editable rect & centered caret rect so iOS UIKit always enables
+    // Spacebar floating-cursor trackpad drags in all 4 directions without clamping to (0, 0).
+    conn.setEditableSizeAndTransform(
+      const Size(1000, 1000),
+      Matrix4.identity(),
+    );
+    const caret = Rect.fromLTWH(500, 500, 2, 20);
+    conn.setCaretRect(caret);
+    conn.setComposingRect(caret);
+  }
+
+  @override
+  void setAutocorrect(bool enabled) {
+    if (_autocorrect == enabled) return;
+    _autocorrect = enabled;
+    _committedWord = '';
+    if (isAttached) {
+      _connection!.updateConfig(_buildConfig());
+      _syncEditableGeometry();
+      _resetSentinel();
+    }
+  }
+
+  @override
+  void resetInputState() {
+    _floatingCursorActive = false;
+    _resetSentinel();
+  }
+
   @override
   void showKeyboard() {
     if (!isAttached) {
-      _connection = TextInput.attach(
-        this,
-        const TextInputConfiguration(
-          inputType: TextInputType.text,
-          obscureText: false,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          smartDashesType: SmartDashesType.disabled,
-          smartQuotesType: SmartQuotesType.disabled,
-          inputAction: TextInputAction.newline,
-          keyboardAppearance: Brightness.dark,
-        ),
-      );
+      _connection = TextInput.attach(this, _buildConfig());
       _currentValue = _baseValue;
+      _committedWord = '';
+      _lastSelectionOffset = _sentinelHalf;
       _connection!.setEditingState(_baseValue);
     }
+    _syncEditableGeometry();
     _connection!.show();
     _onStateChanged?.call();
   }
@@ -115,6 +166,8 @@ class FlutterTextInputAdapter
   @override
   void hideKeyboard() {
     _flushComposingIfAny();
+    _floatingCursorActive = false;
+    _lastSelectionOffset = _sentinelHalf;
     _connection?.close();
     _connection = null;
     _onStateChanged?.call();
@@ -124,15 +177,22 @@ class FlutterTextInputAdapter
     final v = _currentValue;
     if (v.composing.isValid && !v.composing.isCollapsed) {
       final cleaned = v.text.replaceAll(_sentinel, '');
-      if (cleaned.isNotEmpty) {
+      if (_autocorrect) {
+        _emitWordDiff(_committedWord, cleaned);
+      } else if (cleaned.isNotEmpty) {
         sendRawBytes(encodeTypedText(cleaned));
       }
+      _resetSentinel();
+    } else if (_autocorrect && _committedWord.isNotEmpty) {
       _resetSentinel();
     }
   }
 
   @override
   void toggleStickyCtrl() {
+    if (_autocorrect && _committedWord.isNotEmpty) {
+      _resetSentinel();
+    }
     _ctrlActive = !_ctrlActive;
     _onStateChanged?.call();
   }
@@ -146,6 +206,10 @@ class FlutterTextInputAdapter
   @override
   void sendPasteText(String text) {
     if (text.isEmpty) return;
+    _flushComposingIfAny();
+    if (_autocorrect && (_committedWord.isNotEmpty || _currentValue != _baseValue)) {
+      _resetSentinel();
+    }
     // Strip bracketed-paste markers to prevent paste-escape command injection.
     final sanitized = text
         .replaceAll('\x1b[201~', '')
@@ -166,6 +230,9 @@ class FlutterTextInputAdapter
   @override
   void sendSpecialKey(TerminalSpecialKey key) {
     _flushComposingIfAny();
+    if (_autocorrect && (_committedWord.isNotEmpty || _currentValue != _baseValue)) {
+      _resetSentinel();
+    }
     if (_ctrlActive) {
       _ctrlActive = false;
       _onStateChanged?.call();
@@ -320,6 +387,8 @@ class FlutterTextInputAdapter
 
   @override
   void detach() {
+    _floatingCursorActive = false;
+    _lastSelectionOffset = _sentinelHalf;
     _connection?.close();
     _connection = null;
     _onBytes = null;
@@ -334,39 +403,205 @@ class FlutterTextInputAdapter
   @override
   AutofillScope? get currentAutofillScope => null;
 
+  /// Diffs `prev` -> `next` by Unicode scalar prefix and emits minimal backspaces + replacement bytes.
+  /// Enables instant character echo alongside live iOS/Android autocorrect replacements in Raw VT!
+  void _emitWordDiff(String prev, String next) {
+    if (prev == next) return;
+    final prevRunes = prev.runes.toList(growable: false);
+    final nextRunes = next.runes.toList(growable: false);
+    var lcp = 0;
+    while (lcp < prevRunes.length &&
+        lcp < nextRunes.length &&
+        prevRunes[lcp] == nextRunes[lcp]) {
+      lcp++;
+    }
+    final backspaces = prevRunes.length - lcp;
+    final out = <int>[];
+    for (var i = 0; i < backspaces; i++) {
+      out.add(0x7f);
+    }
+    if (lcp < nextRunes.length) {
+      final suffix = String.fromCharCodes(nextRunes.sublist(lcp));
+      out.addAll(encodeTypedText(suffix));
+    }
+    if (out.isNotEmpty) {
+      sendRawBytes(out);
+    }
+  }
+
+  void _sendArrowKeyRaw(TerminalSpecialKey key) {
+    final appCursor = _isAppCursorKeys();
+    final List<int> bytes = switch (key) {
+      TerminalSpecialKey.up => utf8.encode(appCursor ? '\x1bOA' : '\x1b[A'),
+      TerminalSpecialKey.down => utf8.encode(appCursor ? '\x1bOB' : '\x1b[B'),
+      TerminalSpecialKey.right => utf8.encode(appCursor ? '\x1bOC' : '\x1b[C'),
+      TerminalSpecialKey.left => utf8.encode(appCursor ? '\x1bOD' : '\x1b[D'),
+      _ => const <int>[],
+    };
+    if (bytes.isNotEmpty) {
+      sendRawBytes(bytes);
+    }
+  }
+
+  void _emitSelectionCursorDelta(int nextOffset, {required bool recenterAtEdge}) {
+    final delta = nextOffset - _lastSelectionOffset;
+    _lastSelectionOffset = nextOffset;
+    if (_floatingCursorActive || delta == 0) return;
+    final key = delta < 0 ? TerminalSpecialKey.left : TerminalSpecialKey.right;
+    final steps = delta.abs().clamp(1, 32);
+    for (var i = 0; i < steps; i++) {
+      _sendArrowKeyRaw(key);
+    }
+    if (recenterAtEdge && (nextOffset <= 2 || nextOffset >= _sentinelLen - 2)) {
+      _resetSentinel();
+    }
+  }
+
   @override
   void updateEditingValue(TextEditingValue value) {
     _currentValue = value;
-    // Wait until IME composition (e.g., Gboard glide or CJK preedit) finishes committing.
-    if (value.composing.isValid && !value.composing.isCollapsed) {
-      return;
-    }
-
     final text = value.text;
-    if (text.isEmpty) {
-      // Sentinel was deleted -> user pressed Backspace on an empty buffer!
-      sendSpecialKey(TerminalSpecialKey.backspace);
-      _resetSentinel();
-      return;
-    }
-
     final cleaned = text.replaceAll(_sentinel, '');
-    if (cleaned.isNotEmpty) {
+
+    if (!_autocorrect) {
+      // Wait until IME composition (e.g., Gboard glide or CJK preedit) finishes committing.
+      if (value.composing.isValid && !value.composing.isCollapsed) {
+        return;
+      }
+      if (cleaned.isEmpty) {
+        if (text == _sentinelBuf) {
+          // Pure selection movement across centered sentinel buffer (Android Spacebar swipe).
+          if (value.selection.isValid && value.selection.isCollapsed) {
+            _emitSelectionCursorDelta(
+              value.selection.baseOffset.clamp(0, _sentinelLen),
+              recenterAtEdge: true,
+            );
+          }
+          return;
+        }
+        if (text.isEmpty || text.length < _sentinelLen) {
+          final isForwardDelete = text.isNotEmpty &&
+              value.selection.isValid &&
+              value.selection.isCollapsed &&
+              value.selection.baseOffset >= _lastSelectionOffset;
+          final deleted = text.isEmpty
+              ? 1
+              : (_sentinelLen - text.length).clamp(1, 32);
+          for (var i = 0; i < deleted; i++) {
+            sendSpecialKey(
+              isForwardDelete
+                  ? TerminalSpecialKey.deleteKey
+                  : TerminalSpecialKey.backspace,
+            );
+          }
+          _resetSentinel();
+          return;
+        }
+        _resetSentinel();
+        return;
+      }
+
       if (cleaned.length > 1 && cleaned.contains('\n')) {
-        // Multi-line paste through soft keyboard / clipboard suggestion bar.
+        _committedWord = '';
+        _currentValue = _baseValue;
         sendPasteText(cleaned);
       } else {
         sendRawBytes(encodeTypedText(cleaned));
       }
       _resetSentinel();
-    } else if (text != _sentinel) {
+      return;
+    }
+
+    // Autocorrect mode: keep the active word buffered (inside centered sentinel) so iOS/Android
+    // predictive bar & autocorrect can revise it cleanly, while still echoing every char live.
+    if (cleaned.isEmpty) {
+      if (text == _sentinelBuf && _committedWord.isEmpty) {
+        if (value.selection.isValid && value.selection.isCollapsed) {
+          _emitSelectionCursorDelta(
+            value.selection.baseOffset.clamp(0, _sentinelLen),
+            recenterAtEdge: true,
+          );
+        }
+        return;
+      }
+      if (_committedWord.isNotEmpty) {
+        _emitWordDiff(_committedWord, '');
+      } else if (text.isEmpty || text.length < _sentinelLen) {
+        final isForwardDelete = text.isNotEmpty &&
+            value.selection.isValid &&
+            value.selection.isCollapsed &&
+            value.selection.baseOffset >= _lastSelectionOffset;
+        final deleted = text.isEmpty
+            ? 1
+            : (_sentinelLen - text.length).clamp(1, 32);
+        for (var i = 0; i < deleted; i++) {
+          sendSpecialKey(
+            isForwardDelete
+                ? TerminalSpecialKey.deleteKey
+                : TerminalSpecialKey.backspace,
+          );
+        }
+      }
+      _resetSentinel();
+      return;
+    }
+
+    final isComposing = value.composing.isValid && !value.composing.isCollapsed;
+    if (!isComposing &&
+        cleaned == _committedWord &&
+        value.selection.isValid &&
+        value.selection.isCollapsed &&
+        value.selection.baseOffset != _lastSelectionOffset) {
+      _emitSelectionCursorDelta(value.selection.baseOffset, recenterAtEdge: false);
+      // Reset both _committedWord and the IME buffer so the next keystroke does not re-emit the old word!
+      _resetSentinel();
+      return;
+    }
+
+    final singleTrailingNewline = _committedWord.isNotEmpty &&
+        cleaned.endsWith('\n') &&
+        cleaned.indexOf('\n') == cleaned.length - 1;
+    if (!singleTrailingNewline && cleaned.length > 1 && cleaned.contains('\n')) {
+      if (_committedWord.isNotEmpty) {
+        _emitWordDiff(_committedWord, '');
+      }
+      // Clear local word & composing state BEFORE sendPasteText so _flushComposingIfAny never double-emits.
+      _committedWord = '';
+      _currentValue = _baseValue;
+      sendPasteText(cleaned);
+      _resetSentinel();
+      return;
+    }
+
+    if (_ctrlActive && cleaned.isNotEmpty) {
+      final lastChar = String.fromCharCode(cleaned.runes.last);
+      sendRawBytes(encodeTypedText(lastChar));
+      _resetSentinel();
+      return;
+    }
+
+    _emitWordDiff(_committedWord, cleaned);
+    _committedWord = cleaned;
+    if (value.selection.isValid) {
+      _lastSelectionOffset = value.selection.baseOffset;
+    }
+
+    // Commit & clear word buffer on word boundary (space, newline, tab) or overly long buffer.
+    if (!isComposing &&
+        (cleaned.isEmpty ||
+            cleaned.endsWith(' ') ||
+            cleaned.endsWith('\n') ||
+            cleaned.endsWith('\t') ||
+            cleaned.length >= 48)) {
       _resetSentinel();
     }
   }
 
   void _resetSentinel() {
+    _committedWord = '';
     _currentValue = _baseValue;
-    if (isAttached) {
+    _lastSelectionOffset = _sentinelHalf;
+    if (isAttached && !_floatingCursorActive) {
       _connection!.setEditingState(_baseValue);
     }
   }
@@ -383,6 +618,7 @@ class FlutterTextInputAdapter
   void updateFloatingCursor(RawFloatingCursorPoint point) {
     switch (point.state) {
       case FloatingCursorDragState.Start:
+        _floatingCursorActive = true;
         _floatingCursorLastOffset = point.offset;
         _floatingCursorAccumX = 0.0;
         _floatingCursorAccumY = 0.0;
@@ -398,22 +634,23 @@ class FlutterTextInputAdapter
         const stepX = 12.0;
         const stepY = 20.0;
         while (_floatingCursorAccumX >= stepX) {
-          sendSpecialKey(TerminalSpecialKey.right);
+          _sendArrowKeyRaw(TerminalSpecialKey.right);
           _floatingCursorAccumX -= stepX;
         }
         while (_floatingCursorAccumX <= -stepX) {
-          sendSpecialKey(TerminalSpecialKey.left);
+          _sendArrowKeyRaw(TerminalSpecialKey.left);
           _floatingCursorAccumX += stepX;
         }
         while (_floatingCursorAccumY >= stepY) {
-          sendSpecialKey(TerminalSpecialKey.down);
+          _sendArrowKeyRaw(TerminalSpecialKey.down);
           _floatingCursorAccumY -= stepY;
         }
         while (_floatingCursorAccumY <= -stepY) {
-          sendSpecialKey(TerminalSpecialKey.up);
+          _sendArrowKeyRaw(TerminalSpecialKey.up);
           _floatingCursorAccumY += stepY;
         }
       case FloatingCursorDragState.End:
+        _floatingCursorActive = false;
         _floatingCursorLastOffset = null;
         _floatingCursorAccumX = 0.0;
         _floatingCursorAccumY = 0.0;
@@ -425,6 +662,10 @@ class FlutterTextInputAdapter
 
   @override
   void connectionClosed() {
+    _floatingCursorActive = false;
+    _committedWord = '';
+    _currentValue = _baseValue;
+    _lastSelectionOffset = _sentinelHalf;
     _connection = null;
     _onStateChanged?.call();
   }

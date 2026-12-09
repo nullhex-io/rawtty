@@ -272,4 +272,32 @@ mod tests {
         assert_eq!(reply.payload, b"ok");
         server_task.await.unwrap();
     }
+
+    #[test]
+    fn vt_scroll_forwards_sgr_mouse_wheel_and_alt_screen_keys() {
+        let mut vt = VtEngine::new(80, 24).expect("vt init");
+        // Primary screen without mouse tracking uses local scrollback (returns None).
+        assert_eq!(vt.encode_scroll_bytes(-2), None);
+
+        // Alternate screen without mouse tracking emits Up/Down arrows.
+        vt.write_bytes(b"\x1b[?1049h");
+        assert_eq!(vt.encode_scroll_bytes(-2), Some(b"\x1b[A\x1b[A".to_vec()));
+        assert_eq!(vt.encode_scroll_bytes(1), Some(b"\x1b[B".to_vec()));
+
+        // SGR mouse tracking (Claude Code / tmux / htop) emits SGR wheel 64 (up) / 65 (down).
+        // Verify exact DEC private mode sequence emitted by Claude Code fullscreen sessions.
+        vt.write_bytes(
+            b"\x1b[?2026l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?2004l\x1b[?1l\x1b[?66l\x1b[?2031l\x1b[?2048l\x1b[?1049l\x1b[?1047l\x1b[?47l\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[?2004h\x1b[?2031h\x1b[?9001l",
+        );
+        assert!(vt.is_alt_screen());
+        assert_eq!(
+            vt.encode_scroll_bytes(-2),
+            Some(b"\x1b[<64;40;12M\x1b[<64;40;12M".to_vec())
+        );
+        assert_eq!(vt.encode_scroll_bytes(1), Some(b"\x1b[<65;40;12M".to_vec()));
+
+        // Disabling mouse + alt screen returns cleanly to local scrollback.
+        vt.write_bytes(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l");
+        assert_eq!(vt.encode_scroll_bytes(-2), None);
+    }
 }

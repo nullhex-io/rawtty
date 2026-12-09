@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/rust_bridge.dart';
@@ -657,6 +659,7 @@ Future<void> showUsageDetailsSheet(
           final snap = controller.usageSnapshot;
           final refreshing = controller.refreshingUsage;
           final bottomSafe = MediaQuery.viewPaddingOf(ctx).bottom;
+          final kbInset = MediaQuery.viewInsetsOf(ctx).bottom;
 
           return Container(
             decoration: BoxDecoration(
@@ -664,7 +667,12 @@ Future<void> showUsageDetailsSheet(
               borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
               border: Border(top: BorderSide(color: theme.borderColor)),
             ),
-            padding: EdgeInsets.fromLTRB(16, 14, 16, 16 + bottomSafe),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              16 + math.max(bottomSafe, kbInset),
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1668,44 +1676,54 @@ class _SessionTile extends StatelessWidget {
   }
 
   void _showQuickMenu(BuildContext context) {
+    // Dismiss any open soft keyboard (Chat TextField or Raw VT TextInputConnection) AND
+    // pad above viewInsets.bottom so the Pin/Interrupt/Kill menu never hides behind the keyboard.
+    FocusManager.instance.primaryFocus?.unfocus();
+    unawaited(
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide').catchError((_) {}),
+    );
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF151922),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(
-                pinned ? Icons.push_pin_outlined : Icons.push_pin,
-                color: theme.accentColor,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(
+                  pinned ? Icons.push_pin_outlined : Icons.push_pin,
+                  color: theme.accentColor,
+                ),
+                title: Text(
+                  pinned ? 'Unpin Session' : 'Pin Session',
+                  style: const TextStyle(color: Color(0xFFE6EAF0)),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onTogglePin();
+                },
               ),
-              title: Text(
-                pinned ? 'Unpin Session' : 'Pin Session',
-                style: const TextStyle(color: Color(0xFFE6EAF0)),
+              ListTile(
+                leading: const Icon(Icons.stop_circle_outlined, color: Color(0xFFF59E0B)),
+                title: const Text('Interrupt (Esc / Ctrl-C)', style: TextStyle(color: Color(0xFFE6EAF0))),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onInterrupt();
+                },
               ),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onTogglePin();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.stop_circle_outlined, color: Color(0xFFF59E0B)),
-              title: const Text('Interrupt (Esc / Ctrl-C)', style: TextStyle(color: Color(0xFFE6EAF0))),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onInterrupt();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.close, color: Color(0xFFEF4444)),
-              title: const Text('Kill Session', style: TextStyle(color: Color(0xFFFCA5A5))),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                onKill();
-              },
-            ),
-          ],
+              ListTile(
+                leading: const Icon(Icons.close, color: Color(0xFFEF4444)),
+                title: const Text('Kill Session', style: TextStyle(color: Color(0xFFFCA5A5))),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onKill();
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );

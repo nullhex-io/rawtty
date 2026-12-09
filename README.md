@@ -3,64 +3,69 @@
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/rawtty-banner.svg">
       <source media="(prefers-color-scheme: light)" srcset="assets/rawtty-banner-light.svg">
-      <img alt="rawtty — 120Hz native mobile terminal & coding-agent console" src="assets/rawtty-banner.svg" width="100%">
+      <img alt="rawtty - mobile SSH terminal and herdr-core client" src="assets/rawtty-banner.svg" width="100%">
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <a href="https://nullhex-io.github.io/rawtty/"><img src="https://img.shields.io/badge/website-live-22c55e?style=flat-square" alt="Website"></a>
   <a href="https://github.com/nullhex-io/rawtty/actions/workflows/ci-ios.yml"><img src="https://github.com/nullhex-io/rawtty/actions/workflows/ci-ios.yml/badge.svg" alt="CI iOS"></a>
   <a href="https://github.com/nullhex-io/rawtty/actions/workflows/ci-android.yml"><img src="https://github.com/nullhex-io/rawtty/actions/workflows/ci-android.yml/badge.svg" alt="CI Android"></a>
-  <img src="https://img.shields.io/badge/license-Apache--2.0-38bdf8?style=flat-square" alt="Apache-2.0">
-  <img src="https://img.shields.io/badge/platforms-iOS%20%7C%20Android-818cf8?style=flat-square" alt="iOS and Android">
+  <a href="https://nullhex-io.github.io/rawtty/"><img src="https://img.shields.io/badge/docs-pages-30363d?style=flat-square" alt="Documentation"></a>
+  <img src="https://img.shields.io/badge/license-Apache--2.0-30363d?style=flat-square" alt="Apache-2.0">
 </p>
 
-**rawtty** is a dense, zero-chrome native mobile terminal and coding-agent console for `herdr-core`, built in **Flutter + Rust (`russh` + `libghostty-vt`) + Swift + Kotlin**. Designed from day one for foldables (iPhone Duo, Honor Magic V6) as well as standard phones and tablets, it lets you supervise, approve, and steer live Claude Code, Codex, and Antigravity sessions from anywhere at 120Hz.
-
----
-
-## Highlights
-
-| Area | What rawtty ships |
-| --- | --- |
-| **120Hz Native VT** | Rust `russh` multiplexed SSH transport, official `libghostty-vt` terminal state machine, 8ms frame coalescing, row-cached Impeller `TextPainter` rendering, Spacebar trackpad cursor drags, 1-tap Enter, floating D-pad/Enter overlay, and Hold `^C`. |
-| **High-Space Chat View** | Instant **VT / Chat** toggle per agent session, zero-lag isolated composer (cursor blinks never stall typing), native scrollable table cards (Markdown, Unicode box, and wrapped CLI tables), collapsible tool chips, and clipboard/photo image upload via `terminal.put`. |
-| **Foldable & Duo UX** | Resizable and collapsible split-pane sidebar, hinge clearance, pinned top session group, attention-first sorting (`Blocked` > `Working` > `Unread`), and an iPhone Duo thumb quick rail (`Hide/List`, `Next !`, `Last`, `Usage %`, `New +`). |
-| **Live Notifications** | iOS Dynamic Island & Lock Screen Live Activity (`ActivityKit`) plus Android 16/17 Promoted Live Updates. Defaults to **Needs Input** with selectable `Needs Input`, `Input & Done`, `All Active`, and `Pinned Only` modes and Lock Screen privacy redaction. |
-| **Zero-Knowledge E2E Push** | Host-side X25519 + XChaCha20-Poly1305 encryption (`rawtty-crypto`) through a content-blind relay, decrypted strictly on-device inside a pure-Swift NSE (<5 MB, zero Flutter/Rust linkage) and Android Keystore FCM service. |
-| **Personalization & Quotas** | 6 bundled OFL monospace fonts (`JetBrains Mono`, `Fira Code`, `IBM Plex Mono`, `Inconsolata`, `Space Mono`, System Mono), 9 themes, gradient and custom photo backdrops, and live multi-provider AI quota tracking (`rawtty usage --publish`). |
-
----
+`rawtty` is a native iOS and Android SSH terminal client for `herdr-core`. It embeds `russh` and `libghostty-vt` via Rust FFI (`flutter_rust_bridge`) to drive a row-cached Impeller VT viewport alongside a structured Chat transcript view for CLI coding agents (Claude Code, Codex, Antigravity).
 
 ## Architecture
 
+One persistent SSH connection per active host multiplexes framed `herdr-core connect` channels (`9`-byte little-endian header: `u32 channel`, `u8 kind`, `u32 len`).
+
 ```text
-┌──────────────────────────────────────────────────────────┐
-│  iOS / Android App (Flutter + Impeller)                  │
-│  ├─ Row-cached 120Hz VT Canvas & Native Chat View        │
-│  ├─ Rust rawtty-core (FFI via flutter_rust_bridge)       │
-│  │   ├─ russh multiplexed SSH (Ed25519, host-key pinned) │
-│  │   └─ libghostty-vt native C/Zig VT emulator           │
-│  ├─ ActivityKit Live Activity / Android Promoted Update  │
-│  └─ Isolated Push Decryptor (Pure-Swift NSE / Keystore)  │
-└───────────────────────────┬──────────────────────────────┘
-                            │ SSH (LAN / Tailscale)
-                            ▼
-┌──────────────────────────────────────────────────────────┐
-│  Developer Host (Linux / macOS)                          │
-│  ├─ herdr-core (session mux + Spaces + terminal.put)     │
-│  ├─ rawtty pair / devices / revoke / doctor              │
-│  ├─ rawtty-notify (systemd user unit -> blind E2E push)  │
-│  └─ rawtty usage --publish (live AI quota snapshots)     │
-└──────────────────────────────────────────────────────────┘
+Mobile Client (iOS / Android)                        Host (Linux / macOS)
+--------------------------------------------------   -----------------------------------------
+Flutter / Impeller UI                                sshd -> rawtty-gate -> herdr-core connect
+  ├─ Raw VT Canvas (TerminalRowRenderCache, 8ms)     ├─ Ch 0 : JSON-RPC 2.0 (attach, send, put)
+  ├─ Chat View (parser, tables, SelectionArea)       ├─ Ch E : events.subscribe (authoritative)
+  ├─ ActivityKit / Android Promoted Live Updates     └─ Ch N : PTY data, CREDIT, RESIZE, FOCUS
+  └─ Rust rawtty-core (FRB FFI)
+       ├─ russh (Ed25519 + SHA-256 host-key pin)     rawtty-notify (systemd user unit)
+       └─ libghostty-vt (C/Zig VT state machine)       └─ push-v1 AEAD -> blind relay -> APNs/FCM
+                                                     rawtty usage --publish
+Pure-Swift NSE (<5 MB) / Android Keystore FCM          └─ writes multi-provider quota snapshot
+  └─ X25519 + XChaCha20-Poly1305 decryption
 ```
 
----
+### Channel & State Invariants
 
-## Quick Start
+- **Prioritized frame writer:** `CREDIT`, `CLOSE`, and `terminal.interrupt` jump ahead of keystrokes and normal RPCs.
+- **Epoch-gated input:** Each `terminal.attach` allocates a fresh `VtEngine` with a monotonic `attach_gen`. Input and resize commands pass through `AttachInputGate(conn_epoch, attach_gen, terminal_id)` so buffered keystrokes never replay after reconnect or session switch.
+- **Scrollback & mouse forwarding:** `terminal.attach` requests `history: 2000` lines for main-screen sessions into `libghostty-vt`'s 2 MiB scrollback buffer. When a TUI enables DEC mouse tracking (`?1000h`/`?1002h`/`?1003h` with `?1006h` SGR or X10) or alternate screen (`?1049h`), vertical scroll gestures and inertial flings emit SGR wheel events (`\x1b[<64;cx;cyM` / `\x1b[<65;cx;cyM`) or cursor keys directly to the PTY.
+- **Render isolation:** VT snapshots coalesce at 8 ms and cache shaped `TextPainter` runs per dirty row version. Chat View subscribes only to `contentVersion` (ignoring cursor-only ticks) and isolates its `TextField` composer from feed rebuilds.
 
-### 1. Build and install the host CLI (`rawtty` + `rawtty-gate`)
+## Terminal, Chat & Input Spec
+
+| Subsystem | Behavior |
+| --- | --- |
+| **VT emulation** | Official `libghostty-vt` static library (`?2004h` bracketed paste, `?2026h` synchronized output, `?1049h` alt screen, `?1000`/`?1002`/`?1003`/`?1006` mouse modes, wide CJK/emoji cells, OSC title + program status). |
+| **Scrolling** | Primary-screen local scrollback (`history: 2000`) + SGR wheel / alt-screen forwarding + `FrictionSimulation` inertial fling with 0 ms tap-to-stop on pointer down. |
+| **Touch selection & copy** | Raw VT: long-press selects contiguous token with draggable handles and `Copy / Line / Screen` toolbar. Chat View: native `SelectionArea` plus single-tap copy buttons on code blocks and tables. |
+| **Hyperlinks** | Strict `http://` and `https://` detection (balanced parentheses, trailing punctuation stripped). Highlighted with accent underlines in Raw VT and clickable Markdown/bare spans in Chat View; opened via native `UIApplication.open` / `Intent.ACTION_VIEW`. |
+| **Keyboard & IME** | Zero-width sentinel `TextInputClient`, sticky `Ctrl`, hardware keyboard passthrough, iOS Spacebar floating-cursor trackpad, floating draggable D-pad + Enter overlay, Hold `^C` interrupt, configurable autocorrect (`off`, `chat`, `all`; default `chat`). |
+| **Image upload** | Native clipboard image read (`UIPasteboard` / `ClipboardManager`) and system photo picker (`PHPicker` / `ACTION_PICK_IMAGES`), normalized to <=2048 px PNG/JPEG and uploaded via `terminal.put`. |
+| **Chat rendering** | Merges `terminal.read` backfill with live primary-screen lines; parses Markdown, Unicode box-drawing, and multi-line wrapped CLI tables into horizontally scrollable widgets; strips TUI chrome and wrapped dash separators. |
+| **Foldable & Duo layout** | Hysteresis split-pane shell, hinge clearance, drag-resizable and collapsible sidebar, session pinning, and iPhone Duo thumb rail (`Hide/List`, `Next !`, `Last`, `Usage %`, `New +`). |
+| **Live Activities** | iOS `ActivityKit` (Dynamic Island + Lock Screen) and Android 16/17 Promoted Live Updates. Scope filter: `needs_input` (default), `needs_input_and_done`, `all_active`, `pinned_only`, plus Lock Screen detail redaction. |
+
+## Security & `push-v1` Protocol
+
+- **SSH credentials:** Device-bound Ed25519 keys stored in iOS Keychain (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, isolated from the NSE access group) and Android Keystore. Host keys are pinned by SHA-256 fingerprint; mismatches halt without auto-retry.
+- **Forced-command gate:** `rawtty pair` writes tagged entries to `~/.ssh/authorized_keys` restricted to `rawtty-gate`, limiting the paired key to `herdr-core connect` and quota queries. Enrollment confirms a 6-digit SAS derived from both public keys.
+- **End-to-end push (`push-v1`):** `rawtty-notify` encrypts notification payloads on the host using ephemeral X25519 ECDH + HKDF-SHA256 + XChaCha20-Poly1305 AEAD. The relay forwards opaque ciphertext only. Decryption runs on-device in a pure-Swift `NotificationServiceExtension` (`<5 MB`, verified zero Flutter/Rust linkage via `otool -L`) and Android `FcmPushService`. All three implementations (`rust/rawtty-crypto`, `app/ios/RawttyPushCrypto`, `app/android/.../PushCrypto.kt`) are verified against shared vectors in [`crypto/push-v1.json`](crypto/push-v1.json).
+
+## Host CLI Reference
+
+Install `rawtty` and `rawtty-gate` on the Linux or macOS host running `herdr-core`:
 
 ```bash
 cd rust
@@ -68,54 +73,38 @@ cargo build --release -p rawtty-cli
 install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/
 ```
 
-### 2. Pair your phone via compact QR code
+| Command | Description |
+| --- | --- |
+| `rawtty pair` | Start short-lived SSH bootstrap pairing and print a half-block QR payload (`rawtty://pair?...`) + 6-digit SAS verification. |
+| `rawtty devices` | List enrolled mobile devices, key fingerprints, and push registration state. |
+| `rawtty revoke <device_id>` | Remove a device's `authorized_keys` entry and push registration. |
+| `rawtty notify --install-systemd` | Install and start the `rawtty-notify` user service watching `herdr-core` status events for E2E push alerts. |
+| `rawtty usage --publish` | Collect and publish local AI provider quota snapshots (`Gemini`, `Claude`, `Codex`) for connected clients. |
+| `rawtty doctor` | Verify `herdr-core` socket, `sshd`, `rawtty-gate` path, `authorized_keys` permissions, and relay reachability. |
 
-```bash
-rawtty pair
-```
-
-Scan the half-block QR code directly from **rawtty** on iOS or Android. Pairing exchanges a short-lived bootstrap key over SSH, enrolls a permanent device-bound Ed25519 key (tagged in `~/.ssh/authorized_keys` with forced-command gating via `rawtty-gate`), verifies the 6-digit SAS code, and pins your host's SSH fingerprint.
-
-### 3. Enable background E2E push alerts & live AI quota sync
-
-```bash
-# Install and start the systemd user watcher for blocked/done alerts
-rawtty notify --install-systemd
-
-# Publish live AI provider usage snapshots to connected mobile clients
-rawtty usage --publish
-
-# Inspect enrolled devices, revoke a device, or check host health
-rawtty devices
-rawtty revoke <device_id>
-rawtty doctor
-```
-
----
-
-## Building the Mobile App
+## Building & Testing
 
 ### Prerequisites
 
-- Rust stable + `cargo-ndk` (Android) / `aarch64-apple-ios` target (iOS)
+- Rust stable (`aarch64-linux-android` + `cargo-ndk` for Android; `aarch64-apple-ios` for iOS)
 - Flutter `3.50.2`
-- Zig (pinned version handled automatically by `scripts/build-libghostty-vt.sh`)
-- Android SDK + NDK `27.2.12479018` (for Android builds) or Xcode 27+ (for iOS builds)
+- Zig (pinned version fetched by [`scripts/build-libghostty-vt.sh`](scripts/build-libghostty-vt.sh))
+- Android SDK + NDK `27.2.12479018` (Android) or Xcode 27+ (iOS)
 
-### Android (arm64-v8a, 16 KB page-size compliant)
+### Android (arm64-v8a, 16 KB ELF page alignment)
 
 ```bash
 ./scripts/build-libghostty-vt.sh android
-cd rust
-RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
-  cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs \
-  build -p rawtty-core --release
-cd ..
+(
+  cd rust
+  RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+    cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs \
+    build -p rawtty-core --release
+)
 ./scripts/check-elf-16k.sh app/android/app/src/main/jniLibs/arm64-v8a/librawtty_core.so
 
 cd app
 flutter pub get
-flutter analyze && flutter test
 flutter build apk --release --target-platform android-arm64
 ```
 
@@ -123,52 +112,41 @@ flutter build apk --release --target-platform android-arm64
 
 ```bash
 ./scripts/build-libghostty-vt.sh ios
-cd rust && cargo build -p rawtty-core --release --target aarch64-apple-ios && cd ..
-cd app && flutter pub get && flutter analyze && flutter test
-ruby ios/scripts/wire_nse.rb
+(cd rust && cargo build -p rawtty-core --release --target aarch64-apple-ios)
+(cd app && flutter pub get && ruby ios/scripts/wire_nse.rb)
 ```
 
-Full signed archive, NSE isolation (`otool -L`, <5 MB binary gate), FRB FFI symbol export verification, and TestFlight upload are automated in [`.github/workflows/ci-ios.yml`](.github/workflows/ci-ios.yml).
+Signed archive builds, NSE linkage/size gates (`<5 MB`), FRB symbol verification, and TestFlight uploads are defined in [`.github/workflows/ci-ios.yml`](.github/workflows/ci-ios.yml).
 
-### Run All Verification Suites
+### Verification Suites
 
 ```bash
-# Rust workspace (rawtty-core, rawtty-cli, rawtty-crypto, rawtty-gate)
 (cd rust && cargo test --workspace)
-
-# Flutter analyzer & widget/unit suite
 (cd app && flutter analyze && flutter test)
-
-# Android Kotlin unit tests (including push-v1 crypto vectors)
 (cd app/android && ./gradlew :app:testDebugUnitTest --no-daemon)
-
-# Pure-Swift push-v1 crypto package (macOS)
-(cd app/ios/RawttyPushCrypto && swift test)
+(cd app/ios/RawttyPushCrypto && swift test)   # macOS
 ```
-
----
 
 ## Repository Layout
 
 ```text
-├── app/                     # Flutter mobile client + native iOS (Swift) & Android (Kotlin)
-│   ├── lib/                 # 120Hz VT canvas, Chat view, Duo/foldable shell, Settings, Live Activity
-│   ├── ios/                 # Runner, RawttyPushCrypto, NotificationServiceExtension, RawttyLiveActivityExtension
-│   └── android/             # Keystore vault, FCM decryptor, Android 16/17 Promoted Live Updates
-├── rust/
-│   ├── rawtty-core/         # russh mux client + libghostty-vt FFI bridge
-│   ├── rawtty-cli/          # Host CLI: pair, devices, revoke, notify, usage, doctor, rawtty-gate
-│   └── rawtty-crypto/       # Shared X25519 + XChaCha20-Poly1305 push-v1 crypto & pairing SAS
-├── crypto/                  # Cross-language test vectors (push-v1.json)
-├── relay-spike/             # Content-blind Cloudflare Worker push relay
-├── site/                    # Product landing page (GitHub Pages)
-├── assets/                  # Vector logos & banners
-├── docs/                    # Device setup guides (e.g. Honor MagicOS push)
-└── scripts/                 # libghostty-vt builder & 16 KB ELF alignment checks
+app/               Flutter client + native iOS (Swift) and Android (Kotlin) layers
+  lib/core/        FRB bridge bindings, TextInputClient IME adapter, deep links
+  lib/terminal/    TerminalViewModel, row-cached Impeller painter, fling & URL detector
+  lib/ui/          SessionPane, ChatView, ChatTranscriptParser, split shell, Settings
+  ios/             Runner, RawttyPushCrypto, NotificationServiceExtension, LiveActivity
+  android/         Keystore vault, PushCrypto, FCM service, Promoted Live Updates
+rust/
+  rawtty-core/     russh framed mux host manager, VtEngine (libghostty-vt FFI)
+  rawtty-cli/      rawtty + rawtty-gate host binaries
+  rawtty-crypto/   push-v1 X25519 + XChaCha20-Poly1305 AEAD & pairing SAS
+crypto/            Cross-language test vectors (push-v1.json)
+relay-spike/       Content-blind Cloudflare Worker push relay
+scripts/           libghostty-vt cross-compiler and 16 KB ELF verification
+site/              Static documentation site (GitHub Pages)
+docs/              Device-specific setup notes (e.g. Honor MagicOS push)
 ```
-
----
 
 ## License
 
-Licensed under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). Built by **nullhex**.
+Apache License 2.0. See [LICENSE](https://www.apache.org/licenses/LICENSE-2.0). Maintained by `nullhex`.

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/rust_bridge.dart';
@@ -87,6 +89,7 @@ class ChatActivityView extends StatefulWidget {
 class _ChatActivityViewState extends State<ChatActivityView> {
   final TextEditingController _composerCtrl = TextEditingController();
   final FocusNode _composerFocusNode = FocusNode();
+  final FocusNode _selectionFocusNode = FocusNode();
   final ScrollController _scrollCtrl = ScrollController();
   final ValueNotifier<int> _feedContentVersion = ValueNotifier<int>(0);
   late final ContentInsertionConfiguration _contentInsertionConfig;
@@ -103,7 +106,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
   DateTime? _lastFeedPushAt;
   Timer? _feedCoalesceTimer;
   int _lastContentSignature = 0;
-  double _lastViewInsetBottom = 0;
+  double _lastViewportHeight = 0;
   final Set<String> _expandedTools = <String>{};
 
   // Memoized parse result keyed on exact content identity so cursor-only ticks never re-parse.
@@ -193,6 +196,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     _feedContentVersion.dispose();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
+    _selectionFocusNode.dispose();
     _composerFocusNode.dispose();
     _composerCtrl.dispose();
     super.dispose();
@@ -201,7 +205,8 @@ class _ChatActivityViewState extends State<ChatActivityView> {
   void _onScroll() {
     if (!_scrollCtrl.hasClients) return;
     final pos = _scrollCtrl.position;
-    final nearBottom = (pos.maxScrollExtent - pos.pixels) <= 84.0;
+    // Both Chat and alt-screen lists are reverse: true, so 0.0 is always the bottom (latest).
+    final nearBottom = pos.pixels <= 84.0;
     if (nearBottom != _pinnedToBottom) {
       setState(() => _pinnedToBottom = nearBottom);
     }
@@ -210,23 +215,15 @@ class _ChatActivityViewState extends State<ChatActivityView> {
   void _scrollToBottom({bool animated = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scrollCtrl.hasClients) return;
-      final target = _scrollCtrl.position.maxScrollExtent;
+      if (_scrollCtrl.position.pixels <= 1.0) return;
       if (animated) {
         _scrollCtrl.animateTo(
-          target,
+          0.0,
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
         );
       } else {
-        _scrollCtrl.jumpTo(target);
-        // Variable-height ListView.builder updates maxScrollExtent after first jump; re-settle once.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_scrollCtrl.hasClients || !_pinnedToBottom) return;
-          final settled = _scrollCtrl.position.maxScrollExtent;
-          if ((settled - _scrollCtrl.position.pixels).abs() > 4.0) {
-            _scrollCtrl.jumpTo(settled);
-          }
-        });
+        _scrollCtrl.jumpTo(0.0);
       }
     });
   }
@@ -411,6 +408,23 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     }
   }
 
+  Future<void> _openExternalUrl(String url) async {
+    if (widget.store.prefs.hapticsEnabled) {
+      unawaited(HapticFeedback.selectionClick());
+    }
+    final opened = await widget.store.vault.openExternalUrl(url);
+    if (!opened && mounted) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 2),
+            content: Text('Could not open link: $url'),
+          ),
+        );
+    }
+  }
+
   Future<void> _onKeyboardInsertedImage(KeyboardInsertedContent content) async {
     final data = content.data;
     if (data == null || data.isEmpty) return;
@@ -427,15 +441,18 @@ class _ChatActivityViewState extends State<ChatActivityView> {
 
   @override
   Widget build(BuildContext context) {
-    final viewInsetBottom = MediaQuery.viewInsetsOf(context).bottom;
-    if (viewInsetBottom != _lastViewInsetBottom) {
-      _lastViewInsetBottom = viewInsetBottom;
-      if (_pinnedToBottom && viewInsetBottom > 0) {
-        _scrollToBottom();
-      }
-    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final h = constraints.maxHeight;
+        if (_lastViewportHeight > 0 && h < _lastViewportHeight - 40.0) {
+          // Soft keyboard shrank the viewport (even inside Scaffold(resizeToAvoidBottomInset: true),
+          // which consumes MediaQuery.viewInsets.bottom) -> auto-scroll back to bottom!
+          _pinnedToBottom = true;
+          _scrollToBottom();
+        }
+        _lastViewportHeight = h;
 
-    return ListenableBuilder(
+        return ListenableBuilder(
       listenable: Listenable.merge([
         widget.store,
         widget.controller,
@@ -649,35 +666,49 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                       children: [
                         Opacity(
                           opacity: isLive ? 1.0 : 0.78,
-                          child: SelectionArea(
-                            child: blockedOrAlt
-                                // Interactive TUI pickers / permission prompts: preserve 1:1 columns cleanly.
-                                ? ListView(
+                          child: blockedOrAlt
+                              // Interactive TUI pickers / permission prompts: preserve 1:1 columns cleanly.
+                              ? SelectionArea(
+                                  focusNode: _selectionFocusNode,
+                                  child: ListView(
+                                    key: ValueKey('alt-list-$tid'),
+                                    reverse: true,
                                     controller: _scrollCtrl,
                                     padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
                                     children: [
                                       SingleChildScrollView(
                                         scrollDirection: Axis.horizontal,
-                                        child: Text(
-                                          liveLines.isEmpty
+                                        child: _RichInlineText(
+                                          text: liveLines.isEmpty
                                               ? '(waiting for interactive prompt...)'
                                               : liveLines.join('\n'),
-                                          style: TextStyle(
+                                          theme: theme,
+                                          fontFamily: fontFamily,
+                                          bodyFontSize: codeFontSize,
+                                          codeFontSize: codeFontSize,
+                                          lineHeight: prefs.lineHeight,
+                                          parseMarkdown: false,
+                                          baseStyle: TextStyle(
                                             fontFamily: fontFamily,
                                             fontSize: codeFontSize,
                                             height: prefs.lineHeight,
                                             color: theme.terminalFg,
                                           ),
+                                          onOpenUrl: (url) =>
+                                              unawaited(_openExternalUrl(url)),
                                         ),
                                       ),
                                     ],
-                                  )
-                                : RefreshIndicator(
-                                    onRefresh: () async {
-                                      if (tid != null) {
-                                        await ctrl.refreshBackfill(tid, lines: 300);
-                                      }
-                                    },
+                                  ),
+                                )
+                              : RefreshIndicator(
+                                  onRefresh: () async {
+                                    if (tid != null) {
+                                      await ctrl.refreshBackfill(tid, lines: 300);
+                                    }
+                                  },
+                                  child: SelectionArea(
+                                    focusNode: _selectionFocusNode,
                                     child: blocks.isEmpty
                                         ? ListView(
                                             physics:
@@ -699,6 +730,8 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                             ],
                                           )
                                         : ListView.builder(
+                                            key: ValueKey('chat-list-$tid'),
+                                            reverse: true,
                                             controller: _scrollCtrl,
                                             physics:
                                                 const AlwaysScrollableScrollPhysics(),
@@ -710,14 +743,18 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                             ),
                                             itemCount: blocks.length,
                                             itemBuilder: (context, idx) {
-                                              final block = blocks[idx];
+                                              final block = blocks[blocks.length - 1 - idx];
                                               switch (block.kind) {
                                                 case ChatBlockKind.user:
                                                   return _UserChatBubble(
                                                     text: block.text,
                                                     deliveryHint: block.deliveryHint,
                                                     theme: theme,
+                                                    fontFamily: fontFamily,
                                                     fontSize: bodyFontSize,
+                                                    onOpenUrl: (url) => unawaited(
+                                                      _openExternalUrl(url),
+                                                    ),
                                                   );
                                                 case ChatBlockKind.tool:
                                                   final expanded =
@@ -730,6 +767,9 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     theme: theme,
                                                     fontFamily: fontFamily,
                                                     codeFontSize: codeFontSize - 0.5,
+                                                    onOpenUrl: (url) => unawaited(
+                                                      _openExternalUrl(url),
+                                                    ),
                                                     onToggle: () => setState(() {
                                                       if (expanded) {
                                                         _expandedTools.remove(block.id);
@@ -745,6 +785,10 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     fontFamily: fontFamily,
                                                     bodyFontSize: bodyFontSize,
                                                     codeFontSize: codeFontSize,
+                                                    hapticsEnabled: prefs.hapticsEnabled,
+                                                    onOpenUrl: (url) => unawaited(
+                                                      _openExternalUrl(url),
+                                                    ),
                                                   );
                                                 case ChatBlockKind.agent:
                                                   return _AgentMessageBlock(
@@ -755,12 +799,16 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     codeFontSize: codeFontSize,
                                                     lineHeight: (prefs.lineHeight + 0.15)
                                                         .clamp(1.2, 1.55),
+                                                    hapticsEnabled: prefs.hapticsEnabled,
+                                                    onOpenUrl: (url) => unawaited(
+                                                      _openExternalUrl(url),
+                                                    ),
                                                   );
                                               }
                                             },
                                           ),
                                   ),
-                          ),
+                                ),
                         ),
                         // Floating jump-to-latest pill when user scrolled up to read history.
                         if (!_pinnedToBottom && (blocks.isNotEmpty || blockedOrAlt))
@@ -822,6 +870,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
               _SafePromptControlBar(
                 isAltScreen: vm.altScreen,
                 onSendBytes: ctrl.sendRawBytes,
+                onScrollLines: ctrl.scrollTerminal,
                 onInterrupt: () => unawaited(ctrl.interruptActiveTerminal()),
                 onOpenVt: widget.onSwitchToVt,
               )
@@ -831,6 +880,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                 controller: _composerCtrl,
                 focusNode: _composerFocusNode,
                 contentInsertionConfig: _contentInsertionConfig,
+                autocorrectEnabled: prefs.keyboardAutocorrect != 'off',
                 sending: ctrl.sendingPrompt,
                 uploadingImage: ctrl.uploadingImage,
                 isWorking: isWorking,
@@ -855,6 +905,8 @@ class _ChatActivityViewState extends State<ChatActivityView> {
         );
       },
     );
+      },
+    );
   }
 }
 
@@ -862,13 +914,17 @@ class _UserChatBubble extends StatelessWidget {
   const _UserChatBubble({
     required this.text,
     required this.theme,
+    required this.fontFamily,
     required this.fontSize,
+    required this.onOpenUrl,
     this.deliveryHint,
   });
 
   final String text;
   final RawttyThemePreset theme;
+  final String fontFamily;
   final double fontSize;
+  final void Function(String url) onOpenUrl;
   final String? deliveryHint;
 
   @override
@@ -897,13 +953,20 @@ class _UserChatBubble extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Text(
-              text,
-              style: TextStyle(
+            _RichInlineText(
+              text: text,
+              theme: theme,
+              fontFamily: fontFamily,
+              bodyFontSize: fontSize,
+              codeFontSize: fontSize - 0.5,
+              lineHeight: 1.32,
+              parseMarkdown: false,
+              baseStyle: TextStyle(
                 fontSize: fontSize,
                 height: 1.32,
                 color: theme.textPrimary,
               ),
+              onOpenUrl: onOpenUrl,
             ),
             if (deliveryHint != null) ...[
               const SizedBox(height: 2),
@@ -930,6 +993,7 @@ class _ToolChipRow extends StatelessWidget {
     required this.theme,
     required this.fontFamily,
     required this.codeFontSize,
+    required this.onOpenUrl,
     required this.onToggle,
   });
 
@@ -939,25 +1003,27 @@ class _ToolChipRow extends StatelessWidget {
   final RawttyThemePreset theme;
   final String fontFamily;
   final double codeFontSize;
+  final void Function(String url) onOpenUrl;
   final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
     final isMultiLine = fullText.contains('\n') || fullText.length > 78;
-    return GestureDetector(
-      onTap: isMultiLine ? onToggle : null,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 2.5),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: theme.surfaceBg.withValues(alpha: 0.72),
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: theme.borderColor.withValues(alpha: 0.7)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 2.5),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: theme.surfaceBg.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: theme.borderColor.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: isMultiLine ? onToggle : null,
+            child: Row(
               children: [
                 Expanded(
                   child: Text(
@@ -979,27 +1045,353 @@ class _ToolChipRow extends StatelessWidget {
                   ),
               ],
             ),
-            if (expanded) ...[
-              const SizedBox(height: 4),
-              Text(
-                fullText,
-                style: TextStyle(
-                  fontFamily: fontFamily,
-                  fontSize: codeFontSize.clamp(9.5, 13.5),
-                  height: 1.28,
-                  color: theme.terminalFg.withValues(alpha: 0.88),
-                ),
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 4),
+            _RichInlineText(
+              text: fullText,
+              theme: theme,
+              fontFamily: fontFamily,
+              bodyFontSize: codeFontSize.clamp(9.5, 13.5),
+              codeFontSize: codeFontSize.clamp(9.5, 13.5),
+              lineHeight: 1.28,
+              parseMarkdown: false,
+              baseStyle: TextStyle(
+                fontFamily: fontFamily,
+                fontSize: codeFontSize.clamp(9.5, 13.5),
+                height: 1.28,
+                color: theme.terminalFg.withValues(alpha: 0.88),
               ),
-            ],
+              onOpenUrl: onOpenUrl,
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
 }
 
+enum _InlinePartKind { plain, heading, code, bold, link, boldLink }
+
+class _InlinePart {
+  const _InlinePart(this.kind, this.text, {this.url});
+
+  final _InlinePartKind kind;
+  final String text;
+  final String? url;
+}
+
+/// Leak-free rich text widget rendering headings, inline `` `code` ``, `**bold**`,
+/// Markdown `[label](https://...)` links, and bare `http(s)://` URLs while keeping
+/// native Flutter `SelectionArea` drag selection intact across links.
+class _RichInlineText extends StatefulWidget {
+  const _RichInlineText({
+    required this.text,
+    required this.theme,
+    required this.fontFamily,
+    required this.bodyFontSize,
+    required this.codeFontSize,
+    required this.lineHeight,
+    required this.onOpenUrl,
+    this.parseMarkdown = true,
+    this.parseHeadings = false,
+    this.baseStyle,
+  });
+
+  final String text;
+  final RawttyThemePreset theme;
+  final String fontFamily;
+  final double bodyFontSize;
+  final double codeFontSize;
+  final double lineHeight;
+  final void Function(String url) onOpenUrl;
+  final bool parseMarkdown;
+  final bool parseHeadings;
+  final TextStyle? baseStyle;
+
+  static final RegExp _headingPattern = RegExp(r'^#{1,4}\s+(.+)$');
+  static final RegExp _mdLinkOnly = RegExp(
+    r'^\[([^\]\n]+)\]\((https?://(?:[^\s()<>]+|\([^\s()<>]*\))+)\)$',
+    caseSensitive: false,
+  );
+  static final RegExp _markdownInlinePattern = RegExp(
+    r'(`[^`\n]+`|\[([^\]\n]+)\]\((https?://(?:[^\s()<>]+|\([^\s()<>]*\))+)\)|\*\*[^*\n]+\*\*|https?://[^\s<>"`{}\\\^\u2500-\u259F]+)',
+    caseSensitive: false,
+  );
+
+  static final Map<(String, bool, bool), List<_InlinePart>> _parseCache = {};
+
+  static List<_InlinePart> _parseCached(
+    String raw, {
+    required bool parseMarkdown,
+    required bool parseHeadings,
+  }) {
+    final key = (raw, parseMarkdown, parseHeadings);
+    final cached = _parseCache.remove(key);
+    if (cached != null) {
+      _parseCache[key] = cached;
+      return cached;
+    }
+    if (_parseCache.length >= 128) {
+      _parseCache.remove(_parseCache.keys.first);
+    }
+    final parsed = _parse(
+      raw,
+      parseMarkdown: parseMarkdown,
+      parseHeadings: parseHeadings,
+    );
+    _parseCache[key] = parsed;
+    return parsed;
+  }
+
+  static List<_InlinePart> _parse(
+    String raw, {
+    required bool parseMarkdown,
+    required bool parseHeadings,
+  }) {
+    final parts = <_InlinePart>[];
+    if (!parseMarkdown) {
+      final urls = RawttyUrlDetector.detectAll(raw);
+      if (urls.isEmpty) {
+        return [_InlinePart(_InlinePartKind.plain, raw)];
+      }
+      var cursor = 0;
+      for (final u in urls) {
+        if (u.start > cursor) {
+          parts.add(_InlinePart(_InlinePartKind.plain, raw.substring(cursor, u.start)));
+        }
+        parts.add(_InlinePart(_InlinePartKind.link, u.url, url: u.url));
+        cursor = u.end;
+      }
+      if (cursor < raw.length) {
+        parts.add(_InlinePart(_InlinePartKind.plain, raw.substring(cursor)));
+      }
+      return parts;
+    }
+
+    final lines = raw.split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      if (i > 0) parts.add(const _InlinePart(_InlinePartKind.plain, '\n'));
+      final line = lines[i];
+      if (parseHeadings) {
+        final headingMatch = _headingPattern.firstMatch(line.trimLeft());
+        if (headingMatch != null) {
+          final hText = headingMatch.group(1)!;
+          final hUrls = RawttyUrlDetector.detectAll(hText);
+          if (hUrls.isEmpty) {
+            parts.add(_InlinePart(_InlinePartKind.heading, hText));
+          } else {
+            var hc = 0;
+            for (final u in hUrls) {
+              if (u.start > hc) {
+                parts.add(_InlinePart(_InlinePartKind.heading, hText.substring(hc, u.start)));
+              }
+              parts.add(_InlinePart(_InlinePartKind.boldLink, u.url, url: u.url));
+              hc = u.end;
+            }
+            if (hc < hText.length) {
+              parts.add(_InlinePart(_InlinePartKind.heading, hText.substring(hc)));
+            }
+          }
+          continue;
+        }
+      }
+
+      var cursor = 0;
+      for (final m in _markdownInlinePattern.allMatches(line)) {
+        if (m.start > cursor) {
+          parts.add(_InlinePart(_InlinePartKind.plain, line.substring(cursor, m.start)));
+        }
+        final tok = m.group(0)!;
+        final mdLabel = m.group(2);
+        final mdUrl = m.group(3);
+        if (mdLabel != null && mdUrl != null) {
+          final safe = MethodChannelNativeVault.parseSafeHttpUrl(mdUrl);
+          if (safe != null) {
+            parts.add(_InlinePart(_InlinePartKind.link, mdLabel, url: safe.toString()));
+          } else {
+            parts.add(_InlinePart(_InlinePartKind.plain, tok));
+          }
+        } else if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
+          parts.add(_InlinePart(_InlinePartKind.code, tok.substring(1, tok.length - 1)));
+        } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
+          final inner = tok.substring(2, tok.length - 2);
+          final innerMd = _mdLinkOnly.firstMatch(inner);
+          if (innerMd != null) {
+            final safe = MethodChannelNativeVault.parseSafeHttpUrl(innerMd.group(2)!);
+            if (safe != null) {
+              parts.add(_InlinePart(_InlinePartKind.boldLink, innerMd.group(1)!, url: safe.toString()));
+            } else {
+              parts.add(_InlinePart(_InlinePartKind.bold, inner));
+            }
+          } else {
+            final innerUrls = RawttyUrlDetector.detectAll(inner);
+            if (innerUrls.isEmpty) {
+              parts.add(_InlinePart(_InlinePartKind.bold, inner));
+            } else {
+              var bc = 0;
+              for (final u in innerUrls) {
+                if (u.start > bc) {
+                  parts.add(_InlinePart(_InlinePartKind.bold, inner.substring(bc, u.start)));
+                }
+                parts.add(_InlinePart(_InlinePartKind.boldLink, u.url, url: u.url));
+                bc = u.end;
+              }
+              if (bc < inner.length) {
+                parts.add(_InlinePart(_InlinePartKind.bold, inner.substring(bc)));
+              }
+            }
+          }
+        } else {
+          final trimmed = RawttyUrlDetector.trimTrailingPunctuation(tok);
+          final safe = MethodChannelNativeVault.parseSafeHttpUrl(trimmed);
+          if (safe != null) {
+            parts.add(_InlinePart(_InlinePartKind.link, trimmed, url: trimmed));
+            if (trimmed.length < tok.length) {
+              parts.add(_InlinePart(_InlinePartKind.plain, tok.substring(trimmed.length)));
+            }
+          } else {
+            parts.add(_InlinePart(_InlinePartKind.plain, tok));
+          }
+        }
+        cursor = m.end;
+      }
+      if (cursor < line.length) {
+        parts.add(_InlinePart(_InlinePartKind.plain, line.substring(cursor)));
+      }
+    }
+    return parts;
+  }
+
+  @override
+  State<_RichInlineText> createState() => _RichInlineTextState();
+}
+
+class _RichInlineTextState extends State<_RichInlineText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+  late TextSpan _span;
+
+  @override
+  void initState() {
+    super.initState();
+    _span = _buildSpan();
+  }
+
+  @override
+  void didUpdateWidget(covariant _RichInlineText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text ||
+        oldWidget.theme.id != widget.theme.id ||
+        oldWidget.fontFamily != widget.fontFamily ||
+        oldWidget.bodyFontSize != widget.bodyFontSize ||
+        oldWidget.codeFontSize != widget.codeFontSize ||
+        oldWidget.lineHeight != widget.lineHeight ||
+        oldWidget.parseMarkdown != widget.parseMarkdown ||
+        oldWidget.parseHeadings != widget.parseHeadings ||
+        oldWidget.baseStyle != widget.baseStyle) {
+      _span = _buildSpan();
+    }
+  }
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  TextSpan _buildSpan() {
+    _disposeRecognizers();
+    final parts = _RichInlineText._parseCached(
+      widget.text,
+      parseMarkdown: widget.parseMarkdown,
+      parseHeadings: widget.parseHeadings,
+    );
+    final children = <InlineSpan>[];
+    final theme = widget.theme;
+    for (final p in parts) {
+      switch (p.kind) {
+        case _InlinePartKind.plain:
+          children.add(TextSpan(text: p.text));
+        case _InlinePartKind.heading:
+          children.add(
+            TextSpan(
+              text: p.text,
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: widget.bodyFontSize + 0.8,
+                color: theme.accentColor,
+              ),
+            ),
+          );
+        case _InlinePartKind.code:
+          children.add(
+            TextSpan(
+              text: p.text,
+              style: TextStyle(
+                fontFamily: widget.fontFamily,
+                fontSize: widget.codeFontSize,
+                color: theme.accentColor,
+                backgroundColor: theme.surfaceAltBg.withValues(alpha: 0.7),
+              ),
+            ),
+          );
+        case _InlinePartKind.bold:
+          children.add(
+            TextSpan(
+              text: p.text,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          );
+        case _InlinePartKind.link:
+        case _InlinePartKind.boldLink:
+          final url = p.url!;
+          final rec = TapGestureRecognizer()
+            ..onTap = () {
+              widget.onOpenUrl(url);
+            };
+          _recognizers.add(rec);
+          children.add(
+            TextSpan(
+              text: p.text,
+              recognizer: rec,
+              style: TextStyle(
+                color: theme.accentColor,
+                fontWeight: p.kind == _InlinePartKind.boldLink
+                    ? FontWeight.w700
+                    : null,
+                decoration: TextDecoration.underline,
+                decorationColor: theme.accentColor.withValues(alpha: 0.75),
+              ),
+            ),
+          );
+      }
+    }
+    return TextSpan(
+      children: children,
+      style: widget.baseStyle ??
+          TextStyle(
+            fontSize: widget.bodyFontSize,
+            height: widget.lineHeight,
+            color: theme.terminalFg,
+          ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text.rich(_span);
+  }
+}
+
 /// Full-width edge-to-edge agent message renderer supporting fenced monospace code blocks,
-/// bold headings, inline `` `code` `` chips, and `**bold**` text without card padding bloat.
+/// bold headings, inline `` `code` `` chips, `**bold**` text, and clickable hyperlinks.
 class _AgentMessageBlock extends StatelessWidget {
   const _AgentMessageBlock({
     required this.text,
@@ -1008,13 +1400,9 @@ class _AgentMessageBlock extends StatelessWidget {
     required this.bodyFontSize,
     required this.codeFontSize,
     required this.lineHeight,
+    required this.hapticsEnabled,
+    required this.onOpenUrl,
   });
-
-  static final RegExp _headingPattern = RegExp(r'^#{1,4}\s+(.+)$');
-  static final RegExp _inlineTokenPattern = RegExp(r'(`[^`\n]+`|\*\*[^*\n]+\*\*)');
-  static final Map<
-      (String, String, String, double, double),
-      List<({bool isCode, String text, TextSpan? span})>> _renderCache = {};
 
   final String text;
   final RawttyThemePreset theme;
@@ -1022,135 +1410,87 @@ class _AgentMessageBlock extends StatelessWidget {
   final double bodyFontSize;
   final double codeFontSize;
   final double lineHeight;
+  final bool hapticsEnabled;
+  final void Function(String url) onOpenUrl;
 
   @override
   Widget build(BuildContext context) {
-    final cacheKey = (
-      text,
-      theme.id,
-      fontFamily,
-      bodyFontSize,
-      codeFontSize,
-    );
-    var compiled = _renderCache.remove(cacheKey);
-    if (compiled == null) {
-      if (_renderCache.length >= 64) {
-        _renderCache.remove(_renderCache.keys.first);
-      }
-      final rawSegs = _splitCodeFences(text);
-      compiled = [
-        for (final seg in rawSegs)
-          (
-            isCode: seg.isCode,
-            text: seg.text,
-            span: seg.isCode ? null : _buildRichSpan(seg.text),
-          ),
-      ];
-    }
-    _renderCache[cacheKey] = compiled;
+    final segments = _splitCodeFences(text);
 
     return Padding(
       padding: const EdgeInsets.only(top: 3, bottom: 7),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final seg in compiled)
+          for (final seg in segments)
             if (seg.isCode)
               Container(
                 margin: const EdgeInsets.symmetric(vertical: 4),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
                   color: theme.surfaceBg.withValues(alpha: 0.90),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: theme.borderColor),
                 ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Text(
-                    seg.text,
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: codeFontSize,
-                      height: 1.3,
-                      color: theme.terminalFg,
+                child: Stack(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 34, 8),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Text(
+                          seg.text,
+                          style: TextStyle(
+                            fontFamily: fontFamily,
+                            fontSize: codeFontSize,
+                            height: 1.3,
+                            color: theme.terminalFg,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                    Positioned(
+                      top: 2,
+                      right: 2,
+                      child: SelectionContainer.disabled(
+                        child: IconButton(
+                          tooltip: 'Copy code',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
+                          ),
+                          icon: Icon(
+                            Icons.copy_rounded,
+                            size: 14,
+                            color: theme.textMuted,
+                          ),
+                          onPressed: () => _copyChatSnippet(
+                            context,
+                            seg.text,
+                            'Copied code',
+                            hapticsEnabled: hapticsEnabled,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               )
             else
-              Text.rich(
-                seg.span!,
-                style: TextStyle(
-                  fontSize: bodyFontSize,
-                  height: lineHeight,
-                  color: theme.terminalFg,
-                ),
+              _RichInlineText(
+                text: seg.text,
+                theme: theme,
+                fontFamily: fontFamily,
+                bodyFontSize: bodyFontSize,
+                codeFontSize: codeFontSize,
+                lineHeight: lineHeight,
+                parseMarkdown: true,
+                parseHeadings: true,
+                onOpenUrl: onOpenUrl,
               ),
         ],
       ),
     );
-  }
-
-  TextSpan _buildRichSpan(String prose) {
-    final lines = prose.split('\n');
-    final children = <InlineSpan>[];
-
-    for (var i = 0; i < lines.length; i++) {
-      if (i > 0) children.add(const TextSpan(text: '\n'));
-      final line = lines[i];
-      final trimmed = line.trimLeft();
-
-      final headingMatch = _headingPattern.firstMatch(trimmed);
-      if (headingMatch != null) {
-        children.add(
-          TextSpan(
-            text: headingMatch.group(1),
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: bodyFontSize + 0.8,
-              color: theme.accentColor,
-            ),
-          ),
-        );
-        continue;
-      }
-
-      var cursor = 0;
-      for (final m in _inlineTokenPattern.allMatches(line)) {
-        if (m.start > cursor) {
-          children.add(TextSpan(text: line.substring(cursor, m.start)));
-        }
-        final tok = m.group(0)!;
-        if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
-          children.add(
-            TextSpan(
-              text: tok.substring(1, tok.length - 1),
-              style: TextStyle(
-                fontFamily: fontFamily,
-                fontSize: codeFontSize,
-                color: theme.accentColor,
-                backgroundColor: theme.surfaceAltBg.withValues(alpha: 0.7),
-              ),
-            ),
-          );
-        } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
-          children.add(
-            TextSpan(
-              text: tok.substring(2, tok.length - 2),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          );
-        } else {
-          children.add(TextSpan(text: tok));
-        }
-        cursor = m.end;
-      }
-      if (cursor < line.length) {
-        children.add(TextSpan(text: line.substring(cursor)));
-      }
-    }
-
-    return TextSpan(children: children);
   }
 
   static List<({bool isCode, String text})> _splitCodeFences(String raw) {
@@ -1190,59 +1530,37 @@ class _ChatTableBlock extends StatelessWidget {
     required this.fontFamily,
     required this.bodyFontSize,
     required this.codeFontSize,
+    required this.hapticsEnabled,
+    required this.onOpenUrl,
   });
-
-  static final RegExp _inlineTokenPattern = RegExp(r'(`[^`\n]+`|\*\*[^*\n]+\*\*)');
 
   final ChatTableData table;
   final RawttyThemePreset theme;
   final String fontFamily;
   final double bodyFontSize;
   final double codeFontSize;
+  final bool hapticsEnabled;
+  final void Function(String url) onOpenUrl;
 
-  TextSpan _buildCellSpan(String raw, {bool isHeader = false}) {
-    final children = <InlineSpan>[];
-    var cursor = 0;
-    for (final m in _inlineTokenPattern.allMatches(raw)) {
-      if (m.start > cursor) {
-        children.add(TextSpan(text: raw.substring(cursor, m.start)));
-      }
-      final tok = m.group(0)!;
-      if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
-        children.add(
-          TextSpan(
-            text: tok.substring(1, tok.length - 1),
-            style: TextStyle(
-              fontFamily: fontFamily,
-              fontSize: (codeFontSize - 0.5).clamp(9.5, 14.0),
-              color: theme.accentColor,
-              backgroundColor: theme.surfaceAltBg.withValues(alpha: 0.7),
-            ),
-          ),
-        );
-      } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
-        children.add(
-          TextSpan(
-            text: tok.substring(2, tok.length - 2),
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-        );
-      } else {
-        children.add(TextSpan(text: tok));
-      }
-      cursor = m.end;
-    }
-    if (cursor < raw.length) {
-      children.add(TextSpan(text: raw.substring(cursor)));
-    }
-    return TextSpan(
-      children: children,
-      style: TextStyle(
-        fontSize: (bodyFontSize - 1.0).clamp(10.5, 15.0),
+  Widget _buildCellText(String raw, {bool isHeader = false}) {
+    final cellBodySize = (bodyFontSize - 1.0).clamp(10.5, 15.0);
+    final cellCodeSize = (codeFontSize - 0.5).clamp(9.5, 14.0);
+    return _RichInlineText(
+      text: raw,
+      theme: theme,
+      fontFamily: fontFamily,
+      bodyFontSize: cellBodySize,
+      codeFontSize: cellCodeSize,
+      lineHeight: 1.32,
+      parseMarkdown: true,
+      parseHeadings: false,
+      baseStyle: TextStyle(
+        fontSize: cellBodySize,
         height: 1.32,
         fontWeight: isHeader ? FontWeight.w700 : FontWeight.w400,
         color: isHeader ? theme.textPrimary : theme.terminalFg,
       ),
+      onOpenUrl: onOpenUrl,
     );
   }
 
@@ -1271,6 +1589,7 @@ class _ChatTableBlock extends StatelessWidget {
     final borderCol = theme.borderColor.withValues(alpha: 0.72);
     final innerBorderCol = theme.borderColor.withValues(alpha: 0.42);
 
+    final hasHeader = table.headers.any((h) => h.isNotEmpty);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
@@ -1279,73 +1598,134 @@ class _ChatTableBlock extends StatelessWidget {
         border: Border.all(color: borderCol),
       ),
       clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Table(
-          defaultVerticalAlignment: TableCellVerticalAlignment.top,
-          columnWidths: colWidths,
-          border: TableBorder(
-            horizontalInside: BorderSide(color: innerBorderCol, width: 0.6),
-            verticalInside: BorderSide(color: innerBorderCol, width: 0.5),
-          ),
-          children: [
-            if (table.headers.any((h) => h.isNotEmpty))
-              TableRow(
-                decoration: BoxDecoration(
-                  color: theme.surfaceAltBg.withValues(alpha: 0.9),
-                ),
-                children: [
-                  for (var c = 0; c < colCount; c++)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minWidth: 56,
-                        maxWidth: maxColWidths[c],
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        child: Text.rich(
-                          _buildCellSpan(table.headers[c], isHeader: true),
-                        ),
-                      ),
-                    ),
-                ],
+      child: Stack(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultVerticalAlignment: TableCellVerticalAlignment.top,
+              columnWidths: colWidths,
+              border: TableBorder(
+                horizontalInside: BorderSide(color: innerBorderCol, width: 0.6),
+                verticalInside: BorderSide(color: innerBorderCol, width: 0.5),
               ),
-            for (var r = 0; r < table.rows.length; r++)
-              TableRow(
-                decoration: BoxDecoration(
-                  color: r.isOdd
-                      ? theme.surfaceAltBg.withValues(alpha: 0.28)
-                      : Colors.transparent,
-                ),
-                children: [
-                  for (var c = 0; c < colCount; c++)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minWidth: 56,
-                        maxWidth: maxColWidths[c],
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 7,
-                        ),
-                        child: Text.rich(
-                          _buildCellSpan(
-                            c < table.rows[r].length ? table.rows[r][c] : '',
+              children: [
+                if (hasHeader)
+                  TableRow(
+                    decoration: BoxDecoration(
+                      color: theme.surfaceAltBg.withValues(alpha: 0.9),
+                    ),
+                    children: [
+                      for (var c = 0; c < colCount; c++)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: 56,
+                            maxWidth: maxColWidths[c],
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              10,
+                              7,
+                              c == colCount - 1 ? 32 : 10,
+                              7,
+                            ),
+                            child: _buildCellText(
+                              table.headers[c],
+                              isHeader: true,
+                            ),
                           ),
                         ),
-                      ),
+                    ],
+                  ),
+                for (var r = 0; r < table.rows.length; r++)
+                  TableRow(
+                    decoration: BoxDecoration(
+                      color: r.isOdd
+                          ? theme.surfaceAltBg.withValues(alpha: 0.28)
+                          : Colors.transparent,
                     ),
-                ],
+                    children: [
+                      for (var c = 0; c < colCount; c++)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minWidth: 56,
+                            maxWidth: maxColWidths[c],
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              10,
+                              7,
+                              (!hasHeader && r == 0 && c == colCount - 1) ? 32 : 10,
+                              7,
+                            ),
+                            child: _buildCellText(
+                              c < table.rows[r].length ? table.rows[r][c] : '',
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            top: 2,
+            right: 2,
+            child: SelectionContainer.disabled(
+              child: IconButton(
+                tooltip: 'Copy table',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                icon: Icon(
+                  Icons.copy_rounded,
+                  size: 14,
+                  color: theme.textMuted,
+                ),
+                onPressed: () {
+                  String escCell(String s) => s.replaceAll('|', r'\|');
+                  final lines = <String>[
+                    if (hasHeader) ...[
+                      '| ${table.headers.map(escCell).join(' | ')} |',
+                      '| ${List.filled(colCount, '---').join(' | ')} |',
+                    ],
+                    for (final r in table.rows)
+                      '| ${List.generate(colCount, (c) => escCell(c < r.length ? r[c] : '')).join(' | ')} |',
+                  ];
+                  _copyChatSnippet(
+                    context,
+                    lines.join('\n'),
+                    'Copied table',
+                    hapticsEnabled: hapticsEnabled,
+                  );
+                },
               ),
-          ],
-        ),
+            ),
+          ),
+        ],
       ),
     );
   }
+}
+
+void _copyChatSnippet(
+  BuildContext context,
+  String text,
+  String label, {
+  bool hapticsEnabled = true,
+}) {
+  if (text.isEmpty) return;
+  unawaited(Clipboard.setData(ClipboardData(text: text)));
+  if (hapticsEnabled) {
+    unawaited(HapticFeedback.lightImpact());
+  }
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        duration: const Duration(milliseconds: 1400),
+        content: Text(label),
+      ),
+    );
 }
 
 class _StatusBadge extends StatelessWidget {
@@ -1395,12 +1775,14 @@ class _SafePromptControlBar extends StatelessWidget {
   const _SafePromptControlBar({
     required this.isAltScreen,
     required this.onSendBytes,
+    required this.onScrollLines,
     required this.onInterrupt,
     required this.onOpenVt,
   });
 
   final bool isAltScreen;
   final void Function(List<int> bytes) onSendBytes;
+  final void Function(int deltaLines) onScrollLines;
   final VoidCallback onInterrupt;
   final VoidCallback onOpenVt;
 
@@ -1449,6 +1831,10 @@ class _SafePromptControlBar extends StatelessWidget {
               children: [
                 _RawKeyBtn('↑', () => onSendBytes(const [0x1b, 0x5b, 0x41])),
                 _RawKeyBtn('↓', () => onSendBytes(const [0x1b, 0x5b, 0x42])),
+                if (isAltScreen) ...[
+                  _RawKeyBtn('PgUp', () => onScrollLines(-6)),
+                  _RawKeyBtn('PgDn', () => onScrollLines(6)),
+                ],
                 _RawKeyBtn('Enter', () => onSendBytes(const [0x0d])),
                 _RawKeyBtn('Esc', () => onSendBytes(const [0x1b])),
                 _RawKeyBtn('Tab', () => onSendBytes(const [0x09])),
@@ -1513,6 +1899,7 @@ class _SlimComposerBar extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.contentInsertionConfig,
+    required this.autocorrectEnabled,
     required this.sending,
     required this.uploadingImage,
     required this.isWorking,
@@ -1527,6 +1914,7 @@ class _SlimComposerBar extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final ContentInsertionConfiguration contentInsertionConfig;
+  final bool autocorrectEnabled;
   final bool sending;
   final bool uploadingImage;
   final bool isWorking;
@@ -1627,6 +2015,8 @@ class _SlimComposerBar extends StatelessWidget {
                       enabled: !sending,
                       minLines: 1,
                       maxLines: 5,
+                      autocorrect: autocorrectEnabled,
+                      enableSuggestions: autocorrectEnabled,
                       smartDashesType: SmartDashesType.disabled,
                       smartQuotesType: SmartQuotesType.disabled,
                       onChanged: onChanged,

@@ -97,7 +97,7 @@ enum SessionCmd {
     Input { epoch: u64, data: Vec<u8> },
     Resize { cols: u16, rows: u16 },
     Interrupt,
-    Scroll(i32),
+    Scroll { epoch: u64, delta: i32 },
     Reconnect,
     Disconnect,
 }
@@ -271,7 +271,12 @@ pub fn send_interrupt(session_id: &str) -> Result<(), String> {
 }
 
 pub fn scroll_terminal(session_id: &str, delta_lines: i32) -> Result<(), String> {
-    send_cmd(session_id, SessionCmd::Scroll(delta_lines))
+    let entry = lookup_session(session_id)?;
+    let Some(epoch) = entry.input_gate.stamp_for_send() else {
+        return Ok(());
+    };
+    let _ = entry.cmd_tx.try_send(SessionCmd::Scroll { epoch, delta: delta_lines });
+    Ok(())
 }
 
 pub fn reconnect_terminal(session_id: &str) -> Result<(), String> {
@@ -495,7 +500,8 @@ async fn run_session_loop<F>(
                 "terminal": terminal_id,
                 "cols": cur_cols,
                 "rows": cur_rows,
-                "resumed": is_resumed
+                "resumed": is_resumed,
+                "history": 2000
             }),
         )
         .await
@@ -798,10 +804,16 @@ async fn run_session_loop<F>(
                                 let _ = ctrl_tx.try_send(Frame::data(0, payload));
                             }
                         }
-                        Some(SessionCmd::Scroll(delta)) => {
-                            vt.scroll_viewport(delta as isize);
-                            force_full_next = true;
-                            needs_flush = true;
+                        Some(SessionCmd::Scroll { epoch, delta }) => {
+                            if epoch == active_epoch && input_gate.is_current(epoch) {
+                                if let Some(bytes) = vt.encode_scroll_bytes(delta) {
+                                    let _ = data_tx.try_send(Frame::data(attach_channel, bytes));
+                                } else {
+                                    vt.scroll_viewport(delta as isize);
+                                    force_full_next = true;
+                                    needs_flush = true;
+                                }
+                            }
                         }
                         Some(SessionCmd::Reconnect) => {
                             let _ = ctrl_tx.try_send(Frame::close(attach_channel));

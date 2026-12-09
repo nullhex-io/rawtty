@@ -49,6 +49,7 @@ class _SessionPaneState extends State<SessionPane> {
   bool _showNavOverlay = false;
   double _navRight = 10.0;
   double _navBottom = 10.0;
+  String? _lastInputTerminalId;
 
   @override
   void initState() {
@@ -64,10 +65,44 @@ class _SessionPaneState extends State<SessionPane> {
       isAppCursorKeys: () =>
           widget.controller.terminalViewModel.appCursorKeys,
     );
+    _lastInputTerminalId = widget.controller.selectedTerminalId;
+    _syncAutocorrect();
+    widget.store.addListener(_syncAutocorrect);
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  void _syncAutocorrect() {
+    _input.setAutocorrect(widget.store.prefs.keyboardAutocorrect == 'all');
+  }
+
+  void _onControllerChanged() {
+    final tid = widget.controller.selectedTerminalId;
+    if (tid != _lastInputTerminalId) {
+      _lastInputTerminalId = tid;
+      _input.resetInputState();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SessionPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.store, widget.store)) {
+      oldWidget.store.removeListener(_syncAutocorrect);
+      widget.store.addListener(_syncAutocorrect);
+      _syncAutocorrect();
+    }
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _lastInputTerminalId = widget.controller.selectedTerminalId;
+      _input.resetInputState();
+    }
   }
 
   @override
   void dispose() {
+    widget.store.removeListener(_syncAutocorrect);
+    widget.controller.removeListener(_onControllerChanged);
     _input.detach();
     _focusNode.dispose();
     super.dispose();
@@ -155,6 +190,20 @@ class _SessionPaneState extends State<SessionPane> {
       HapticFeedback.selectionClick();
     }
     _input.sendSpecialKey(key);
+  }
+
+  Future<void> _openExternalUrl(String url) async {
+    final opened = await widget.store.vault.openExternalUrl(url);
+    if (!opened && mounted) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            duration: const Duration(seconds: 2),
+            content: Text('Could not open link: $url'),
+          ),
+        );
+    }
   }
 
   Color _connDot(String state) {
@@ -471,12 +520,14 @@ class _SessionPaneState extends State<SessionPane> {
                                           widget.store.hasCustomBackground,
                                       child: TerminalCanvasWidget(
                                         viewModel: ctrl.terminalViewModel,
+                                        sessionKey: ctrl.selectedTerminalId,
                                         fontSize: prefs.fontSize,
                                         fontFamily: fontFamily,
                                         lineHeight: prefs.lineHeight,
                                         theme: theme,
                                         cursorStyleOverride: prefs.cursorStyle,
                                         transparentDefaultBg: hasCustomBackdrop,
+                                        hapticsEnabled: prefs.hapticsEnabled,
                                         onGridSizeChanged: (c, r) =>
                                             ctrl.updateViewportGrid(c, r),
                                         onTap: () {
@@ -484,6 +535,8 @@ class _SessionPaneState extends State<SessionPane> {
                                           _input.showKeyboard();
                                         },
                                         onScrollLines: ctrl.scrollTerminal,
+                                        onOpenUrl: (url) =>
+                                            unawaited(_openExternalUrl(url)),
                                       ),
                                     ),
                                     if (_showNavOverlay)

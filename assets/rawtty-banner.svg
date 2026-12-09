@@ -1,77 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" fill="none">
-  <defs>
-    <linearGradient id="cardBg" x1="0" y1="0" x2="1200" y2="340" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0D131B"/>
-      <stop offset="55%" stop-color="#090D13"/>
-      <stop offset="100%" stop-color="#070A0F"/>
-    </linearGradient>
-    <radialGradient id="topGlow" cx="260" cy="170" r="280" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#22C55E" stop-opacity="0.18"/>
-      <stop offset="55%" stop-color="#38BDF8" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#070A0F" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="rightGlow" cx="1020" cy="80" r="260" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#070A0F" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="iconBg" x1="78" y1="92" x2="234" y2="248" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#141D28"/>
-      <stop offset="100%" stop-color="#080C11"/>
-    </linearGradient>
-    <linearGradient id="iconStroke" x1="78" y1="92" x2="234" y2="248" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#22C55E" stop-opacity="0.40"/>
-    </linearGradient>
-    <radialGradient id="iconGlow" cx="178" cy="194" r="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#22C55E" stop-opacity="0.45"/>
-      <stop offset="55%" stop-color="#22C55E" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#22C55E" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="cursorBar" x1="154" y1="186" x2="202" y2="202" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#4ADE80"/>
-      <stop offset="100%" stop-color="#16A34A"/>
-    </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#FFFFFF" stroke-opacity="0.035" stroke-width="1"/>
-    </pattern>
-  </defs>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" width="1200" height="240" fill="none">
+  <rect x="1" y="1" width="1198" height="238" rx="14" fill="#0A0C10" stroke="#222731" stroke-width="1.5"/>
 
-  <rect x="1" y="1" width="1198" height="338" rx="24" fill="url(#cardBg)" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1.5"/>
-  <rect x="2" y="2" width="1196" height="336" rx="23" fill="url(#grid)"/>
-  <rect x="2" y="2" width="1196" height="336" rx="23" fill="url(#topGlow)"/>
-  <rect x="2" y="2" width="1196" height="336" rx="23" fill="url(#rightGlow)"/>
+  <!-- Geometric Prompt Mark -->
+  <rect x="52" y="54" width="132" height="132" rx="22" fill="#10141C" stroke="#2A313E" stroke-width="1.5"/>
+  <path d="M84 94L114 120L84 146" stroke="#E6EDF3" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="120" y="137" width="34" height="10" rx="3" fill="#22C55E"/>
 
-  <!-- App Mark -->
-  <rect x="78" y="92" width="156" height="156" rx="36" fill="url(#iconBg)" stroke="url(#iconStroke)" stroke-width="2"/>
-  <circle cx="178" cy="194" r="44" fill="url(#iconGlow)"/>
-  <path d="M115 138L151 170L115 202" stroke="#F8FAFC" stroke-width="13.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="157" y="188" width="42" height="13" rx="6.5" fill="url(#cursorBar)"/>
+  <!-- Monospace Wordmark & Spec Line -->
+  <text x="220" y="126" fill="#E6EDF3" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="68" font-weight="700" letter-spacing="-2.5">rawtty</text>
+  <rect x="472" y="76" width="10" height="50" rx="2" fill="#22C55E"/>
 
-  <!-- Wordmark & Tagline -->
-  <text x="274" y="168" fill="#F8FAFC" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="82" font-weight="700" letter-spacing="-3">rawtty</text>
-  <rect x="576" y="109" width="12" height="58" rx="4" fill="#22C55E" fill-opacity="0.88"/>
+  <text x="223" y="164" fill="#8B949E" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="18" font-weight="500">mobile ssh terminal &amp; herdr-core client · libghostty-vt · russh · flutter</text>
 
-  <text x="278" y="212" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', sans-serif" font-size="22" font-weight="500">120Hz native mobile terminal &amp; coding-agent console for herdr-core</text>
-
-  <!-- Feature Pills -->
-  <g font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="13" font-weight="600">
-    <rect x="278" y="238" width="176" height="32" rx="16" fill="#22C55E" fill-opacity="0.12" stroke="#22C55E" stroke-opacity="0.35"/>
-    <circle cx="297" cy="254" r="4" fill="#4ADE80"/>
-    <text x="309" y="259" fill="#86EFAC">libghostty-vt</text>
-
-    <rect x="466" y="238" width="176" height="32" rx="16" fill="#38BDF8" fill-opacity="0.12" stroke="#38BDF8" stroke-opacity="0.35"/>
-    <circle cx="485" cy="254" r="4" fill="#38BDF8"/>
-    <text x="497" y="259" fill="#BAE6FD">Foldable-First</text>
-
-    <rect x="654" y="238" width="172" height="32" rx="16" fill="#F59E0B" fill-opacity="0.12" stroke="#F59E0B" stroke-opacity="0.35"/>
-    <circle cx="673" cy="254" r="4" fill="#FBBF24"/>
-    <text x="685" y="259" fill="#FDE68A">Live Activity</text>
-
-    <rect x="838" y="238" width="174" height="32" rx="16" fill="#818CF8" fill-opacity="0.12" stroke="#818CF8" stroke-opacity="0.35"/>
-    <circle cx="857" cy="254" r="4" fill="#A5B4FC"/>
-    <text x="869" y="259" fill="#E0E7FF">E2E Blind Push</text>
-  </g>
-
-  <!-- Top-right subtle brand tag -->
-  <text x="1126" y="54" text-anchor="end" fill="#64748B" font-family="'JetBrains Mono', 'SF Mono', Menlo, monospace" font-size="14" font-weight="600" letter-spacing="1.2">by nullhex</text>
+  <!-- Minimal top-right repo label -->
+  <text x="1148" y="48" text-anchor="end" fill="#6E7681" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="500">nullhex-io/rawtty · Apache-2.0</text>
 </svg>

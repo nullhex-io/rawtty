@@ -490,6 +490,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   }).toList(),
                                 ),
                                 Divider(height: 18, color: theme.borderColor),
+                                Text(
+                                  'Keyboard Autocorrect',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: theme.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: const [
+                                    ('off', 'Off'),
+                                    ('chat', 'Chat Only'),
+                                    ('all', 'Chat & VT'),
+                                  ].map((opt) {
+                                    final selected =
+                                        prefs.keyboardAutocorrect == opt.$1;
+                                    return _ChoicePill(
+                                      label: opt.$2,
+                                      selected: selected,
+                                      theme: theme,
+                                      onTap: () => widget.store.updatePrefs(
+                                        (p) => p.copyWith(
+                                          keyboardAutocorrect: opt.$1,
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  switch (prefs.keyboardAutocorrect) {
+                                    'off' =>
+                                      'Raw keystrokes everywhere (no autocorrect or predictive bar).',
+                                    'all' =>
+                                      'Autocorrect & suggestions active in both Chat View and Raw VT.',
+                                    _ =>
+                                      'Autocorrect & suggestions in Chat View; raw keys in Raw VT.',
+                                  },
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: theme.textMuted,
+                                  ),
+                                ),
+                                Divider(height: 18, color: theme.borderColor),
                                 _SwitchRow(
                                   title: 'Bottom Terminal Keybar',
                                   subtitle: 'Esc, Tab, Ctrl, arrows, Paste, Img strip',

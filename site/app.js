@@ -55,12 +55,12 @@
     if (label) label.textContent = collapsed ? 'List' : 'Hide';
   });
 
-  // Interactive session switcher
+  // Session switcher
   const sessionData = {
-    rawtty: { name: 'agy-rawtty', dot: 'amber' },
-    workstation: { name: 'agy-workstation', dot: 'green' },
-    'claude-api': { name: 'claude-relay', dot: 'cyan' },
-    codex: { name: 'codex-vt', dot: 'green' },
+    rawtty: { name: 'claude-core', dot: 'amber' },
+    workstation: { name: 'agy-vt', dot: 'green' },
+    'claude-api': { name: 'codex-push', dot: 'cyan' },
+    codex: { name: 'shell', dot: 'green' },
   };
   const paneName = document.getElementById('pane-name');
   const paneDot = document.getElementById('pane-dot');
@@ -77,7 +77,7 @@
     });
   });
 
-  // Expandable tool chip in Chat view (only header button toggles so output stays selectable)
+  // Expandable tool chip in Chat view
   const toolChip = document.getElementById('demo-tool-chip');
   const toolToggle = document.getElementById('demo-tool-toggle');
   toolToggle?.addEventListener('click', () => {
@@ -105,37 +105,37 @@
   });
   closeDpad?.addEventListener('click', () => dpad?.setAttribute('hidden', ''));
 
-  // Live Activity state switcher
+  // Live Activity scope state switcher
   const laStates = {
     blocked: {
       tone: 'amber',
       icon: '!',
       chip: 'Action',
       pill: 'Needs Input',
-      title: 'agy-rawtty',
+      title: 'claude-core',
       host: 'devbox',
       sub: 'devbox · 1 waiting',
-      detail: 'Allow Bash command: cargo build --release?',
+      detail: 'Allow Bash command: cargo test --workspace?',
     },
     working: {
       tone: 'cyan',
       icon: '>',
       chip: '2 live',
       pill: 'Running',
-      title: 'claude-relay',
+      title: 'codex-push',
       host: 'devbox',
       sub: 'devbox · 2 running',
-      detail: 'Running push-v1 cross-language AEAD test vectors',
+      detail: 'Verifying crypto/push-v1.json AEAD vectors',
     },
     done: {
       tone: 'green',
       icon: '✓',
       chip: 'Done',
       pill: 'Done',
-      title: 'codex-vt',
+      title: 'agy-vt',
       host: 'devbox',
       sub: 'devbox · Done',
-      detail: 'Widget & 16 KB ELF alignment checks passed',
+      detail: '31/31 Flutter tests and 16 KB ELF check passed',
     },
     private: {
       tone: 'amber',
@@ -145,7 +145,7 @@
       title: 'Active Agents',
       host: 'rawtty',
       sub: 'rawtty · 1 waiting',
-      detail: 'Waiting for your confirmation',
+      detail: 'Waiting for confirmation',
     },
   };
 
@@ -187,17 +187,16 @@
     });
   });
 
-  // Copy-to-clipboard buttons
+  // Copy buttons
   document.querySelectorAll('[data-copy]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const text = btn.getAttribute('data-copy');
       if (!text) return;
       try {
         await navigator.clipboard.writeText(text);
-        const tag = btn.querySelector('.copy-tag') || btn;
-        const orig = tag.textContent;
-        tag.textContent = 'Copied!';
-        setTimeout(() => { tag.textContent = orig; }, 1600);
+        const orig = btn.textContent;
+        btn.textContent = 'copied';
+        setTimeout(() => { btn.textContent = orig; }, 1400);
       } catch (_) {}
     });
   });

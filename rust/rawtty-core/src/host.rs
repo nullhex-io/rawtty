@@ -42,6 +42,7 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(12);
 const PUT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_RPC_TIMEOUT: Duration = Duration::from_secs(75);
 const PING_TIMEOUT: Duration = Duration::from_secs(4);
+const ATTACH_HISTORY_LINES: u32 = 2000;
 pub const MAX_PUT_FILE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
@@ -289,7 +290,12 @@ enum HostCmd {
         cols: u16,
         rows: u16,
     },
-    Scroll(i32),
+    Scroll {
+        conn_epoch: u64,
+        attach_gen: u64,
+        terminal_id: String,
+        delta_lines: i32,
+    },
     Rpc {
         method: String,
         params: Value,
@@ -457,7 +463,15 @@ pub fn host_send_resize(
 
 pub fn host_scroll_terminal(host_id: &str, delta_lines: i32) -> Result<(), String> {
     let entry = get_entry(host_id)?;
-    let _ = entry.cmd_tx.try_send(HostCmd::Scroll(delta_lines));
+    let Some((conn_epoch, attach_gen, terminal_id)) = entry.input_gate.snapshot_ready() else {
+        return Ok(());
+    };
+    let _ = entry.cmd_tx.try_send(HostCmd::Scroll {
+        conn_epoch,
+        attach_gen,
+        terminal_id,
+        delta_lines,
+    });
     Ok(())
 }
 
@@ -1405,6 +1419,7 @@ where
                     "cols": req.cols,
                     "rows": req.rows,
                     "resumed": req.resumed,
+                    "history": ATTACH_HISTORY_LINES,
                 }),
                 true,
                 RPC_TIMEOUT,
@@ -1841,6 +1856,7 @@ where
                             "cols": cols,
                             "rows": rows,
                             "resumed": resumed,
+                            "history": ATTACH_HISTORY_LINES,
                         }),
                         true,
                         RPC_TIMEOUT,
@@ -1915,10 +1931,16 @@ where
                         Instant::now() + RESIZE_DEBOUNCE_INTERVAL,
                     ));
                 }
-                Some(HostCmd::Scroll(delta)) => {
+                Some(HostCmd::Scroll { conn_epoch: ep, attach_gen: gen, terminal_id, delta_lines }) => {
                     if let Some(ref mut att) = active_attach {
-                        att.vt.scroll_viewport(delta as isize);
-                        att.dirty_pending = true;
+                        if ep == conn_epoch && att.attach_gen == gen && att.terminal_id == terminal_id {
+                            if let Some(bytes) = att.vt.encode_scroll_bytes(delta_lines) {
+                                let _ = norm_tx.try_send(Frame::data(att.channel, bytes));
+                            } else {
+                                att.vt.scroll_viewport(delta_lines as isize);
+                                att.dirty_pending = true;
+                            }
+                        }
                     }
                 }
                 Some(HostCmd::Rpc { method, params, priority, timeout_dur, reply }) => {

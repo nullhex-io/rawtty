@@ -27,10 +27,22 @@ abstract class NativeVault {
   Future<String?> scanQrCode();
   Future<NativeImagePayload?> getClipboardImage();
   Future<NativeImagePayload?> pickImage();
+  Future<bool> openExternalUrl(String url);
 }
 
 class MethodChannelNativeVault implements NativeVault {
   const MethodChannelNativeVault();
+
+  /// Validates that [raw] is a safe `http://` or `https://` URL with a non-empty host.
+  static Uri? parseSafeHttpUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if ((scheme != 'http' && scheme != 'https') || uri.host.isEmpty) {
+      return null;
+    }
+    return uri;
+  }
 
   @override
   Future<String> getAppSupportDir() async {
@@ -147,6 +159,22 @@ class MethodChannelNativeVault implements NativeVault {
     }
   }
 
+  @override
+  Future<bool> openExternalUrl(String url) async {
+    final safe = parseSafeHttpUrl(url);
+    if (safe == null) return false;
+    try {
+      return await kRawttyVaultChannel.invokeMethod<bool>('openExternalUrl', {
+            'url': safe.toString(),
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   static NativeImagePayload? _decodeImageMap(Map<String, dynamic>? raw) {
     if (raw == null) return null;
     final bytes = raw['bytes'];
@@ -168,6 +196,7 @@ class InMemoryNativeVault implements NativeVault {
   final String dirPath;
   final Map<String, String> secrets = {};
   final List<String> excludedPaths = [];
+  final List<String> openedUrls = [];
   String? nextScanResult;
   NativeImagePayload? nextClipboardImage;
   NativeImagePayload? nextPickedImage;
@@ -210,4 +239,12 @@ class InMemoryNativeVault implements NativeVault {
 
   @override
   Future<NativeImagePayload?> pickImage() async => nextPickedImage;
+
+  @override
+  Future<bool> openExternalUrl(String url) async {
+    final safe = MethodChannelNativeVault.parseSafeHttpUrl(url);
+    if (safe == null) return false;
+    openedUrls.add(safe.toString());
+    return true;
+  }
 }

@@ -1,6 +1,140 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show ChangeNotifier, StringCharacters;
 
 import '../core/rust_bridge.dart';
+
+/// Immutable `(row, col)` cell coordinate in the visible terminal grid.
+class TerminalCellPos {
+  const TerminalCellPos(this.row, this.col);
+
+  final int row;
+  final int col;
+
+  bool operator <=(TerminalCellPos other) =>
+      row < other.row || (row == other.row && col <= other.col);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TerminalCellPos && other.row == row && other.col == col);
+
+  @override
+  int get hashCode => Object.hash(row, col);
+}
+
+/// Inclusive cell selection range (`start`..`end`) on the visible terminal grid.
+class TerminalSelection {
+  const TerminalSelection({required this.anchor, required this.extent});
+
+  final TerminalCellPos anchor;
+  final TerminalCellPos extent;
+
+  TerminalCellPos get start => anchor <= extent ? anchor : extent;
+  TerminalCellPos get end => anchor <= extent ? extent : anchor;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TerminalSelection &&
+          other.anchor == anchor &&
+          other.extent == extent);
+
+  @override
+  int get hashCode => Object.hash(anchor, extent);
+}
+
+/// Detected HTTP(S) hyperlink spanning inclusive columns `[startCol..endCol]` on a terminal row.
+class TerminalUrlMatch {
+  const TerminalUrlMatch({
+    required this.row,
+    required this.startCol,
+    required this.endCol,
+    required this.url,
+  });
+
+  final int row;
+  final int startCol;
+  final int endCol;
+  final String url;
+
+  bool containsCol(int col) => col >= startCol && col <= endCol;
+}
+
+/// Detected HTTP(S) hyperlink range `[start..end)` inside a plain string.
+class DetectedTextUrl {
+  const DetectedTextUrl({
+    required this.start,
+    required this.end,
+    required this.url,
+  });
+
+  final int start;
+  final int end;
+  final String url;
+}
+
+/// Shared strict HTTP(S) URL detector for both Raw VT rows and Chat prose.
+class RawttyUrlDetector {
+  // Exclude whitespace, quotes, braces, angle brackets, and Unicode box/block drawing glyphs
+  // (`U+2500..U+259F`) while allowing IPv6 literal brackets (`http://[::1]:8080`).
+  static final RegExp _urlPattern = RegExp(
+    r'https?://[^\s<>"`{}\\\^\u2500-\u259F]+',
+    caseSensitive: false,
+  );
+
+  static String trimTrailingPunctuation(String raw) {
+    var s = raw;
+    while (s.isNotEmpty) {
+      final last = s[s.length - 1];
+      if (const {'.', ',', ';', ':', '!', '?', "'", '"', '…', '—', '–'}
+          .contains(last)) {
+        s = s.substring(0, s.length - 1);
+        continue;
+      }
+      if (last == ')') {
+        final opens = '('.allMatches(s).length;
+        final closes = ')'.allMatches(s).length;
+        if (closes > opens) {
+          s = s.substring(0, s.length - 1);
+          continue;
+        }
+      }
+      if (last == ']') {
+        final opens = '['.allMatches(s).length;
+        final closes = ']'.allMatches(s).length;
+        if (closes > opens) {
+          s = s.substring(0, s.length - 1);
+          continue;
+        }
+      }
+      break;
+    }
+    return s;
+  }
+
+  static List<DetectedTextUrl> detectAll(String text) {
+    if (!text.contains('://')) return const [];
+    final out = <DetectedTextUrl>[];
+    for (final m in _urlPattern.allMatches(text)) {
+      final raw = m.group(0)!;
+      final trimmed = trimTrailingPunctuation(raw);
+      if (trimmed.isEmpty) continue;
+      final uri = Uri.tryParse(trimmed);
+      if (uri == null) continue;
+      final scheme = uri.scheme.toLowerCase();
+      if ((scheme != 'http' && scheme != 'https') || uri.host.isEmpty) {
+        continue;
+      }
+      out.add(
+        DetectedTextUrl(
+          start: m.start,
+          end: m.start + trimmed.length,
+          url: trimmed,
+        ),
+      );
+    }
+    return out;
+  }
+}
 
 /// Incremental dirty-row view model fed by `rawtty-core` FRB snapshots.
 class TerminalViewModel extends ChangeNotifier {
@@ -31,6 +165,8 @@ class TerminalViewModel extends ChangeNotifier {
   bool appCursorKeys = false;
   int paintVersion = 0;
   int contentVersion = 0;
+  int _cachedUrlVersion = -1;
+  Map<int, List<TerminalUrlMatch>> _cachedUrlsByRow = const {};
 
   void reset() {
     final nextVer = paintVersion + 1;
@@ -106,5 +242,222 @@ class TerminalViewModel extends ChangeNotifier {
       contentVersion++;
     }
     notifyListeners();
+  }
+
+  /// Reconstructs column-indexed cells (`List<String>` of length `cols`) for a visible row.
+  /// Wide glyphs occupy their starting column while their trailing continuation cell is empty.
+  List<String> _rowCells(int row) {
+    final width = cols > 0 ? cols : 80;
+    final cells = List<String>.filled(width, ' ');
+    if (row < 0 || row >= gridRows.length) return cells;
+
+    for (final run in gridRows[row]) {
+      final start = run.startCol;
+      if (start >= width || run.text.isEmpty) continue;
+      if (run.isWide) {
+        if (start >= 0 && start < width) {
+          cells[start] = run.text;
+          final span = run.colSpan > 1 ? run.colSpan : 2;
+          for (var k = 1; k < span && start + k < width; k++) {
+            cells[start + k] = '';
+          }
+        }
+        continue;
+      }
+      var col = start;
+      // Split by grapheme clusters so multi-codepoint narrow glyphs (e.g. `⚠️`, `é`)
+      // occupy 1 terminal cell instead of shifting later columns right.
+      for (final grapheme in run.text.characters) {
+        if (col >= width) break;
+        if (col >= 0) {
+          cells[col] = grapheme;
+        }
+        col++;
+      }
+    }
+    return cells;
+  }
+
+  /// Plain-text representation of a single visible row (trailing spaces trimmed).
+  String extractLine(int row) {
+    if (row < 0 || row >= gridRows.length) return '';
+    return _rowCells(row).join().trimRight();
+  }
+
+  /// Finds the contiguous non-whitespace token covering `(row, col)` so a single
+  /// long-press selects a URL, path, command, or word cleanly.
+  (int startCol, int endCol) wordBoundsAt(int row, int col) {
+    final cells = _rowCells(row);
+    if (cells.isEmpty) return (0, 0);
+    final c = col.clamp(0, cells.length - 1);
+    bool isWord(int idx) {
+      final ch = cells[idx];
+      if (ch.isEmpty) return idx > 0 && cells[idx - 1].trim().isNotEmpty;
+      return ch.trim().isNotEmpty;
+    }
+    if (!isWord(c)) return (c, c);
+    var start = c;
+    while (start > 0 && isWord(start - 1)) {
+      start--;
+    }
+    var end = c;
+    while (end + 1 < cells.length && isWord(end + 1)) {
+      end++;
+    }
+    return (start, end);
+  }
+
+  /// Extracts exact selected text across `[sel.start..sel.end]` inclusive.
+  String extractText(TerminalSelection sel) {
+    if (gridRows.isEmpty) return '';
+    final sRow = sel.start.row.clamp(0, gridRows.length - 1);
+    final eRow = sel.end.row.clamp(0, gridRows.length - 1);
+    final lines = <String>[];
+    for (var r = sRow; r <= eRow; r++) {
+      final cells = _rowCells(r);
+      if (cells.isEmpty) {
+        lines.add('');
+        continue;
+      }
+      final fromCol = (r == sRow ? sel.start.col : 0).clamp(0, cells.length - 1);
+      final toCol =
+          (r == eRow ? sel.end.col : cells.length - 1).clamp(fromCol, cells.length - 1);
+      // If selection starts on the trailing half of a wide glyph, include the glyph itself.
+      final adjFrom =
+          (cells[fromCol].isEmpty && fromCol > 0) ? fromCol - 1 : fromCol;
+      final buf = StringBuffer();
+      for (var c = adjFrom; c <= toCol; c++) {
+        buf.write(cells[c]);
+      }
+      lines.add(buf.toString().trimRight());
+    }
+    return lines.join('\n');
+  }
+
+  /// Extracts all visible screen lines cleanly (trimming trailing blank rows).
+  String extractVisibleScreen() {
+    final lines = <String>[
+      for (var r = 0; r < gridRows.length; r++) extractLine(r),
+    ];
+    while (lines.isNotEmpty && lines.last.isEmpty) {
+      lines.removeLast();
+    }
+    return lines.join('\n');
+  }
+
+  static bool _isBoxDrawingGlyph(String cell) {
+    if (cell.isEmpty) return false;
+    final cp = cell.runes.first;
+    return cp >= 0x2500 && cp <= 0x259F;
+  }
+
+  /// Scans all visible rows (joining soft-wrapped URLs that reach the last column
+  /// and continue at col 0 on the next row) and caches row-indexed matches per `contentVersion`.
+  Map<int, List<TerminalUrlMatch>> _urlsByRowCached() {
+    if (_cachedUrlVersion == contentVersion) {
+      return _cachedUrlsByRow;
+    }
+    _cachedUrlVersion = contentVersion;
+    if (gridRows.isEmpty || cols <= 0) {
+      _cachedUrlsByRow = const {};
+      return _cachedUrlsByRow;
+    }
+
+    final rowCount = gridRows.length;
+    final allCells = List<List<String>>.generate(rowCount, _rowCells);
+    final byRow = <int, List<TerminalUrlMatch>>{};
+
+    var r = 0;
+    while (r < rowCount) {
+      final buf = StringBuffer();
+      final unitRow = <int>[];
+      final unitCol = <int>[];
+
+      void appendRow(int rowIdx) {
+        final cells = allCells[rowIdx];
+        for (var c = 0; c < cells.length; c++) {
+          final s = cells[c];
+          if (s.isEmpty) continue;
+          buf.write(s);
+          for (var u = 0; u < s.length; u++) {
+            unitRow.add(rowIdx);
+            unitCol.add(c);
+          }
+        }
+      }
+
+      appendRow(r);
+      var endR = r;
+      while (endR + 1 < rowCount) {
+        final curCells = allCells[endR];
+        final lastCell = curCells.isNotEmpty ? curCells.last : '';
+        final reachesEdge = lastCell.trim().isNotEmpty && !_isBoxDrawingGlyph(lastCell);
+        final nextCells = allCells[endR + 1];
+        final firstNext = nextCells.isNotEmpty ? nextCells.first : '';
+        final nextContinues =
+            firstNext.trim().isNotEmpty && !_isBoxDrawingGlyph(firstNext);
+        if (!reachesEdge || !nextContinues) break;
+        endR++;
+        appendRow(endR);
+      }
+
+      final logicalLine = buf.toString();
+      if (logicalLine.contains('://')) {
+        for (final d in RawttyUrlDetector.detectAll(logicalLine)) {
+          if (d.start >= unitRow.length || d.end - 1 >= unitRow.length) continue;
+          // Emit one segment per covered row, all pointing to the full unwrapped URL!
+          var segRow = unitRow[d.start];
+          var segStartCol = unitCol[d.start];
+          var segEndCol = segStartCol;
+          for (var i = d.start + 1; i < d.end; i++) {
+            final ir = unitRow[i];
+            final ic = unitCol[i];
+            if (ir == segRow) {
+              if (ic > segEndCol) segEndCol = ic;
+            } else {
+              byRow.putIfAbsent(segRow, () => <TerminalUrlMatch>[]).add(
+                TerminalUrlMatch(
+                  row: segRow,
+                  startCol: segStartCol,
+                  endCol: segEndCol,
+                  url: d.url,
+                ),
+              );
+              segRow = ir;
+              segStartCol = ic;
+              segEndCol = ic;
+            }
+          }
+          byRow.putIfAbsent(segRow, () => <TerminalUrlMatch>[]).add(
+            TerminalUrlMatch(
+              row: segRow,
+              startCol: segStartCol,
+              endCol: segEndCol,
+              url: d.url,
+            ),
+          );
+        }
+      }
+
+      r = endR + 1;
+    }
+
+    _cachedUrlsByRow = byRow;
+    return _cachedUrlsByRow;
+  }
+
+  /// Detects all clickable `http://` and `https://` links on visible [row],
+  /// including multi-row soft-wrapped URLs and wide/combining glyph alignment.
+  List<TerminalUrlMatch> urlsInRow(int row) {
+    if (row < 0 || row >= gridRows.length) return const [];
+    return _urlsByRowCached()[row] ?? const [];
+  }
+
+  /// Returns the clickable hyperlink covering `(row, col)`, or `null`.
+  TerminalUrlMatch? urlAt(int row, int col) {
+    for (final m in urlsInRow(row)) {
+      if (m.containsCol(col)) return m;
+    }
+    return null;
   }
 }

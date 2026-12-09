@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,11 +18,13 @@ import 'package:rawtty/push/push_service.dart';
 import 'package:rawtty/state/host_controller.dart';
 import 'package:rawtty/storage/app_state_store.dart';
 import 'package:rawtty/storage/native_vault.dart';
+import 'package:rawtty/terminal/terminal_canvas.dart';
 import 'package:rawtty/terminal/terminal_view_model.dart';
 import 'package:rawtty/theme/rawtty_theme.dart';
 import 'package:rawtty/ui/chat_transcript_parser.dart';
 import 'package:rawtty/ui/chat_view.dart';
 import 'package:rawtty/ui/layout_traits.dart';
+import 'package:rawtty/ui/session_sidebar.dart';
 import 'package:rawtty/ui/rawtty_shell.dart';
 import 'package:rawtty/ui/settings_sheet.dart';
 
@@ -1718,6 +1722,1240 @@ duplicate Telegram loop completely stopped.
       expect(vm.rowVersions, equals([4, 4, 4, 4]));
       expect(vm.contentVersion, greaterThan(contentVerBeforeCursor));
       vm.dispose();
+    },
+  );
+
+  testWidgets(
+    'Raw VT long-press selects word and copies selected text or full line to clipboard on iOS',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final vm = TerminalViewModel();
+      vm.applySnapshot(
+        const TerminalSnapshot(
+          cols: 40,
+          rows: 6,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            DirtyRow(
+              y: 0,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 24,
+                  text: 'curl https://rawtty.dev',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 1,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 11,
+                  text: 'second line',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      // Pure wordBoundsAt & multi-line extractText checks.
+      expect(vm.wordBoundsAt(0, 7), equals((5, 22)));
+      expect(
+        vm.extractText(
+          const TerminalSelection(
+            anchor: TerminalCellPos(0, 5),
+            extent: TerminalCellPos(1, 5),
+          ),
+        ),
+        equals('https://rawtty.dev\nsecond'),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 360,
+              height: 240,
+              child: TerminalCanvasWidget(
+                viewModel: vm,
+                fontSize: 12,
+                onGridSizeChanged: (_, _) {},
+                onTap: () {},
+                onScrollLines: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Long-press on row 0 around "https://rawtty.dev" -> floating Copy / Line / Screen bar appears.
+      final origin = tester.getTopLeft(find.byType(TerminalCanvasWidget));
+      await tester.longPressAt(origin + const Offset(80, 6));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Line'), findsOneWidget);
+      expect(find.text('Screen'), findsOneWidget);
+
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      expect(copiedText, equals('https://rawtty.dev'));
+
+      // Long-press again and copy the full line.
+      await tester.longPressAt(origin + const Offset(80, 6));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Line'));
+      await tester.pumpAndSettle();
+      expect(copiedText, equals('curl https://rawtty.dev'));
+
+      // Long-press and drag down to row 1 in a single continuous gesture (verifies GestureDetector stays mounted!).
+      copiedText = null;
+      final drag = await tester.startGesture(origin + const Offset(80, 6));
+      await tester.pump(const Duration(milliseconds: 600));
+      await drag.moveTo(origin + const Offset(48, 22));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsOneWidget);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      expect(copiedText, contains('\n'));
+
+      vm.dispose();
+    },
+  );
+
+  test(
+    'FlutterTextInputAdapter autocorrect mode echoes live chars and emits minimal backspace diff on iOS autocorrect',
+    () {
+      final sent = <List<int>>[];
+      final adapter = FlutterTextInputAdapter();
+      adapter.attach(
+        onBytes: sent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => false,
+        isAppCursorKeys: () => false,
+      );
+      adapter.setAutocorrect(true);
+
+      // Type "suto" live -> echoes "s", "u", "t", "o" immediately without waiting for Space.
+      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bs'));
+      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bsu'));
+      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bsut'));
+      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bsuto'));
+      expect(
+        utf8.decode(sent.expand((b) => b).toList()),
+        equals('suto'),
+      );
+
+      // iOS autocorrects "suto" -> "auto " on Space -> emits 4x DEL (0x7f) + "auto "!
+      sent.clear();
+      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bauto '));
+      expect(
+        sent.single,
+        equals([0x7f, 0x7f, 0x7f, 0x7f, ...utf8.encode('auto ')]),
+      );
+
+      // Next word starts from fresh sentinel buffer.
+      sent.clear();
+      adapter.updateEditingValue(const TextEditingValue(text: '\u200Btest'));
+      expect(utf8.decode(sent.single), equals('test'));
+      adapter.detach();
+    },
+  );
+
+  testWidgets(
+    'ChatActivityView supports iOS touch selection copy and 1-tap code block copy',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      String? copiedText;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copiedText = (call.arguments as Map)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final tmp = Directory.systemTemp.createTempSync('rawtty_chat_copy_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      await tester.runAsync(() => store.load());
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        selectedTerminalId: 't1',
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'claude',
+            reported: true,
+            statusState: 'done',
+            turn: 2,
+          ),
+        ],
+      );
+      controller.terminalViewModel.applySnapshot(
+        const TerminalSnapshot(
+          cols: 60,
+          rows: 6,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            DirtyRow(
+              y: 0,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 24,
+                  text: 'Copyable agent prose line',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 1,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 3,
+                  text: '```',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 2,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 11,
+                  text: 'rawtty pair',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 3,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 3,
+                  text: '```',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChatActivityView(
+              store: store,
+              controller: controller,
+              onSwitchToVt: () {},
+              onBackToSessions: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1) 1-tap Copy code icon copies the fenced snippet immediately.
+      await tester.tap(find.byTooltip('Copy code'));
+      await tester.pumpAndSettle();
+      expect(copiedText, equals('rawtty pair'));
+
+      // 2) Long-press on prose in iOS mode brings up the native Copy toolbar and copies selected word!
+      copiedText = null;
+      await tester.longPress(find.textContaining('Copyable agent prose line'));
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsOneWidget);
+      await tester.tap(find.text('Copy'));
+      await tester.pumpAndSettle();
+      expect(copiedText, isNotNull);
+      expect(copiedText!.trim(), isNotEmpty);
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  test(
+    'FlutterTextInputAdapter autocorrect emits Enter cleanly (not paste) and resets word on Tab/Paste',
+    () {
+      final adapter = FlutterTextInputAdapter();
+      final sent = <List<int>>[];
+      adapter.attach(
+        onBytes: sent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => true,
+        isAppCursorKeys: () => false,
+      );
+      adapter.setAutocorrect(true);
+
+      // Typing "ls" then pressing Return must emit CR (0x0d), NOT bracketed paste!
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Bls',
+          selection: TextSelection.collapsed(offset: 3),
+        ),
+      );
+      expect(sent.last, equals(utf8.encode('ls')));
+
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Bls\n',
+          selection: TextSelection.collapsed(offset: 4),
+        ),
+      );
+      expect(sent, equals([[0x0d]]));
+
+      // Simultaneous autocorrect + Return ("teh" -> "the\n") emits minimal diff + CR!
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Bteh',
+          selection: TextSelection.collapsed(offset: 4),
+        ),
+      );
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Bthe\n',
+          selection: TextSelection.collapsed(offset: 5),
+        ),
+      );
+      expect(sent, equals([[0x7f, 0x7f, 0x68, 0x65, 0x0d]]));
+
+      // Genuine multi-char paste containing newline on empty buffer STILL uses bracketed paste!
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Becho hi\n',
+          selection: TextSelection.collapsed(offset: 9),
+        ),
+      );
+      expect(
+        utf8.decode(sent.expand((e) => e).toList()),
+        equals('\x1b[200~echo hi\r\x1b[201~'),
+      );
+
+      // Pressing Tab or Paste mid-word resets _committedWord so next char never backspaces past Tab!
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Bgit',
+          selection: TextSelection.collapsed(offset: 4),
+        ),
+      );
+      sent.clear();
+      adapter.sendSpecialKey(TerminalSpecialKey.tab);
+      expect(sent, equals([[0x09]]));
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Bs',
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      expect(sent, equals([utf8.encode('s')]));
+
+      adapter.detach();
+    },
+  );
+
+  test(
+    'TerminalViewModel detects clickable HTTP(S) URLs with balanced parens and wide glyph alignment',
+    () {
+      final vm = TerminalViewModel();
+      vm.applySnapshot(
+        const TerminalSnapshot(
+          cols: 70,
+          rows: 3,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            DirtyRow(
+              y: 0,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 2,
+                  text: '🔥',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: true,
+                ),
+                TerminalRun(
+                  startCol: 2,
+                  colSpan: 48,
+                  text: ' see (https://en.wikipedia.org/wiki/Rust_(lang)).',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 1,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 34,
+                  text: 'javascript:alert(1) file:///passwd',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      final matches = vm.urlsInRow(0);
+      expect(matches.length, equals(1));
+      expect(matches.first.url, equals('https://en.wikipedia.org/wiki/Rust_(lang)'));
+      // Starts right after '🔥 see (' -> col 2 + 6 = 8
+      expect(matches.first.startCol, equals(8));
+      expect(vm.urlAt(0, 12)?.url, equals('https://en.wikipedia.org/wiki/Rust_(lang)'));
+      expect(vm.urlAt(0, 3), isNull);
+      // Non-HTTP schemes strictly rejected.
+      expect(vm.urlsInRow(1), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'TerminalCanvasWidget supports inertial fling scroll, tap-to-stop, and tap-to-open hyperlinks',
+    (tester) async {
+      final vm = TerminalViewModel();
+      vm.applySnapshot(
+        const TerminalSnapshot(
+          cols: 60,
+          rows: 8,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            DirtyRow(
+              y: 0,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 38,
+                  text: 'open https://nullhex-io.github.io/rawtty/ ok',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      final scrolls = <int>[];
+      final openedUrls = <String>[];
+      var plainTaps = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 480,
+              height: 320,
+              child: TerminalCanvasWidget(
+                viewModel: vm,
+                fontSize: 13.0,
+                onGridSizeChanged: (_, _) {},
+                onTap: () => plainTaps++,
+                onScrollLines: scrolls.add,
+                onOpenUrl: openedUrls.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1) Tapping directly on the highlighted URL opens it without calling plain onTap.
+      final metrics = TerminalCellMetrics.measure(
+        fontSize: 13.0,
+        devicePixelRatio: tester.view.devicePixelRatio,
+      );
+      final origin = tester.getTopLeft(find.byType(TerminalCanvasWidget));
+      await tester.tapAt(
+        origin + Offset(metrics.cellWidth * 10, metrics.cellHeight * 0.5),
+      );
+      await tester.pump();
+      expect(openedUrls, equals(['https://nullhex-io.github.io/rawtty/']));
+      expect(plainTaps, equals(0));
+
+      // 2) Tapping non-URL text calls plain onTap.
+      await tester.tapAt(
+        origin + Offset(metrics.cellWidth * 1, metrics.cellHeight * 0.5),
+      );
+      await tester.pump();
+      expect(plainTaps, equals(1));
+
+      // 3) Fast vertical fling continues coasting lines across frames after finger lift!
+      scrolls.clear();
+      await tester.fling(
+        find.byType(TerminalCanvasWidget),
+        const Offset(0, 140),
+        2200,
+      );
+      final countAtLift = scrolls.length;
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(scrolls.length, greaterThan(countAtLift));
+
+      // 4) Tapping mid-fling halts inertial coasting without triggering onTap!
+      final tapsBeforeStop = plainTaps;
+      await tester.tapAt(origin + const Offset(200, 160));
+      await tester.pump();
+      final countAfterStop = scrolls.length;
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(scrolls.length, equals(countAfterStop));
+      expect(plainTaps, equals(tapsBeforeStop));
+    },
+  );
+
+  testWidgets(
+    'ChatActivityView highlights and opens Markdown and bare HTTP(S) hyperlinks',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_chat_links_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final vault = InMemoryNativeVault(tmp.path);
+      final store = AppStateStore(vault: vault);
+      await tester.runAsync(() => store.load());
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        selectedTerminalId: 't1',
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'claude',
+            reported: true,
+            statusState: 'done',
+            turn: 1,
+          ),
+        ],
+      );
+      controller.terminalViewModel.applySnapshot(
+        const TerminalSnapshot(
+          cols: 80,
+          rows: 4,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            DirtyRow(
+              y: 0,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 48,
+                  text: 'Docs: [rawtty docs](https://nullhex.io/rawtty)',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 1,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 42,
+                  text: 'Repo: https://github.com/nullhex-io/rawtty.',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChatActivityView(
+              store: store,
+              controller: controller,
+              onSwitchToVt: () {},
+              onBackToSessions: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify rendered TextSpan contains clickable link recognizers for both Markdown and bare URL.
+      final richTexts = tester.widgetList<RichText>(find.byType(RichText));
+      final linkSpans = <TextSpan>[];
+      void collect(InlineSpan span) {
+        if (span is TextSpan) {
+          if (span.recognizer is TapGestureRecognizer) {
+            linkSpans.add(span);
+          }
+          span.children?.forEach(collect);
+        }
+      }
+      for (final rt in richTexts) {
+        collect(rt.text);
+      }
+      expect(linkSpans.map((s) => s.text).toList(), containsAll([
+        'rawtty docs',
+        'https://github.com/nullhex-io/rawtty',
+      ]));
+
+      // Trigger both link tap recognizers and confirm vault opens the exact cleaned URLs.
+      for (final s in linkSpans) {
+        (s.recognizer! as TapGestureRecognizer).onTap?.call();
+      }
+      await tester.pump();
+      expect(
+        vault.openedUrls,
+        containsAll([
+          'https://nullhex.io/rawtty',
+          'https://github.com/nullhex-io/rawtty',
+        ]),
+      );
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  test(
+    'FlutterTextInputAdapter translates Android Spacebar selection swipes and centered-sentinel Backspace/Delete without double-emitting during iOS floating cursor',
+    () {
+      final adapter = FlutterTextInputAdapter();
+      final sent = <List<int>>[];
+      adapter.attach(
+        onBytes: sent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => false,
+        isAppCursorKeys: () => false,
+      );
+
+      final base32 = '\u200B' * 32;
+      // 1) Android Spacebar slide left by 2 chars (offset 16 -> 14) emits 2x Left Arrow.
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: base32,
+          selection: const TextSelection.collapsed(offset: 14),
+        ),
+      );
+      expect(sent, equals([utf8.encode('\x1b[D'), utf8.encode('\x1b[D')]));
+
+      // 2) Android Spacebar slide right by 3 chars (offset 14 -> 17) emits 3x Right Arrow.
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: base32,
+          selection: const TextSelection.collapsed(offset: 17),
+        ),
+      );
+      expect(
+        sent,
+        equals([utf8.encode('\x1b[C'), utf8.encode('\x1b[C'), utf8.encode('\x1b[C')]),
+      );
+
+      // 3) Backspace on centered 32-char sentinel (31 chars, offset 16) emits DEL (0x7f).
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '\u200B' * 31,
+          selection: const TextSelection.collapsed(offset: 16),
+        ),
+      );
+      expect(sent, equals([[0x7f]]));
+
+      // 4) During active iOS floating cursor drag, selection noise does NOT double-emit arrows.
+      sent.clear();
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(state: FloatingCursorDragState.Start, offset: Offset.zero),
+      );
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: base32,
+          selection: const TextSelection.collapsed(offset: 12),
+        ),
+      );
+      expect(sent, isEmpty);
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(state: FloatingCursorDragState.Update, offset: const Offset(-24, 0)),
+      );
+      expect(sent, equals([utf8.encode('\x1b[D'), utf8.encode('\x1b[D')]));
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(state: FloatingCursorDragState.End),
+      );
+
+      adapter.detach();
+    },
+  );
+
+  testWidgets(
+    'ChatActivityView opens anchored immediately at latest bottom message without scrolling from top',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_chat_bottom_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      await tester.runAsync(() => store.load());
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        selectedTerminalId: 't1',
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'claude',
+            reported: true,
+            statusState: 'done',
+            turn: 5,
+          ),
+        ],
+      );
+      // Seed 30 distinct blocks so the feed overflows the viewport vertically.
+      final rows = <DirtyRow>[
+        for (var i = 0; i < 30; i++)
+          DirtyRow(
+            y: i,
+            runs: [
+              TerminalRun(
+                startCol: 0,
+                colSpan: 24,
+                text: i.isEven ? '> prompt number $i' : 'response line number $i',
+                fgArgb: 0xFFE6EAF0,
+                bgArgb: 0xFF0C0E12,
+                flags: 0,
+                isWide: false,
+              ),
+            ],
+          ),
+      ];
+      controller.terminalViewModel.applySnapshot(
+        TerminalSnapshot(
+          cols: 60,
+          rows: 30,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 29, visible: true, style: 1),
+          dirtyRows: rows,
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              height: 400,
+              child: ChatActivityView(
+                store: store,
+                controller: controller,
+                onSwitchToVt: () {},
+                onBackToSessions: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      // Even on the very first settled frame, the latest bottom message is visible and
+      // the oldest top message is scrolled off-screen above!
+      await tester.pump();
+      expect(find.textContaining('response line number 29'), findsOneWidget);
+      expect(find.textContaining('prompt number 0'), findsNothing);
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  test(
+    'TerminalViewModel handles wrapped multi-row URLs, box-border stripping, IPv6 literals, and grapheme-aligned combining marks',
+    () {
+      final vm = TerminalViewModel();
+      vm.applySnapshot(
+        const TerminalSnapshot(
+          cols: 24,
+          rows: 4,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            // Soft-wrapped URL crossing row 0 col 23 -> row 1 col 0
+            DirtyRow(
+              y: 0,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 24,
+                  text: 'go https://nullhex.io/ab',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 1,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 12,
+                  text: 'cdef/login ok',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            // Box border around URL must not be included in detected URL
+            DirtyRow(
+              y: 2,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 22,
+                  text: '│http://[::1]:8080/ok│',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            // Multi-codepoint narrow grapheme '⚠️' (U+26A0 + U+FE0F) must occupy 1 cell, not 2
+            DirtyRow(
+              y: 3,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 22,
+                  text: '⚠️ https://a.co/x',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      // Tapping EITHER row 0 or row 1 of the wrapped URL returns the complete un-truncated URL!
+      expect(vm.urlAt(0, 6)?.url, equals('https://nullhex.io/abcdef/login'));
+      expect(vm.urlAt(1, 4)?.url, equals('https://nullhex.io/abcdef/login'));
+      // Box border stripped and IPv6 literal preserved!
+      expect(vm.urlAt(2, 5)?.url, equals('http://[::1]:8080/ok'));
+      // Combining mark '⚠️' occupies col 0, space at col 1, URL starts at col 2!
+      final row3 = vm.urlsInRow(3);
+      expect(row3.length, equals(1));
+      expect(row3.first.startCol, equals(2));
+      expect(row3.first.url, equals('https://a.co/x'));
+    },
+  );
+
+  test(
+    'FlutterTextInputAdapter autocorrect handles space-introducing Return and mid-word cursor move without duplication',
+    () {
+      final adapter = FlutterTextInputAdapter();
+      final sent = <List<int>>[];
+      adapter.attach(
+        onBytes: sent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => true,
+        isAppCursorKeys: () => false,
+      );
+      adapter.setAutocorrect(true);
+
+      // 1) "alot" -> iOS autocorrects to "a lot\n" on Return: emits minimal diff + CR (NOT bracketed paste!)
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Balot',
+          selection: TextSelection.collapsed(offset: 5),
+        ),
+      );
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: '\u200Ba lot\n',
+          selection: TextSelection.collapsed(offset: 7),
+        ),
+      );
+      expect(
+        sent,
+        equals([[0x7f, 0x7f, 0x7f, 0x20, 0x6c, 0x6f, 0x74, 0x0d]]),
+      );
+
+      // 2) Typing "abc", moving cursor left via Spacebar swipe, then typing "x" must NOT re-send "abc"!
+      sent.clear();
+      final pre = '\u200B' * 16;
+      final post = '\u200B' * 16;
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${pre}abc$post',
+          selection: const TextSelection.collapsed(offset: 19),
+        ),
+      );
+      sent.clear();
+      // Cursor moves 1 left (offset 19 -> 18) while text stays unchanged
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${pre}abc$post',
+          selection: const TextSelection.collapsed(offset: 18),
+        ),
+      );
+      expect(sent, equals([utf8.encode('\x1b[D')]));
+      // Next keystroke arrives on reset buffer -> emits ONLY 'x', never 'abc'!
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${pre}x$post',
+          selection: const TextSelection.collapsed(offset: 17),
+        ),
+      );
+      expect(sent, equals([utf8.encode('x')]));
+
+      adapter.detach();
+    },
+  );
+
+  testWidgets(
+    'Keyboard open keeps bottom output visible in Raw VT/Chat and keeps session Pin menu above keyboard',
+    (tester) async {
+      // 1) Raw VT: 40-row grid inside a 192px viewport (12 rows visible):
+      //    - keyboard closed -> stays top-aligned (0) so TUI headers are never hidden
+      //    - keyboard open   -> anchors to bottom row 35 (offset 24) above keyboard!
+      final vm = TerminalViewModel();
+      vm.applySnapshot(
+        TerminalSnapshot(
+          cols: 60,
+          rows: 40,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 4, y: 35, visible: false, style: 1),
+          dirtyRows: [
+            for (var r = 0; r <= 35; r++)
+              DirtyRow(
+                y: r,
+                runs: [
+                  TerminalRun(
+                    startCol: 0,
+                    colSpan: 12,
+                    text: 'line $r prompt',
+                    fgArgb: 0xFFE6EAF0,
+                    bgArgb: 0xFF0C0E12,
+                    flags: 0,
+                    isWide: false,
+                  ),
+                ],
+              ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+      expect(
+        TerminalPainter.computeVisibleRowOffset(
+          viewModel: vm,
+          cellHeight: 16.0,
+          viewportHeight: 192.0,
+          anchorBottomOnOverflow: false,
+        ),
+        equals(0),
+      );
+      expect(
+        TerminalPainter.computeVisibleRowOffset(
+          viewModel: vm,
+          cellHeight: 16.0,
+          viewportHeight: 192.0,
+          anchorBottomOnOverflow: true,
+        ),
+        equals(24),
+      );
+
+      // 2) Chat View: scroll up into history, then open keyboard (viewInsets.bottom rises) -> auto-scrolls to 0.0!
+      final tmp = Directory.systemTemp.createTempSync('rawtty_kb_scroll_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      await tester.runAsync(() => store.load());
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        selectedTerminalId: 't1',
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'claude',
+            reported: true,
+            statusState: 'done',
+            turn: 3,
+          ),
+        ],
+      );
+      controller.terminalViewModel.applySnapshot(
+        TerminalSnapshot(
+          cols: 60,
+          rows: 45,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 44, visible: true, style: 1),
+          dirtyRows: [
+            for (var i = 0; i < 45; i++)
+              DirtyRow(
+                y: i,
+                runs: [
+                  TerminalRun(
+                    startCol: 0,
+                    colSpan: 24,
+                    text: i % 3 == 0
+                        ? ''
+                        : (i % 3 == 1 ? '> prompt number $i' : 'response line number $i'),
+                    fgArgb: 0xFFE6EAF0,
+                    bgArgb: 0xFF0C0E12,
+                    flags: 0,
+                    isWide: false,
+                  ),
+                ],
+              ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+
+      final kbInset = ValueNotifier<double>(0.0);
+      addTearDown(kbInset.dispose);
+
+      await tester.pumpWidget(
+        ValueListenableBuilder<double>(
+          valueListenable: kbInset,
+          builder: (context, inset, _) => MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: const Size(390, 640),
+                viewInsets: EdgeInsets.only(bottom: inset),
+              ),
+              child: Scaffold(
+                body: ChatActivityView(
+                  store: store,
+                  controller: controller,
+                  onSwitchToVt: () {},
+                  onBackToSessions: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scroll up into history so ScrollPosition moves well away from 0.0 (bottom).
+      final listFinder = find.byType(ListView).first;
+      final scrollableState = tester.state<ScrollableState>(
+        find.descendant(of: listFinder, matching: find.byType(Scrollable)),
+      );
+      expect(scrollableState.position.pixels, equals(0.0));
+      await tester.drag(listFinder, const Offset(0, 320));
+      await tester.pumpAndSettle();
+      expect(scrollableState.position.pixels, greaterThan(100.0));
+
+      // Soft keyboard comes out (viewInsets.bottom rises to 260) -> auto-scrolls to 0.0 (bottom)!
+      kbInset.value = 260.0;
+      await tester.pumpAndSettle();
+      expect(scrollableState.position.pixels, equals(0.0));
+      expect(find.textContaining('response line number 44'), findsOneWidget);
+
+      // 3) Long-holding a session tile while keyboard is open (viewInsets.bottom = 260)
+      //    positions Pin Session menu strictly ABOVE the keyboard!
+      await tester.runAsync(() async {
+        await store.upsertHost(
+          const SavedHost(
+            id: 'h1',
+            name: 'devbox',
+            routes: ['192.0.2.10:22'],
+            username: 'dev',
+            hostKeyPins: ['SHA256:abc'],
+            remoteCommand: 'herdr-core connect',
+            sshKeyRef: 'k1',
+            deviceId: 'd1',
+          ),
+        );
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(390, 800),
+              viewInsets: EdgeInsets.only(bottom: 260),
+            ),
+            child: Scaffold(
+              body: SessionSidebar(
+                store: store,
+                controller: controller,
+                onSelectTerminal: (_) {},
+                onOpenQrPair: () {},
+                onOpenManualHost: ([_]) {},
+                onOpenPushDrawer: () {},
+                onOpenSettings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('claude'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pin Session'), findsOneWidget);
+      final pinRect = tester.getRect(find.text('Pin Session'));
+      // Must be strictly above the 260px keyboard area (800 - 260 = 540)!
+      expect(pinRect.bottom, lessThanOrEqualTo(540.0));
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
     },
   );
 }

@@ -143,6 +143,7 @@ class AppPreferences {
     this.showKeybar = true,
     this.showDuoRail = true,
     this.hapticsEnabled = true,
+    this.keyboardAutocorrect = 'chat',
     this.liveActivityEnabled = true,
     this.liveActivityScope = 'needs_input',
     this.liveActivityShowDetails = true,
@@ -172,6 +173,7 @@ class AppPreferences {
   final bool showKeybar;
   final bool showDuoRail;
   final bool hapticsEnabled;
+  final String keyboardAutocorrect;
   final bool liveActivityEnabled;
   final String liveActivityScope;
   final bool liveActivityShowDetails;
@@ -200,6 +202,7 @@ class AppPreferences {
     bool? showKeybar,
     bool? showDuoRail,
     bool? hapticsEnabled,
+    String? keyboardAutocorrect,
     bool? liveActivityEnabled,
     String? liveActivityScope,
     bool? liveActivityShowDetails,
@@ -230,6 +233,7 @@ class AppPreferences {
       showKeybar: showKeybar ?? this.showKeybar,
       showDuoRail: showDuoRail ?? this.showDuoRail,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+      keyboardAutocorrect: keyboardAutocorrect ?? this.keyboardAutocorrect,
       liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
       liveActivityScope: liveActivityScope ?? this.liveActivityScope,
       liveActivityShowDetails:
@@ -264,6 +268,7 @@ class AppPreferences {
     'show_keybar': showKeybar,
     'show_duo_rail': showDuoRail,
     'haptics_enabled': hapticsEnabled,
+    'keyboard_autocorrect': keyboardAutocorrect,
     'live_activity_enabled': liveActivityEnabled,
     'live_activity_scope': liveActivityScope,
     'live_activity_show_details': liveActivityShowDetails,
@@ -300,6 +305,7 @@ class AppPreferences {
       'show_keybar',
       'show_duo_rail',
       'haptics_enabled',
+      'keyboard_autocorrect',
       'live_activity_enabled',
       'live_activity_scope',
       'live_activity_show_details',
@@ -374,6 +380,11 @@ class AppPreferences {
       showKeybar: (json['show_keybar'] as bool?) ?? true,
       showDuoRail: (json['show_duo_rail'] as bool?) ?? true,
       hapticsEnabled: (json['haptics_enabled'] as bool?) ?? true,
+      keyboardAutocorrect: parseChoice(
+        json['keyboard_autocorrect'],
+        const {'off', 'chat', 'all'},
+        'chat',
+      ),
       liveActivityEnabled: (json['live_activity_enabled'] as bool?) ?? true,
       liveActivityScope: parseChoice(
         json['live_activity_scope'],
@@ -674,6 +685,7 @@ class AppStateStore extends ChangeNotifier {
         showKeybar: true,
         showDuoRail: true,
         hapticsEnabled: true,
+        keyboardAutocorrect: 'chat',
         liveActivityEnabled: true,
         liveActivityScope: 'needs_input',
         liveActivityShowDetails: true,

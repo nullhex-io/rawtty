@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/rust_bridge.dart';
@@ -282,7 +285,11 @@ class TerminalRowRenderCache {
       );
     }
 
-    final entry = _CachedRowEntry(version: version, bgs: bgs, runs: cachedRuns);
+    final entry = _CachedRowEntry(
+      version: version,
+      bgs: bgs,
+      runs: cachedRuns,
+    );
     _rows[y] = entry;
     return entry;
   }
@@ -303,16 +310,20 @@ class TerminalPainter extends CustomPainter {
     required this.metrics,
     required this.theme,
     this.rowCache,
+    this.selection,
     this.cursorStyleOverride = 'auto',
     this.transparentDefaultBg = false,
+    this.anchorBottomOnOverflow = false,
   }) : _version = viewModel.paintVersion;
 
   final TerminalViewModel viewModel;
   final TerminalCellMetrics metrics;
   final RawttyThemePreset theme;
   final TerminalRowRenderCache? rowCache;
+  final TerminalSelection? selection;
   final String cursorStyleOverride;
   final bool transparentDefaultBg;
+  final bool anchorBottomOnOverflow;
   final int _version;
 
   static Color _adaptLightFg(Color c) {
@@ -321,6 +332,34 @@ class TerminalPainter extends CustomPainter {
     if (c.computeLuminance() <= 0.62) return c;
     final hsl = HSLColor.fromColor(c);
     return hsl.withLightness((hsl.lightness * 0.42).clamp(0.12, 0.40)).toColor();
+  }
+
+  /// Computes the top row index to paint while the soft keyboard is open and the virtual
+  /// grid temporarily has more rows than fit in [viewportHeight], keeping the cursor and
+  /// latest bottom output visible right above the keyboard.
+  static int computeVisibleRowOffset({
+    required TerminalViewModel viewModel,
+    required double cellHeight,
+    required double viewportHeight,
+    required bool anchorBottomOnOverflow,
+  }) {
+    if (!anchorBottomOnOverflow) return 0;
+    final rowCount = viewModel.gridRows.length;
+    if (rowCount <= 0 || cellHeight <= 0 || viewportHeight <= 0) return 0;
+    final visibleRows = (viewportHeight / cellHeight).floor().clamp(1, rowCount);
+    if (rowCount <= visibleRows) return 0;
+    var anchorRow = viewModel.cursor.visible
+        ? viewModel.cursor.y.clamp(0, rowCount - 1)
+        : 0;
+    for (var r = rowCount - 1; r >= anchorRow; r--) {
+      final runs = viewModel.gridRows[r];
+      if (runs.any((run) => run.text.trim().isNotEmpty)) {
+        anchorRow = r;
+        break;
+      }
+    }
+    if (anchorRow < visibleRows) return 0;
+    return (anchorRow - visibleRows + 1).clamp(0, rowCount - visibleRows);
   }
 
   @override
@@ -333,7 +372,16 @@ class TerminalPainter extends CustomPainter {
     final cellW = metrics.cellWidth;
     final cellH = metrics.cellHeight;
     final rowCount = viewModel.gridRows.length;
+    final rowOffset = computeVisibleRowOffset(
+      viewModel: viewModel,
+      cellHeight: cellH,
+      viewportHeight: size.height,
+      anchorBottomOnOverflow: anchorBottomOnOverflow,
+    );
     final rectPaint = Paint();
+    final urlUnderlinePaint = Paint()
+      ..color = theme.accentColor.withValues(alpha: 0.82)
+      ..strokeWidth = 1.1;
 
     final cache = rowCache ?? TerminalRowRenderCache();
     final ownsCache = rowCache == null;
@@ -348,8 +396,8 @@ class TerminalPainter extends CustomPainter {
     );
 
     try {
-      for (var y = 0; y < rowCount; y++) {
-        final top = y * cellH;
+      for (var y = rowOffset; y < rowCount; y++) {
+        final top = (y - rowOffset) * cellH;
         if (top >= size.height) break;
 
         final runs = viewModel.gridRows[y];
@@ -394,6 +442,19 @@ class TerminalPainter extends CustomPainter {
             r.painter.paint(canvas, Offset(r.x, top));
           }
         }
+
+        // Pass 2.2: Highlighted hyperlink underlines (O(1) cached by contentVersion, supports wrapped URLs)
+        final rowUrls = viewModel.urlsInRow(y);
+        if (rowUrls.isNotEmpty) {
+          final ulY = top + cellH - 1.5;
+          for (final u in rowUrls) {
+            canvas.drawLine(
+              Offset(u.startCol * cellW, ulY),
+              Offset((u.endCol + 1) * cellW, ulY),
+              urlUnderlinePaint,
+            );
+          }
+        }
       }
     } finally {
       if (ownsCache) {
@@ -401,11 +462,35 @@ class TerminalPainter extends CustomPainter {
       }
     }
 
+    // Pass 2.5: Touch selection highlight overlay (zero TextPainter cache invalidation)
+    final sel = selection;
+    if (sel != null && viewModel.rows > 0 && viewModel.cols > 0) {
+      final sRow = sel.start.row.clamp(0, viewModel.rows - 1);
+      final eRow = sel.end.row.clamp(0, viewModel.rows - 1);
+      final selPaint = Paint()
+        ..color = theme.accentColor.withValues(alpha: 0.32);
+      for (var r = sRow; r <= eRow; r++) {
+        if (r < rowOffset) continue;
+        final top = (r - rowOffset) * cellH;
+        if (top >= size.height) break;
+        final c0 = (r == sRow ? sel.start.col : 0).clamp(0, viewModel.cols - 1);
+        final c1 = (r == eRow ? sel.end.col : viewModel.cols - 1)
+            .clamp(c0, viewModel.cols - 1);
+        canvas.drawRect(
+          Rect.fromLTWH(c0 * cellW, top, (c1 - c0 + 1) * cellW, cellH),
+          selPaint,
+        );
+      }
+    }
+
     // Pass 3: Cursor overlay
     final cur = viewModel.cursor;
-    if (cur.visible && cur.y < viewModel.rows && cur.x < viewModel.cols) {
+    if (cur.visible &&
+        cur.y >= rowOffset &&
+        cur.y < viewModel.rows &&
+        cur.x < viewModel.cols) {
       final cx = cur.x * cellW;
-      final cy = cur.y * cellH;
+      final cy = (cur.y - rowOffset) * cellH;
       final cursorPaint = Paint()
         ..color = theme.cursorColor.withValues(alpha: 0.88);
 
@@ -448,6 +533,7 @@ class TerminalPainter extends CustomPainter {
   bool shouldRepaint(covariant TerminalPainter oldDelegate) {
     return !identical(oldDelegate.viewModel, viewModel) ||
         oldDelegate._version != _version ||
+        oldDelegate.selection != selection ||
         oldDelegate.metrics.fontSize != metrics.fontSize ||
         oldDelegate.metrics.lineHeight != metrics.lineHeight ||
         oldDelegate.metrics.fontFamily != metrics.fontFamily ||
@@ -455,7 +541,8 @@ class TerminalPainter extends CustomPainter {
         oldDelegate.metrics.cellHeight != metrics.cellHeight ||
         oldDelegate.theme.id != theme.id ||
         oldDelegate.cursorStyleOverride != cursorStyleOverride ||
-        oldDelegate.transparentDefaultBg != transparentDefaultBg;
+        oldDelegate.transparentDefaultBg != transparentDefaultBg ||
+        oldDelegate.anchorBottomOnOverflow != anchorBottomOnOverflow;
   }
 }
 
@@ -469,11 +556,14 @@ class TerminalCanvasWidget extends StatefulWidget {
     required this.onGridSizeChanged,
     required this.onTap,
     required this.onScrollLines,
+    this.onOpenUrl,
     this.fontFamily,
     this.lineHeight = 1.15,
     this.theme,
     this.cursorStyleOverride = 'auto',
     this.transparentDefaultBg = false,
+    this.hapticsEnabled = true,
+    this.sessionKey,
   });
 
   final TerminalViewModel viewModel;
@@ -483,16 +573,21 @@ class TerminalCanvasWidget extends StatefulWidget {
   final RawttyThemePreset? theme;
   final String cursorStyleOverride;
   final bool transparentDefaultBg;
+  final bool hapticsEnabled;
+  final String? sessionKey;
   final void Function(int cols, int rows) onGridSizeChanged;
   final VoidCallback onTap;
   final void Function(int deltaLines) onScrollLines;
+  final void Function(String url)? onOpenUrl;
 
   @override
   State<TerminalCanvasWidget> createState() => _TerminalCanvasWidgetState();
 }
 
-class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
+class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
+    with SingleTickerProviderStateMixin {
   final TerminalRowRenderCache _rowCache = TerminalRowRenderCache();
+  late final AnimationController _flingCtrl;
   TerminalCellMetrics? _cachedMetrics;
   double _cachedDpr = -1;
   double _cachedFontSize = -1;
@@ -501,12 +596,135 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
 
   int _lastCols = 0;
   int _lastRows = 0;
+  double _lastViewportHeight = 0;
+  bool _viewportShrunkByKeyboard = false;
   double _dragAccumPx = 0;
+  double _lastFlingPx = 0;
+  double _flingCellHeight = 16.0;
+  bool _suppressedTapByFlingStop = false;
+  TerminalSelection? _selection;
+  String? _selectionExpectedText;
+  TerminalCellPos? _handleDragAnchor;
+
+  @override
+  void initState() {
+    super.initState();
+    _flingCtrl = AnimationController.unbounded(vsync: this)
+      ..addListener(_onFlingTick);
+    widget.viewModel.addListener(_onViewModelChanged);
+  }
+
+  void _onViewModelChanged() {
+    final sel = _selection;
+    if (sel == null || !mounted) return;
+    final currentText = widget.viewModel.extractText(sel);
+    if (_selectionExpectedText != null && currentText != _selectionExpectedText) {
+      // Output shifted under the selected cells -> dismiss stale selection rather than copying wrong text.
+      setState(() {
+        _selection = null;
+        _selectionExpectedText = null;
+        _handleDragAnchor = null;
+      });
+    }
+  }
+
+  void _setSelection(TerminalSelection? next) {
+    setState(() {
+      _selection = next;
+      _selectionExpectedText =
+          next == null ? null : widget.viewModel.extractText(next);
+    });
+  }
+
+  void _stopFling() {
+    if (_flingCtrl.isAnimating) {
+      _flingCtrl.stop();
+    }
+    _lastFlingPx = 0;
+  }
+
+  void _onFlingTick() {
+    if (!mounted || _selection != null) {
+      _stopFling();
+      return;
+    }
+    final pos = _flingCtrl.value;
+    final deltaPx = pos - _lastFlingPx;
+    _lastFlingPx = pos;
+    _dragAccumPx += deltaPx;
+    final step = _flingCellHeight > 0 ? _flingCellHeight : 16.0;
+    final lines = (_dragAccumPx / step).truncate();
+    if (lines != 0) {
+      _dragAccumPx -= lines * step;
+      widget.onScrollLines(-lines);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant TerminalCanvasWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.viewModel, widget.viewModel)) {
+      oldWidget.viewModel.removeListener(_onViewModelChanged);
+      widget.viewModel.addListener(_onViewModelChanged);
+    }
+    if (!identical(oldWidget.viewModel, widget.viewModel) ||
+        oldWidget.sessionKey != widget.sessionKey) {
+      _stopFling();
+      _dragAccumPx = 0;
+      _selection = null;
+      _selectionExpectedText = null;
+      _handleDragAnchor = null;
+    }
+  }
 
   @override
   void dispose() {
+    widget.viewModel.removeListener(_onViewModelChanged);
+    _flingCtrl.removeListener(_onFlingTick);
+    _flingCtrl.dispose();
     _rowCache.dispose();
     super.dispose();
+  }
+
+  TerminalCellPos _cellFromLocal(
+    Offset local,
+    TerminalCellMetrics metrics,
+    double viewportHeight,
+    bool anchorBottom,
+  ) {
+    final maxRow = widget.viewModel.rows > 0 ? widget.viewModel.rows - 1 : 0;
+    final maxCol = widget.viewModel.cols > 0 ? widget.viewModel.cols - 1 : 0;
+    final rowOffset = TerminalPainter.computeVisibleRowOffset(
+      viewModel: widget.viewModel,
+      cellHeight: metrics.cellHeight,
+      viewportHeight: viewportHeight,
+      anchorBottomOnOverflow: anchorBottom,
+    );
+    final row =
+        ((local.dy / metrics.cellHeight).floor() + rowOffset).clamp(0, maxRow);
+    final col = (local.dx / metrics.cellWidth).floor().clamp(0, maxCol);
+    return TerminalCellPos(row, col);
+  }
+
+  Future<void> _copyText(String text, {required String label}) async {
+    if (text.isEmpty) {
+      if (mounted) _setSelection(null);
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (widget.hapticsEnabled) {
+      unawaited(HapticFeedback.lightImpact());
+    }
+    if (!mounted) return;
+    _setSelection(null);
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(milliseconds: 1400),
+          content: Text(label),
+        ),
+      );
   }
 
   TerminalCellMetrics _resolveMetrics(double dpr) {
@@ -533,11 +751,22 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final rawInsetOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final resolvedTheme = widget.theme ?? RawttyThemePreset.all.first;
     final metrics = _resolveMetrics(dpr);
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final h = constraints.maxHeight;
+        if (_lastViewportHeight > 0) {
+          if (h < _lastViewportHeight - metrics.cellHeight * 3) {
+            _viewportShrunkByKeyboard = true;
+          } else if (h > _lastViewportHeight + metrics.cellHeight * 3) {
+            _viewportShrunkByKeyboard = false;
+          }
+        }
+        _lastViewportHeight = h;
+        final kbOpen = rawInsetOpen || _viewportShrunkByKeyboard;
         final cols = (constraints.maxWidth / metrics.cellWidth)
             .floor()
             .clamp(20, 400);
@@ -555,10 +784,92 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
           });
         }
 
-        return GestureDetector(
+        final sel = _selection;
+        final canvasCore = Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) {
+            if (_flingCtrl.isAnimating) {
+              _stopFling();
+              _dragAccumPx = 0;
+              _suppressedTapByFlingStop = true;
+            } else {
+              _suppressedTapByFlingStop = false;
+            }
+          },
+          child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
+          onTapUp: (details) {
+            if (_suppressedTapByFlingStop) {
+              _suppressedTapByFlingStop = false;
+              return;
+            }
+            if (_selection != null) {
+              _setSelection(null);
+              return;
+            }
+            if (widget.onOpenUrl != null) {
+              final cell = _cellFromLocal(
+                details.localPosition,
+                metrics,
+                constraints.maxHeight,
+                kbOpen,
+              );
+              final urlMatch = widget.viewModel.urlAt(cell.row, cell.col);
+              if (urlMatch != null) {
+                if (widget.hapticsEnabled) {
+                  unawaited(HapticFeedback.selectionClick());
+                }
+                widget.onOpenUrl!(urlMatch.url);
+                return;
+              }
+            }
+            widget.onTap();
+          },
+          onTapCancel: () => _suppressedTapByFlingStop = false,
+          onLongPressStart: (details) {
+            _stopFling();
+            _dragAccumPx = 0;
+            final cell = _cellFromLocal(
+              details.localPosition,
+              metrics,
+              constraints.maxHeight,
+              kbOpen,
+            );
+            final bounds = widget.viewModel.wordBoundsAt(cell.row, cell.col);
+            if (widget.hapticsEnabled) {
+              unawaited(HapticFeedback.selectionClick());
+            }
+            _setSelection(
+              TerminalSelection(
+                anchor: TerminalCellPos(cell.row, bounds.$1),
+                extent: TerminalCellPos(cell.row, bounds.$2),
+              ),
+            );
+          },
+          onLongPressMoveUpdate: (details) {
+            if (_selection == null) return;
+            final cell = _cellFromLocal(
+              details.localPosition,
+              metrics,
+              constraints.maxHeight,
+              kbOpen,
+            );
+            if (cell != _selection!.extent) {
+              _setSelection(
+                TerminalSelection(
+                  anchor: _selection!.anchor,
+                  extent: cell,
+                ),
+              );
+            }
+          },
+          onVerticalDragStart: (_) {
+            _stopFling();
+            _dragAccumPx = 0;
+            _suppressedTapByFlingStop = false;
+          },
           onVerticalDragUpdate: (details) {
+            if (_selection != null) return;
             _dragAccumPx += details.delta.dy;
             final lines = (_dragAccumPx / metrics.cellHeight).truncate();
             if (lines != 0) {
@@ -567,7 +878,33 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
               widget.onScrollLines(-lines);
             }
           },
-          onVerticalDragEnd: (_) => _dragAccumPx = 0,
+          onVerticalDragEnd: (details) {
+            if (_selection != null) {
+              _dragAccumPx = 0;
+              return;
+            }
+            final vy = details.velocity.pixelsPerSecond.dy;
+            if (vy.abs() < 60.0) {
+              _dragAccumPx = 0;
+              return;
+            }
+            final clampedVy = vy.clamp(-7000.0, 7000.0);
+            _flingCellHeight = metrics.cellHeight;
+            _lastFlingPx = 0.0;
+            // Stop cleanly as soon as velocity drops below ~2.5 lines/s so there is zero dead tail
+            // swallowing taps after visible scrolling stops!
+            final sim = FrictionSimulation(
+              0.055,
+              0.0,
+              clampedVy,
+              tolerance: Tolerance(velocity: metrics.cellHeight * 2.5),
+            );
+            _flingCtrl.animateWith(sim);
+          },
+          onVerticalDragCancel: () {
+            _stopFling();
+            _dragAccumPx = 0;
+          },
           child: ListenableBuilder(
             listenable: widget.viewModel,
             builder: (context, _) {
@@ -579,15 +916,257 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget> {
                     metrics: metrics,
                     theme: resolvedTheme,
                     rowCache: _rowCache,
+                    selection: _selection,
                     cursorStyleOverride: widget.cursorStyleOverride,
                     transparentDefaultBg: widget.transparentDefaultBg,
+                    anchorBottomOnOverflow: kbOpen,
                   ),
                 ),
               );
             },
           ),
+          ),
+        );
+
+        // Always return Stack with canvasCore as child 0 so toggling `_selection` in
+        // `onLongPressStart` never unmounts/recreates the GestureDetector mid-drag!
+        final rowOffset = TerminalPainter.computeVisibleRowOffset(
+          viewModel: widget.viewModel,
+          cellHeight: metrics.cellHeight,
+          viewportHeight: constraints.maxHeight,
+          anchorBottomOnOverflow: kbOpen,
+        );
+        final List<Widget> overlayWidgets;
+        if (sel == null || sel.end.row < rowOffset) {
+          overlayWidgets = const [];
+        } else {
+          final startX = (sel.start.col * metrics.cellWidth)
+              .clamp(0.0, constraints.maxWidth);
+          final startY = ((sel.start.row - rowOffset) * metrics.cellHeight)
+              .clamp(0.0, constraints.maxHeight);
+          final endX = ((sel.end.col + 1) * metrics.cellWidth)
+              .clamp(0.0, constraints.maxWidth);
+          final endY = ((sel.end.row - rowOffset + 1) * metrics.cellHeight)
+              .clamp(0.0, constraints.maxHeight);
+
+          const barHeight = 36.0;
+          final preferAbove = startY >= barHeight + 12.0;
+          final barTop = preferAbove
+              ? (startY - barHeight - 8.0)
+              : (endY + 10.0).clamp(
+                  6.0,
+                  (constraints.maxHeight - barHeight - 6.0)
+                      .clamp(6.0, double.infinity),
+                );
+          final midX = (startX + endX) / 2.0;
+          const barEstWidth = 228.0;
+          final barLeft = (midX - barEstWidth / 2.0).clamp(
+            8.0,
+            (constraints.maxWidth - barEstWidth - 8.0)
+                .clamp(8.0, double.infinity),
+          );
+
+          final maxHandleLeft =
+              (constraints.maxWidth - 26.0).clamp(-10.0, double.infinity);
+          final maxHandleTop =
+              (constraints.maxHeight - 26.0).clamp(-10.0, double.infinity);
+
+          overlayWidgets = [
+            // Start handle (top-left of selection)
+            Positioned(
+              left: (startX - 18.0).clamp(-10.0, maxHandleLeft),
+              top: (startY - 18.0).clamp(-10.0, maxHandleTop),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (_) => _handleDragAnchor = sel.end,
+                onPanUpdate: (d) {
+                  final box = context.findRenderObject() as RenderBox?;
+                  if (box == null) return;
+                  final local = box.globalToLocal(d.globalPosition);
+                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, kbOpen);
+                  _setSelection(
+                    TerminalSelection(
+                      anchor: _handleDragAnchor ?? sel.end,
+                      extent: cell,
+                    ),
+                  );
+                },
+                onPanEnd: (_) => _handleDragAnchor = null,
+                onPanCancel: () => _handleDragAnchor = null,
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: Center(
+                    child: Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: resolvedTheme.accentColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x66000000), blurRadius: 4),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // End handle (bottom-right of selection)
+            Positioned(
+              left: (endX - 18.0).clamp(-10.0, maxHandleLeft),
+              top: (endY - 18.0).clamp(-10.0, maxHandleTop),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (_) => _handleDragAnchor = sel.start,
+                onPanUpdate: (d) {
+                  final box = context.findRenderObject() as RenderBox?;
+                  if (box == null) return;
+                  final local = box.globalToLocal(d.globalPosition);
+                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, kbOpen);
+                  _setSelection(
+                    TerminalSelection(
+                      anchor: _handleDragAnchor ?? sel.start,
+                      extent: cell,
+                    ),
+                  );
+                },
+                onPanEnd: (_) => _handleDragAnchor = null,
+                onPanCancel: () => _handleDragAnchor = null,
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: Center(
+                    child: Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: resolvedTheme.accentColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: const [
+                          BoxShadow(color: Color(0x66000000), blurRadius: 4),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            // Floating Copy / Line / Screen toolbar
+            Positioned(
+              left: barLeft,
+              top: barTop,
+              child: Material(
+                elevation: 8,
+                borderRadius: BorderRadius.circular(10),
+                color: resolvedTheme.surfaceBg,
+                child: Container(
+                  height: barHeight,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: resolvedTheme.accentColor.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _SelActionBtn(
+                        label: 'Copy',
+                        accent: resolvedTheme.accentColor,
+                        primary: true,
+                        onTap: () => _copyText(
+                          widget.viewModel.extractText(sel),
+                          label: 'Copied selection',
+                        ),
+                      ),
+                      _SelActionBtn(
+                        label: 'Line',
+                        accent: resolvedTheme.textPrimary,
+                        onTap: () => _copyText(
+                          widget.viewModel.extractLine(sel.start.row),
+                          label: 'Copied line',
+                        ),
+                      ),
+                      _SelActionBtn(
+                        label: 'Screen',
+                        accent: resolvedTheme.textPrimary,
+                        onTap: () => _copyText(
+                          widget.viewModel.extractVisibleScreen(),
+                          label: 'Copied visible screen',
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Dismiss selection',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 28,
+                          minHeight: 28,
+                        ),
+                        icon: Icon(
+                          Icons.close,
+                          size: 16,
+                          color: resolvedTheme.textMuted,
+                        ),
+                        onPressed: () => _setSelection(null),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ];
+        }
+
+        return Stack(
+          clipBehavior: Clip.none,
+          children: [
+            canvasCore,
+            ...overlayWidgets,
+          ],
         );
       },
+    );
+  }
+}
+
+class _SelActionBtn extends StatelessWidget {
+  const _SelActionBtn({
+    required this.label,
+    required this.accent,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  final String label;
+  final Color accent;
+  final VoidCallback onTap;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: primary ? accent.withValues(alpha: 0.2) : Colors.transparent,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: primary ? FontWeight.w700 : FontWeight.w600,
+            color: accent,
+          ),
+        ),
+      ),
     );
   }
 }

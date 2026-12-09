@@ -331,6 +331,22 @@ class MainActivity : FlutterActivity() {
                 "pickImage" -> {
                     handlePickImage(result)
                 }
+                "openExternalUrl" -> {
+                    val raw = call.argument<String>("url")?.trim().orEmpty()
+                    val uri = try { Uri.parse(raw) } catch (_: Exception) { null }
+                    val scheme = uri?.scheme?.lowercase()
+                    if (uri == null || (scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
