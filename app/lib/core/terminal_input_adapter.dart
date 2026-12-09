@@ -99,6 +99,9 @@ class FlutterTextInputAdapter
 
   bool _ctrlActive = false;
   bool _autocorrect = false;
+  // Autocorrect mode: the words typed and committed since the last key that was not text,
+  // so a Backspace over them can show the keyboard the word it is going back into.
+  String _typedTail = '';
   late TextEditingValue _currentValue = _baseValue;
   String _committedWord = '';
   int _wordStart = _sentinelHalf;
@@ -190,6 +193,7 @@ class FlutterTextInputAdapter
   @override
   void setAutocorrect(bool enabled) {
     if (_autocorrect == enabled) return;
+    _typedTail = '';
     _flushComposingIfAny();
     _autocorrect = enabled;
     _committedWord = '';
@@ -234,6 +238,7 @@ class FlutterTextInputAdapter
 
   @override
   void hideKeyboard() {
+    _typedTail = '';
     _flushComposingIfAny();
     _floatingCursorActive = false;
     _lastSelectionOffset = _sentinelHalf;
@@ -259,6 +264,7 @@ class FlutterTextInputAdapter
 
   @override
   void toggleStickyCtrl() {
+    _typedTail = '';
     if (_autocorrect && _committedWord.isNotEmpty) {
       _resetSentinel();
     }
@@ -275,6 +281,7 @@ class FlutterTextInputAdapter
   @override
   void sendPasteText(String text) {
     if (text.isEmpty) return;
+    _typedTail = '';
     _flushComposingIfAny();
     if (_autocorrect && (_committedWord.isNotEmpty || _currentValue != _baseValue)) {
       _resetSentinel();
@@ -298,6 +305,7 @@ class FlutterTextInputAdapter
 
   @override
   void sendSpecialKey(TerminalSpecialKey key) {
+    _typedTail = '';
     _flushComposingIfAny();
     if (_autocorrect && (_committedWord.isNotEmpty || _currentValue != _baseValue)) {
       _resetSentinel();
@@ -358,6 +366,53 @@ class FlutterTextInputAdapter
     };
   }
 
+  /// Backspace as a key press (Gboard sends it so) in autocorrect mode: deletes one character
+  /// and leaves the word the cursor is now in, or at the end of, in the keyboard's buffer.
+  /// Clearing the buffer instead made the keyboard take the letters typed next for a word of
+  /// their own and correct them ("nothin" + "g" became "nothinto"). Returns false when the
+  /// buffer holds no such text, so the caller sends a plain Backspace.
+  bool _shortenBufferedWord() {
+    final sel = _currentValue.selection;
+    if (!_autocorrect || _ctrlActive || !sel.isValid || !sel.isCollapsed) return false;
+    var word = _committedWord;
+    var tail = _typedTail;
+    if (word.isNotEmpty) {
+      // Inside the word being typed: only at its end.
+      if (sel.baseOffset != _wordStart + word.length ||
+          !_currentValue.text.startsWith(word, _wordStart)) {
+        return false;
+      }
+    } else {
+      // On an empty buffer: go back into the words typed before it.
+      if (tail.isEmpty || _currentValue != _baseValue) return false;
+      final cut = tail.length < 2 ? 0 : tail.lastIndexOf(' ', tail.length - 2) + 1;
+      word = tail.substring(cut);
+      tail = tail.substring(0, cut);
+    }
+    final runes = word.runes.toList(growable: false);
+    final shorter = String.fromCharCodes(runes.sublist(0, runes.length - 1));
+    sendRawBytes(const [0x7f]);
+    if (shorter.isEmpty) {
+      _resetSentinel(refreshGeometry: true);
+      _typedTail = tail;
+      return true;
+    }
+    final value = TextEditingValue(
+      text: '${' ' * _sentinelHalf}$shorter${' ' * _suffixLen}',
+      selection: TextSelection.collapsed(offset: _sentinelHalf + shorter.length),
+    );
+    _typedTail = tail;
+    _committedWord = shorter;
+    _wordStart = _sentinelHalf;
+    _currentValue = value;
+    _lastSelectionOffset = value.selection.baseOffset;
+    if (isAttached && !_floatingCursorActive) {
+      _connection!.setEditingState(value);
+      _syncEditableGeometry(forceRefresh: true);
+    }
+    return true;
+  }
+
   @override
   bool handleHardwareKey(KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -369,8 +424,10 @@ class FlutterTextInputAdapter
       sendSpecialKey(TerminalSpecialKey.enter);
       return true;
     }
+    // Any other key press changes the line in a way the remembered words do not follow.
+    if (key != LogicalKeyboardKey.backspace) _typedTail = '';
     if (key == LogicalKeyboardKey.backspace) {
-      sendSpecialKey(TerminalSpecialKey.backspace);
+      if (!_shortenBufferedWord()) sendSpecialKey(TerminalSpecialKey.backspace);
       return true;
     }
     if (key == LogicalKeyboardKey.escape) {
@@ -456,6 +513,7 @@ class FlutterTextInputAdapter
 
   @override
   void detach() {
+    _typedTail = '';
     _floatingCursorActive = false;
     _lastSelectionOffset = _sentinelHalf;
     _connection?.close();
@@ -516,6 +574,7 @@ class FlutterTextInputAdapter
     final delta = nextOffset - _lastSelectionOffset;
     _lastSelectionOffset = nextOffset;
     if (_floatingCursorActive || delta == 0) return;
+    _typedTail = '';
     final key = delta < 0 ? TerminalSpecialKey.left : TerminalSpecialKey.right;
     final steps = delta.abs().clamp(1, 32);
     for (var i = 0; i < steps; i++) {
@@ -534,6 +593,7 @@ class FlutterTextInputAdapter
 
   /// Emits [count] DEL (or forward-delete) keys without flushing composing state.
   void _emitDeleteKeys(int count, {required bool forward}) {
+    _typedTail = '';
     if (_ctrlActive) {
       _ctrlActive = false;
       _onStateChanged?.call();
@@ -761,13 +821,23 @@ class FlutterTextInputAdapter
                 cleaned.endsWith(' ') ||
                 cleaned.endsWith('\t') ||
                 cleaned.length >= 48))) {
-      _resetSentinel(refreshGeometry: true);
+      // A finished word joins the tail; a deleted word leaves it; anything else ends it.
+      if (cleaned.isEmpty) {
+        _resetSentinel(refreshGeometry: true, keepTail: true);
+      } else if (cleaned.endsWith(' ') && !cleaned.contains('\n')) {
+        final tail = _typedTail + cleaned;
+        _resetSentinel(refreshGeometry: true);
+        _typedTail = tail.length > 200 ? tail.substring(tail.length - 200) : tail;
+      } else {
+        _resetSentinel(refreshGeometry: true);
+      }
       return true;
     }
     return false;
   }
 
-  void _resetSentinel({bool refreshGeometry = false}) {
+  void _resetSentinel({bool refreshGeometry = false, bool keepTail = false}) {
+    if (!keepTail) _typedTail = '';
     _committedWord = '';
     _wordStart = _sentinelHalf;
     _currentValue = _baseValue;
@@ -844,6 +914,7 @@ class FlutterTextInputAdapter
 
   @override
   void connectionClosed() {
+    _typedTail = '';
     _floatingCursorActive = false;
     _committedWord = '';
     _wordStart = _sentinelHalf;

@@ -293,7 +293,11 @@ class _SessionPaneState extends State<SessionPane> {
         theme: theme,
         columnWidth: columnWidth,
         danger: true,
-        onTap: () => unawaited(ctrl.interruptActiveTerminal()),
+        onTap: () {
+          // ^C clears the agent's line, so the keyboard buffer must not keep its words.
+          _input.resetInputState();
+          unawaited(ctrl.interruptActiveTerminal());
+        },
       ),
       _KeyChip(
         label: 'Paste',

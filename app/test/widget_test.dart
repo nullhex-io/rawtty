@@ -2186,6 +2186,46 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  test('FlutterTextInputAdapter keeps the word in the keyboard buffer after a Backspace key press', () {
+    final sent = <List<int>>[];
+    final adapter = FlutterTextInputAdapter(isIOS: false);
+    adapter.attach(
+      onBytes: sent.add,
+      onStateChanged: () {},
+      isBracketedPaste: () => false,
+      isAppCursorKeys: () => false,
+    );
+    adapter.setAutocorrect(true);
+    adapter.updateEditingValue(_acv('n'));
+    adapter.updateEditingValue(_acv('nothint'));
+    // Gboard sends Backspace as a key press, then goes on with the word it still sees.
+    adapter.handleHardwareKey(
+      const KeyDownEvent(
+        physicalKey: PhysicalKeyboardKey.backspace,
+        logicalKey: LogicalKeyboardKey.backspace,
+        timeStamp: Duration.zero,
+      ),
+    );
+    adapter.updateEditingValue(_acv('nothing'));
+    adapter.updateEditingValue(_acv('nothing '));
+    expect(sent.expand((b) => b).toList(), [...utf8.encode('nothint'), 0x7f, ...utf8.encode('g ')]);
+
+    // Going back over the space into a finished word: the keyboard is shown that word again,
+    // so its next update carries the whole word and only the new letter is sent.
+    sent.clear();
+    adapter.updateEditingValue(_acv('on'));
+    adapter.updateEditingValue(_acv('on '));
+    const backspace = KeyDownEvent(
+      physicalKey: PhysicalKeyboardKey.backspace,
+      logicalKey: LogicalKeyboardKey.backspace,
+      timeStamp: Duration.zero,
+    );
+    adapter.handleHardwareKey(backspace); // the space
+    adapter.handleHardwareKey(backspace); // "n"
+    adapter.updateEditingValue(_acv('of'));
+    expect(sent.expand((b) => b).toList(), [...utf8.encode('on '), 0x7f, 0x7f, ...utf8.encode('f')]);
+  });
+
   test(
     'FlutterTextInputAdapter autocorrect mode echoes live chars and emits minimal backspace diff on iOS autocorrect',
     () {
