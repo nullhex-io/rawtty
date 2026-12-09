@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111821"/>
+      <stop offset="100%" stop-color="#070A0E"/>
+    </linearGradient>
+    <radialGradient id="emeraldGlow" cx="84" cy="84" r="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22C55E" stop-opacity="0.42"/>
+      <stop offset="60%" stop-color="#22C55E" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#22C55E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="border" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#22C55E" stop-opacity="0.24"/>
+    </linearGradient>
+    <linearGradient id="cursorGrad" x1="66" y1="80" x2="100" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#16A34A"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="28" fill="url(#bg)" stroke="url(#border)" stroke-width="2"/>
+  <circle cx="84" cy="84" r="34" fill="url(#emeraldGlow)"/>
+  <path d="M32 41L60 64L32 87" stroke="#F1F5F9" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="66" y="79" width="32" height="10.5" rx="5.25" fill="url(#cursorGrad)"/>
+</svg>

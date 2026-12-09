@@ -1,0 +1,536 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>rawtty — 120Hz Native Mobile Terminal &amp; Agent Console</title>
+  <meta name="description" content="Dense, zero-chrome 120Hz native mobile terminal and coding-agent console built with Rust, libghostty-vt, Flutter, ActivityKit, and E2E content-blind push.">
+  <meta property="og:title" content="rawtty — Your coding agents. 120Hz in your pocket.">
+  <meta property="og:description" content="Native mobile SSH terminal and coding-agent console for foldables, iOS, and Android. Built on russh, libghostty-vt, and zero-knowledge E2E push.">
+  <meta property="og:type" content="website">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="bg-layer" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-glow bg-glow-1"></div>
+    <div class="bg-glow bg-glow-2"></div>
+  </div>
+
+  <header class="nav-wrap">
+    <nav class="nav container">
+      <a class="brand" href="#top" aria-label="rawtty home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 128 128" width="32" height="32" fill="none">
+            <rect x="2" y="2" width="124" height="124" rx="28" fill="#0B1016" stroke="rgba(255,255,255,0.16)" stroke-width="3"/>
+            <path d="M32 41L60 64L32 87" stroke="#F8FAFC" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+            <rect x="66" y="79" width="32" height="10.5" rx="5.25" fill="#22C55E"/>
+          </svg>
+        </span>
+        <span class="brand-name">rawtty</span>
+        <span class="brand-by">by nullhex</span>
+      </a>
+      <div class="nav-links">
+        <a href="#preview">Preview</a>
+        <a href="#features">Features</a>
+        <a href="#architecture">Security</a>
+        <a href="#quickstart">Quick Start</a>
+      </div>
+      <div class="nav-actions">
+        <a class="btn btn-ghost" href="https://github.com/nullhex-io/rawtty" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.72 0 0 .84-.28 2.75 1.05A9.38 9.38 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/></svg>
+          GitHub
+        </a>
+        <a class="btn btn-primary" href="#quickstart">Get Started</a>
+      </div>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero container">
+      <div class="hero-copy">
+        <div class="eyebrow">
+          <span class="pulse-dot" aria-hidden="true"></span>
+          Rust + libghostty-vt &middot; iOS &amp; Android &middot; Foldable-First
+        </div>
+        <h1>Your coding agents.<br><span class="accent-gradient">120Hz in your pocket.</span></h1>
+        <p class="hero-lead">
+          A dense, zero-chrome native mobile terminal and agent console for <code>herdr-core</code>.
+          Switch between row-cached 120Hz Raw VT and High-Space Chat View, approve blocked agents from Dynamic Island or Android Live Updates, and pair in seconds over QR.
+        </p>
+        <div class="hero-cta">
+          <a class="btn btn-primary btn-lg" href="https://github.com/nullhex-io/rawtty" target="_blank" rel="noopener">
+            View Source on GitHub
+          </a>
+          <a class="btn btn-secondary btn-lg" href="#preview">
+            Try Live UI Preview
+          </a>
+          <button class="cmd-pill" type="button" data-copy="rawtty pair" aria-label="Copy rawtty pair command">
+            <span class="cmd-prompt">$</span>
+            <code>rawtty pair</code>
+            <span class="copy-tag">Copy</span>
+          </button>
+        </div>
+        <div class="hero-metrics">
+          <div class="metric">
+            <span class="metric-val">8ms</span>
+            <span class="metric-label">120Hz frame coalesce</span>
+          </div>
+          <div class="metric">
+            <span class="metric-val">&lt;5 MB</span>
+            <span class="metric-label">Pure-Swift E2E push NSE</span>
+          </div>
+          <div class="metric">
+            <span class="metric-val">16 KB</span>
+            <span class="metric-label">Android page aligned</span>
+          </div>
+          <div class="metric">
+            <span class="metric-val">0</span>
+            <span class="metric-label">Plaintext bytes on relay</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Interactive Multi-Posture Showcase -->
+      <section id="preview" class="stage-section">
+        <div class="stage-controls">
+          <div class="seg-tabs" role="tablist" aria-label="Device preview mode">
+            <button class="seg-tab active" role="tab" aria-selected="true" data-mode="chat">Unfolded Chat</button>
+            <button class="seg-tab" role="tab" aria-selected="false" data-mode="vt">120Hz Raw VT</button>
+            <button class="seg-tab" role="tab" aria-selected="false" data-mode="live">Live Activity</button>
+          </div>
+          <div class="theme-picker" aria-label="Live terminal theme">
+            <span class="theme-label">Theme:</span>
+            <button class="theme-dot active" data-theme="midnight" title="Midnight" style="--dot:#38BDF8;--dot-bg:#0C0E12"></button>
+            <button class="theme-dot" data-theme="oled" title="OLED Black" style="--dot:#22C55E;--dot-bg:#000000"></button>
+            <button class="theme-dot" data-theme="tokyo" title="Tokyo Night" style="--dot:#7AA2F7;--dot-bg:#1A1B26"></button>
+            <button class="theme-dot" data-theme="catppuccin" title="Catppuccin Mocha" style="--dot:#CBA6F7;--dot-bg:#1E1E2E"></button>
+            <button class="theme-dot" data-theme="daylight" title="Daylight" style="--dot:#0284C7;--dot-bg:#F8FAFC"></button>
+          </div>
+        </div>
+
+        <!-- MODE 1 & 2: Unfolded Foldable Frame -->
+        <div class="device-frame" id="foldable-frame" data-theme="midnight">
+          <div class="foldable-shell">
+            <!-- Left Sidebar -->
+            <aside class="app-sidebar" id="demo-sidebar">
+              <div class="sb-top">
+                <div class="sb-host">
+                  <span class="status-dot green"></span>
+                  <span class="sb-host-name">devbox</span>
+                </div>
+                <div class="sb-icons">
+                  <span title="New session">+</span>
+                  <span title="Settings">&#9881;</span>
+                </div>
+              </div>
+              <div class="sb-filters">
+                <span class="chip active">Agents 5</span>
+                <span class="chip">Terms 8</span>
+                <span class="chip">All 13</span>
+              </div>
+
+              <div class="sb-group">PINNED</div>
+              <button class="sess-tile active" type="button" data-session="rawtty">
+                <span class="sess-row">
+                  <span class="sess-name"><span class="status-dot amber"></span> agy-rawtty</span>
+                  <span class="badge amber">BLOCKED</span>
+                </span>
+                <span class="sess-sub">t7q &middot; Allow cargo release build?</span>
+              </button>
+
+              <div class="sb-group">PROJECTS</div>
+              <button class="sess-tile" type="button" data-session="workstation">
+                <span class="sess-row">
+                  <span class="sess-name"><span class="status-dot green"></span> agy-workstation</span>
+                  <span class="badge green">DONE</span>
+                </span>
+                <span class="sess-sub">t7s &middot; Render comparison table</span>
+              </button>
+              <button class="sess-tile" type="button" data-session="claude-api">
+                <span class="sess-row">
+                  <span class="sess-name"><span class="status-dot cyan"></span> claude-relay</span>
+                  <span class="badge cyan">WORKING</span>
+                </span>
+                <span class="sess-sub">t4a &middot; Running push-v1 vector suite</span>
+              </button>
+              <button class="sess-tile" type="button" data-session="codex">
+                <span class="sess-row">
+                  <span class="sess-name"><span class="status-dot green"></span> codex-vt</span>
+                  <span class="badge green">DONE</span>
+                </span>
+                <span class="sess-sub">t2k &middot; Verified 16 KB ELF align</span>
+              </button>
+
+              <div class="sb-usage">
+                <span class="usage-pill green">Gemini 3%/32%</span>
+                <span class="usage-pill amber">Claude 83%</span>
+              </div>
+            </aside>
+
+            <!-- Center Session Pane -->
+            <div class="app-main">
+              <div class="pane-header">
+                <div class="pane-title">
+                  <span class="status-dot amber" id="pane-dot"></span>
+                  <span id="pane-name">agy-rawtty</span>
+                </div>
+                <div class="pane-controls">
+                  <span class="pin-btn" title="Pinned">&#128204;</span>
+                  <div class="vt-chat-pill">
+                    <button type="button" class="pill-btn" data-mode-switch="vt">VT</button>
+                    <button type="button" class="pill-btn active" data-mode-switch="chat">Chat</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- CHAT PANEL -->
+              <div class="pane-body" id="panel-chat">
+                <div class="chat-feed">
+                  <div class="tool-chip" id="demo-tool-chip">
+                    <button class="tool-chip-head" type="button" id="demo-tool-toggle">
+                      <span>&#9679; Ran (cargo test --workspace &amp;&amp; flutter test)</span>
+                      <span class="tool-caret">&#9662;</span>
+                    </button>
+                    <pre class="tool-chip-body" hidden>test result: ok. all workspace suites passed (rawtty-core, rawtty-cli, rawtty-crypto)
+Flutter widget &amp; parser suite passed!</pre>
+                  </div>
+
+                  <div class="agent-msg">
+                    <p>Row-cached 120Hz rendering and native table parsing are verified. Here is the frame budget comparison across views:</p>
+                    <div class="native-table-card">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Surface</th>
+                            <th>Cadence</th>
+                            <th>Work per tick</th>
+                            <th>Notes</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td><strong>Raw VT</strong></td>
+                            <td><code>120Hz (8ms)</code></td>
+                            <td>1 dirty row</td>
+                            <td><code>TerminalRowRenderCache</code> reuses clean shaped <code>TextPainter</code>s</td>
+                          </tr>
+                          <tr>
+                            <td><strong>Chat View</strong></td>
+                            <td><code>0Hz idle</code></td>
+                            <td>0 re-parses</td>
+                            <td>Cursor-only blinks never rebuild composer or parse transcript</td>
+                          </tr>
+                          <tr>
+                            <td><strong>Live Push</strong></td>
+                            <td><code>On-device</code></td>
+                            <td><code>&lt;5 MB</code> NSE</td>
+                            <td>X25519 + XChaCha20-Poly1305; relay stays content-blind</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <p class="muted-note">Interactive sample preview &middot; click tabs, themes, or Hide/List on the rail.</p>
+                  </div>
+
+                  <div class="user-bubble">ship it to main and update the docs</div>
+                </div>
+
+                <div class="composer-bar">
+                  <span class="composer-attach" title="Attach or paste image">&#128444;</span>
+                  <span class="composer-placeholder">Message agent&hellip; (hold Space to glide cursor)</span>
+                  <span class="composer-send">&uarr;</span>
+                </div>
+              </div>
+
+              <!-- RAW VT PANEL -->
+              <div class="pane-body hidden" id="panel-vt">
+                <div class="vt-viewport">
+                  <pre class="vt-screen"><span class="ansi-dim">dev@devbox:~/rawtty$</span> <span class="ansi-bright">cargo test --workspace</span>
+<span class="ansi-green">   Compiling</span> rawtty-core v0.1.0 (libghostty-vt static)
+<span class="ansi-green">    Finished</span> test profile in 1.42s
+     Running unittests src/lib.rs (rawtty-core)
+test tests::vt_mode_2026_and_metadata_only_updates ... <span class="ansi-green">ok</span>
+test tests::mux_credit_flow_control_and_utf8_split ... <span class="ansi-green">ok</span>
+test tests::put_file_sanitizes_names_and_bounds    ... <span class="ansi-green">ok</span>
+test tests::input_epoch_gate_discards_blackout     ... <span class="ansi-green">ok</span>
+test result: <span class="ansi-green">ok.</span> 18 passed; 0 failed; 0 ignored
+
+<span class="ansi-dim">dev@devbox:~/rawtty$</span> <span class="ansi-cyan">./scripts/check-elf-16k.sh librawtty_core.so</span>
+  LOAD  0x000000  R    <span class="ansi-amber">Align 0x4000</span>
+  LOAD  0x197d40  R E  <span class="ansi-amber">Align 0x4000</span>
+<span class="ansi-green">PASS:</span> all LOAD segments are &gt;= 16 KB aligned.
+<span class="ansi-dim">dev@devbox:~/rawtty$</span> <span class="vt-cursor"> </span></pre>
+
+                  <!-- Floating D-pad overlay (toggled by ✥ button) -->
+                  <div class="dpad-overlay" id="demo-dpad" hidden>
+                    <div class="dpad-bar"><span>Nav Pad</span><button type="button" id="close-dpad">&times;</button></div>
+                    <div class="dpad-grid">
+                      <button type="button" data-key="ESC">Esc</button>
+                      <button type="button" data-key="UP">&uarr;</button>
+                      <button type="button" data-key="TAB">Tab</button>
+                      <button type="button" data-key="LEFT">&larr;</button>
+                      <button type="button" class="dpad-enter" data-key="ENTER">&crarr;</button>
+                      <button type="button" data-key="RIGHT">&rarr;</button>
+                      <button type="button" data-key="SPACE">&#9251;</button>
+                      <button type="button" data-key="DOWN">&darr;</button>
+                      <button type="button" data-key="CTRLC">^C</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="vt-keybar">
+                  <span>Esc</span>
+                  <span>Tab</span>
+                  <span>Ctrl</span>
+                  <span class="key-accent">&crarr;</span>
+                  <button type="button" class="key-btn" id="toggle-dpad" title="Toggle floating D-pad">&#10019;</button>
+                  <span>&uarr;</span>
+                  <span>&darr;</span>
+                  <span>Paste</span>
+                  <span>Img</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Duo Quick Rail -->
+            <div class="duo-rail">
+              <div class="rail-clock">
+                <span>02:08</span>
+                <span class="rail-bat">100%</span>
+              </div>
+              <div class="rail-buttons">
+                <button type="button" class="rail-btn" id="rail-hide-btn">
+                  <span>&laquo;</span>
+                  <small>Hide</small>
+                </button>
+                <button type="button" class="rail-btn rail-alert" id="rail-next-btn">
+                  <span>&#9197;</span>
+                  <small>Next !</small>
+                </button>
+                <button type="button" class="rail-btn">
+                  <span>&#8644;</span>
+                  <small>Last</small>
+                </button>
+                <button type="button" class="rail-btn rail-usage">
+                  <span>&#9719;</span>
+                  <small>83%</small>
+                </button>
+                <button type="button" class="rail-btn">
+                  <span>+</span>
+                  <small>New +</small>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- MODE 3: Live Activity Showcase -->
+        <div class="live-stage hidden" id="live-stage">
+          <div class="live-toggles">
+            <button type="button" class="scope-pill active" data-la-state="blocked">Needs Input (Default)</button>
+            <button type="button" class="scope-pill" data-la-state="working">Running</button>
+            <button type="button" class="scope-pill" data-la-state="done">Done</button>
+            <button type="button" class="scope-pill" data-la-state="private">Lock Screen Privacy</button>
+          </div>
+          <div class="live-grid">
+            <div class="live-col">
+              <div class="live-col-label">iOS Dynamic Island (Compact &amp; Expanded)</div>
+              <div class="di-compact" id="di-compact">
+                <span class="di-icon amber" id="di-c-icon">!</span>
+                <span class="di-camera"></span>
+                <span class="di-trailing"><i class="di-dot amber" id="di-c-dot"></i><b id="di-c-chip">Action</b></span>
+              </div>
+              <div class="di-expanded">
+                <div class="di-exp-top">
+                  <div class="di-badge amber" id="di-e-badge">!</div>
+                  <div class="di-exp-titles">
+                    <div class="di-title" id="di-e-title">agy-rawtty</div>
+                    <div class="di-sub" id="di-e-host">devbox</div>
+                  </div>
+                  <div class="di-pill amber" id="di-e-pill">Needs Input</div>
+                </div>
+                <div class="di-exp-detail" id="di-e-detail">Allow Bash command: cargo build --release?</div>
+              </div>
+            </div>
+
+            <div class="live-col">
+              <div class="live-col-label">Lock Screen &amp; Android 16/17 Promoted Live Update</div>
+              <div class="lock-card">
+                <div class="di-exp-top">
+                  <div class="di-badge amber lg" id="lc-badge">!</div>
+                  <div class="di-exp-titles">
+                    <div class="di-title" id="lc-title">agy-rawtty</div>
+                    <div class="di-sub" id="lc-sub">devbox &middot; 1 waiting</div>
+                  </div>
+                  <div class="di-pill amber" id="lc-pill">Needs Input</div>
+                </div>
+                <div class="di-exp-detail" id="lc-detail">Allow Bash command: cargo build --release?</div>
+              </div>
+              <div class="android-chip-row">
+                <span class="android-capsule amber" id="and-capsule">
+                  <span class="cap-mark">&gt;_</span>
+                  <span id="and-chip">Action</span>
+                </span>
+                <span class="android-note">Honors <code>Needs Input</code>, <code>Input &amp; Done</code>, <code>All Active</code>, and <code>Pinned Only</code> across foreground &amp; background E2E pushes.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Feature Bento Grid -->
+    <section id="features" class="section container">
+      <div class="section-head">
+        <span class="section-tag">CAPABILITIES</span>
+        <h2>Built for engineers who supervise real agents on the move.</h2>
+        <p>Every frame, keystroke, and push notification is engineered for speed, density, and privacy.</p>
+      </div>
+      <div class="bento-grid">
+        <article class="bento-card">
+          <div class="card-icon emerald">&gt;_</div>
+          <h3>120Hz Row-Cached VT</h3>
+          <p>Official <code>libghostty-vt</code> paired with <code>russh</code> and 8ms frame coalescing. Clean rows reuse shaped <code>TextPainter</code>s so typing and blinking cursors stay silky at 120fps.</p>
+        </article>
+        <article class="bento-card">
+          <div class="card-icon cyan">&#9776;</div>
+          <h3>High-Space Chat View</h3>
+          <p>Toggle any agent between Raw VT and a full-bleed conversational view with native scrollable tables, collapsible tool chips, image upload via <code>terminal.put</code>, and an isolated zero-lag composer.</p>
+        </article>
+        <article class="bento-card">
+          <div class="card-icon indigo">&#8862;</div>
+          <h3>Foldable &amp; Duo Native</h3>
+          <p>Hinge-aware split-pane shell with drag-resizable and hideable sidebar, session pinning, Spacebar cursor gliding, floating D-pad/Enter pad, and a thumb quick rail for iPhone Duo.</p>
+        </article>
+        <article class="bento-card">
+          <div class="card-icon amber">&#9673;</div>
+          <h3>Needs-Input Live Activity</h3>
+          <p>Dynamic Island, iOS Lock Screen Live Activities, and Android 16/17 Promoted Live Updates default to <strong>Needs Input</strong> so you only get tapped when an agent genuinely waits on you.</p>
+        </article>
+        <article class="bento-card">
+          <div class="card-icon emerald">&#128274;</div>
+          <h3>Zero-Knowledge E2E Push</h3>
+          <p>Alerts are encrypted on your host with X25519 + XChaCha20-Poly1305 and decrypted strictly on-device inside a pure-Swift NSE (&lt;5 MB, zero Flutter/Rust code) and Android Keystore service.</p>
+        </article>
+        <article class="bento-card">
+          <div class="card-icon cyan">&#9733;</div>
+          <h3>Themes, Fonts &amp; Quotas</h3>
+          <p>6 bundled OFL monospace fonts, 9 curated themes, gradient or custom photo backdrops, and live multi-provider AI quota tracking via <code>rawtty usage --publish</code>.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Architecture & Security -->
+    <section id="architecture" class="section container">
+      <div class="section-head">
+        <span class="section-tag">ARCHITECTURE &amp; SECURITY</span>
+        <h2>Direct SSH. Blind relay. Zero cloud lock-in.</h2>
+        <p>Your terminal traffic never touches a third-party server, and push relays only see opaque AEAD ciphertext.</p>
+      </div>
+      <div class="arch-flow">
+        <div class="arch-node">
+          <div class="arch-kicker">MOBILE CLIENT</div>
+          <h3>iOS &amp; Android</h3>
+          <ul>
+            <li>Flutter Impeller + <code>rawtty-core</code> FFI</li>
+            <li>Keychain / Android Keystore private keys</li>
+            <li>Pinned SHA-256 SSH host fingerprints</li>
+            <li>Isolated &lt;5 MB pure-Swift NSE</li>
+          </ul>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">
+          <span>SSH + Mux</span>
+          <div class="arrow-line"></div>
+          <span>LAN / Tailscale</span>
+        </div>
+        <div class="arch-node arch-node-highlight">
+          <div class="arch-kicker">YOUR DEVELOPER HOST</div>
+          <h3>herdr-core + rawtty CLI</h3>
+          <ul>
+            <li>Device-bound Ed25519 keys via <code>rawtty-gate</code></li>
+            <li>6-digit SAS verification on QR enrollment</li>
+            <li><code>rawtty-notify</code> encrypts alerts locally</li>
+            <li><code>rawtty usage --publish</code> pushes AI quotas</li>
+          </ul>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">
+          <span>AEAD Ciphertext</span>
+          <div class="arrow-line"></div>
+          <span>XChaCha20-Poly1305</span>
+        </div>
+        <div class="arch-node">
+          <div class="arch-kicker">CONTENT-BLIND RELAY</div>
+          <h3>APNs &amp; FCM</h3>
+          <ul>
+            <li>Zero plaintext titles, prompts, or hostnames</li>
+            <li>Sealed push handles + per-device X25519</li>
+            <li>Decrypted strictly on your unlocked/first-unlocked device</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Start -->
+    <section id="quickstart" class="section container">
+      <div class="section-head">
+        <span class="section-tag">QUICK START</span>
+        <h2>Paired and live in 60 seconds.</h2>
+      </div>
+      <div class="steps-grid">
+        <div class="step-card">
+          <div class="step-num">01</div>
+          <h3>Install the host CLI</h3>
+          <p>Build <code>rawtty</code> and <code>rawtty-gate</code> from the Rust workspace on your Linux or macOS dev box.</p>
+          <div class="code-box">
+            <pre><code>cd rust
+cargo build --release -p rawtty-cli
+install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/</code></pre>
+            <button class="copy-mini" type="button" data-copy="cd rust && cargo build --release -p rawtty-cli && install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/">Copy</button>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">02</div>
+          <h3>Pair via compact QR</h3>
+          <p>Generate a short-lived bootstrap QR right in your terminal and scan from rawtty on iOS or Android.</p>
+          <div class="code-box">
+            <pre><code>rawtty pair</code></pre>
+            <button class="copy-mini" type="button" data-copy="rawtty pair">Copy</button>
+          </div>
+        </div>
+        <div class="step-card">
+          <div class="step-num">03</div>
+          <h3>Enable live alerts &amp; quotas</h3>
+          <p>Start the background E2E push watcher and publish live multi-provider AI quota snapshots.</p>
+          <div class="code-box">
+            <pre><code>rawtty notify --install-systemd
+rawtty usage --publish
+rawtty doctor</code></pre>
+            <button class="copy-mini" type="button" data-copy="rawtty notify --install-systemd && rawtty usage --publish && rawtty doctor">Copy</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <div class="footer-left">
+      <span class="brand-name">rawtty</span>
+      <span class="footer-sep">&middot;</span>
+      <span>Built by <strong>nullhex</strong></span>
+      <span class="footer-sep">&middot;</span>
+      <span>Apache-2.0</span>
+    </div>
+    <div class="footer-links">
+      <a href="https://github.com/nullhex-io/rawtty" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/nullhex-io/rawtty/blob/main/README.md" target="_blank" rel="noopener">README</a>
+      <a href="https://github.com/nullhex-io/rawtty/actions" target="_blank" rel="noopener">CI Builds</a>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
