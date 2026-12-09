@@ -50,6 +50,7 @@ class _SessionPaneState extends State<SessionPane> {
   double _navRight = 10.0;
   double _navBottom = 10.0;
   String? _lastInputTerminalId;
+  SessionViewMode? _lastViewMode;
 
   @override
   void initState() {
@@ -72,7 +73,15 @@ class _SessionPaneState extends State<SessionPane> {
   }
 
   void _syncAutocorrect() {
-    _input.setAutocorrect(widget.store.prefs.keyboardAutocorrect == 'all');
+    final prefs = widget.store.prefs;
+    // Only close the VT keyboard on an actual VT -> Chat view switch, not unrelated prefs changes.
+    if (_lastViewMode == SessionViewMode.vt &&
+        prefs.viewMode == SessionViewMode.chat &&
+        _input.isAttached) {
+      _input.hideKeyboard();
+    }
+    _lastViewMode = prefs.viewMode;
+    _input.setAutocorrect(prefs.keyboardAutocorrect == 'all');
   }
 
   void _onControllerChanged() {

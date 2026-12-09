@@ -807,7 +807,9 @@ async fn run_session_loop<F>(
                         Some(SessionCmd::Scroll { epoch, delta }) => {
                             if epoch == active_epoch && input_gate.is_current(epoch) {
                                 if let Some(bytes) = vt.encode_scroll_bytes(delta) {
-                                    let _ = data_tx.try_send(Frame::data(attach_channel, bytes));
+                                    if !bytes.is_empty() {
+                                        let _ = data_tx.try_send(Frame::data(attach_channel, bytes));
+                                    }
                                 } else {
                                     vt.scroll_viewport(delta as isize);
                                     force_full_next = true;

@@ -290,11 +290,25 @@ mod tests {
             b"\x1b[?2026l\x1b[?9l\x1b[?1000l\x1b[?1001l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?2004l\x1b[?1l\x1b[?66l\x1b[?2031l\x1b[?2048l\x1b[?1049l\x1b[?1047l\x1b[?47l\x1b[?1049h\x1b[?1000h\x1b[?1002h\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[?2004h\x1b[?2031h\x1b[?9001l",
         );
         assert!(vt.is_alt_screen());
+        // One wheel tick per 3 drag lines; sub-tick drags return Some(empty), never None
+        // (None would fall through to local scrollback).
+        assert_eq!(vt.encode_scroll_bytes(-1), Some(Vec::new()));
+        assert_eq!(vt.encode_scroll_bytes(-1), Some(Vec::new()));
+        assert_eq!(vt.encode_scroll_bytes(-1), Some(b"\x1b[<64;40;12M".to_vec()));
+        // Direction reversal drops the stale opposite-sign remainder.
+        assert_eq!(vt.encode_scroll_bytes(-2), Some(Vec::new()));
+        assert_eq!(vt.encode_scroll_bytes(1), Some(Vec::new()));
+        assert_eq!(vt.encode_scroll_bytes(1), Some(Vec::new()));
+        assert_eq!(vt.encode_scroll_bytes(1), Some(b"\x1b[<65;40;12M".to_vec()));
+        // Multi-tick drags emit several ticks, clamped to 20.
         assert_eq!(
-            vt.encode_scroll_bytes(-2),
+            vt.encode_scroll_bytes(-6),
             Some(b"\x1b[<64;40;12M\x1b[<64;40;12M".to_vec())
         );
-        assert_eq!(vt.encode_scroll_bytes(1), Some(b"\x1b[<65;40;12M".to_vec()));
+        assert_eq!(
+            vt.encode_scroll_bytes(300),
+            Some(b"\x1b[<65;40;12M".repeat(20))
+        );
 
         // Disabling mouse + alt screen returns cleanly to local scrollback.
         vt.write_bytes(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l");

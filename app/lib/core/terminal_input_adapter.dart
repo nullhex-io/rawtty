@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/services.dart';
 
@@ -48,11 +49,12 @@ enum TerminalSpecialKey {
   deleteKey,
 }
 
-/// Flutter `TextInputClient` implementation using a centered zero-width sentinel buffer
+/// Flutter `TextInputClient` implementation using a centered sentinel buffer (ASCII spaces in autocorrect mode)
 /// (`\u200B` × 32, caret at offset 16) so:
 /// - Pressing Backspace on an empty buffer reliably produces DEL (`0x7f`)
 /// - Android Spacebar trackpad swipes (Gboard/Honor/SwiftKey `setSelection`) emit Left/Right arrows
-/// - iOS Spacebar floating-cursor trackpad drags receive a non-zero virtual editable box & caret rect
+/// - iOS Spacebar floating-cursor trackpad drags get per-character selection rects (see
+///   [_syncEditableGeometry])
 class FlutterTextInputAdapter
     with TextInputClient
     implements TerminalInputAdapter {
@@ -64,12 +66,32 @@ class FlutterTextInputAdapter
       '\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B'
       '\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B'
       '\u200B\u200B\u200B\u200B\u200B\u200B\u200B\u200B';
-  static const TextEditingValue _baseValue = TextEditingValue(
-    text: _sentinelBuf,
-    selection: TextSelection.collapsed(offset: _sentinelHalf),
-  );
+
+  FlutterTextInputAdapter({bool? isIOS}) : _isIOS = isIOS ?? Platform.isIOS;
+
+  final bool _isIOS;
+
+  // Virtual editable geometry inside every iPhone portrait & landscape viewport so UIKit
+  // floating-cursor drags have unclamped headroom in all 4 directions.
+  static const double _geoBoxW = 360.0;
+  static const double _geoBoxH = 320.0;
+  static const double _geoCenterX = 180.0;
+  static const double _geoCaretY = 160.0;
+  static const double _geoCharW = 8.0;
+  static const double _geoCharH = 20.0;
+
+  // Raw mode pads with zero-width sentinels. Autocorrect mode pads with real ASCII spaces
+  // (iOS UITextChecker does not see word boundaries across zero-width characters):
+  // 16 leading everywhere, plus 16 trailing on Android only.
+  int get _suffixLen => (_autocorrect && _isIOS) ? 0 : _sentinelHalf;
+  int get _baseLen => _sentinelHalf + _suffixLen;
+  TextEditingValue get _baseValue => TextEditingValue(
+        text: _autocorrect ? ' ' * _baseLen : _sentinelBuf,
+        selection: const TextSelection.collapsed(offset: _sentinelHalf),
+      );
 
   TextInputConnection? _connection;
+  bool _geoRefreshBit = false;
   void Function(List<int> bytes)? _onBytes;
   VoidCallback? _onStateChanged;
   bool Function() _isBracketedPaste = () => false;
@@ -77,8 +99,9 @@ class FlutterTextInputAdapter
 
   bool _ctrlActive = false;
   bool _autocorrect = false;
-  TextEditingValue _currentValue = _baseValue;
+  late TextEditingValue _currentValue = _baseValue;
   String _committedWord = '';
+  int _wordStart = _sentinelHalf;
   int _lastSelectionOffset = _sentinelHalf;
   bool _floatingCursorActive = false;
   Offset? _floatingCursorLastOffset;
@@ -117,16 +140,49 @@ class FlutterTextInputAdapter
         keyboardAppearance: Brightness.dark,
       );
 
-  void _syncEditableGeometry() {
+  void _syncEditableGeometry({bool forceRefresh = false}) {
     final conn = _connection;
     if (conn == null || !conn.attached) return;
-    // Provide a virtual editable rect & centered caret rect so iOS UIKit always enables
-    // Spacebar floating-cursor trackpad drags in all 4 directions without clamping to (0, 0).
+    // iOS reads caretRectForPosition / closestPositionToPoint from selection rects (setCaretRect
+    // is macOS-only). Without them the caret anchors at (0, 0) and floating-cursor drags clamp there.
+    // On raw-mode keystrokes iOS insertText: splits native _selectionRects in place; flipping a
+    // 0.01 pt vertical bit on forceRefresh bypasses TextInputConnection's listEquals cache so the
+    // native rect array resets cleanly back to text.length instead of growing unboundedly.
+    if (forceRefresh) {
+      _geoRefreshBit = !_geoRefreshBit;
+    }
+    final topY = _geoCaretY + (_geoRefreshBit ? 0.01 : 0.0);
     conn.setEditableSizeAndTransform(
-      const Size(1000, 1000),
+      const Size(_geoBoxW, _geoBoxH),
       Matrix4.identity(),
     );
-    const caret = Rect.fromLTWH(500, 500, 2, 20);
+    final text = _currentValue.text;
+    final sel = _currentValue.selection;
+    final caretOffset =
+        sel.isValid ? sel.baseOffset.clamp(0, text.length) : text.length;
+    final maxLeftSpan = _geoCenterX - 8.0;
+    final charW = (caretOffset > 0 && caretOffset * _geoCharW > maxLeftSpan)
+        ? maxLeftSpan / caretOffset
+        : _geoCharW;
+    final startX = _geoCenterX - caretOffset * charW;
+    conn.setSelectionRects(<SelectionRect>[
+      for (var i = 0; i < text.length; i++)
+        SelectionRect(
+          position: i,
+          bounds: Rect.fromLTWH(
+            startX + i * charW,
+            topY,
+            charW,
+            _geoCharH,
+          ),
+        ),
+    ]);
+    final caret = Rect.fromLTWH(
+      startX + caretOffset * charW,
+      topY,
+      2.0,
+      _geoCharH,
+    );
     conn.setCaretRect(caret);
     conn.setComposingRect(caret);
   }
@@ -134,12 +190,24 @@ class FlutterTextInputAdapter
   @override
   void setAutocorrect(bool enabled) {
     if (_autocorrect == enabled) return;
+    _flushComposingIfAny();
     _autocorrect = enabled;
     _committedWord = '';
+    _wordStart = _sentinelHalf;
+    _currentValue = _baseValue;
+    _lastSelectionOffset = _sentinelHalf;
     if (isAttached) {
-      _connection!.updateConfig(_buildConfig());
-      _syncEditableGeometry();
-      _resetSentinel();
+      if (_isIOS) {
+        // iOS ignores autocorrect/enableSuggestions in TextInput.updateConfig. Close the stale
+        // connection without calling showKeyboard() so changing Settings never pops the keyboard
+        // over SettingsScreen; the next tap on VT attaches a fresh view with the new config.
+        _connection!.close();
+        _connection = null;
+        _onStateChanged?.call();
+      } else {
+        _connection!.updateConfig(_buildConfig());
+        _resetSentinel(refreshGeometry: true);
+      }
     }
   }
 
@@ -155,6 +223,7 @@ class FlutterTextInputAdapter
       _connection = TextInput.attach(this, _buildConfig());
       _currentValue = _baseValue;
       _committedWord = '';
+      _wordStart = _sentinelHalf;
       _lastSelectionOffset = _sentinelHalf;
       _connection!.setEditingState(_baseValue);
     }
@@ -176,11 +245,11 @@ class FlutterTextInputAdapter
   void _flushComposingIfAny() {
     final v = _currentValue;
     if (v.composing.isValid && !v.composing.isCollapsed) {
-      final cleaned = v.text.replaceAll(_sentinel, '');
       if (_autocorrect) {
-        _emitWordDiff(_committedWord, cleaned);
-      } else if (cleaned.isNotEmpty) {
-        sendRawBytes(encodeTypedText(cleaned));
+        _emitWordDiff(_committedWord, _splitAutocorrect(v).body);
+      } else {
+        final cleaned = v.text.replaceAll(_sentinel, '');
+        if (cleaned.isNotEmpty) sendRawBytes(encodeTypedText(cleaned));
       }
       _resetSentinel();
     } else if (_autocorrect && _committedWord.isNotEmpty) {
@@ -452,81 +521,98 @@ class FlutterTextInputAdapter
     for (var i = 0; i < steps; i++) {
       _sendArrowKeyRaw(key);
     }
-    if (recenterAtEdge && (nextOffset <= 2 || nextOffset >= _sentinelLen - 2)) {
-      _resetSentinel();
+    // iOS autocorrect mode has no trailing pad, so only the left edge needs recentering there.
+    if (recenterAtEdge &&
+        (nextOffset <= 2 || (_suffixLen > 0 && nextOffset >= _baseLen - 2))) {
+      _resetSentinel(refreshGeometry: true);
+    } else if (_autocorrect && _committedWord.isEmpty) {
+      // Keep the word anchor aligned with the moved caret inside the empty space buffer so
+      // typing right after a Spacebar swipe emits only the typed text (no phantom DELs/spaces).
+      _wordStart = nextOffset.clamp(0, _baseLen);
     }
+  }
+
+  /// Emits [count] DEL (or forward-delete) keys without flushing composing state.
+  void _emitDeleteKeys(int count, {required bool forward}) {
+    if (_ctrlActive) {
+      _ctrlActive = false;
+      _onStateChanged?.call();
+    }
+    for (var i = 0; i < count; i++) {
+      sendRawBytes(forward ? utf8.encode('\x1b[3~') : const [0x7f]);
+    }
+  }
+
+  /// Splits an autocorrect-mode buffer into leading-space count and the typed body.
+  ///
+  /// The body starts at [_wordStart] (normally 16, or the post-swipe caret inside an empty
+  /// buffer). On Android up to `_baseLen - _wordStart` trailing pad spaces are stripped, but only
+  /// those at or after the selection end so a typed trailing space survives even when an IME
+  /// suggestion swallowed part of the trailing pad.
+  ({int leading, String body}) _splitAutocorrect(TextEditingValue v) {
+    final text = v.text;
+    var leading = 0;
+    while (leading < text.length && text.codeUnitAt(leading) == 0x20) {
+      leading++;
+    }
+    final anchor = _wordStart;
+    final start = leading < anchor ? leading : anchor;
+    var end = text.length;
+    final trailingPad = _suffixLen > 0 ? (_baseLen - anchor).clamp(0, _baseLen) : 0;
+    if (trailingPad > 0) {
+      final sel = v.selection;
+      final selEnd = sel.isValid
+          ? (sel.baseOffset > sel.extentOffset ? sel.baseOffset : sel.extentOffset)
+          : start;
+      final floor = selEnd > start ? selEnd.clamp(start, text.length) : start;
+      var stripped = 0;
+      while (stripped < trailingPad &&
+          end > floor &&
+          text.codeUnitAt(end - 1) == 0x20) {
+        end--;
+        stripped++;
+      }
+    }
+    return (leading: leading, body: text.substring(start, end));
   }
 
   @override
   void updateEditingValue(TextEditingValue value) {
-    _currentValue = value;
-    final text = value.text;
-    final cleaned = text.replaceAll(_sentinel, '');
-
-    if (!_autocorrect) {
-      // Wait until IME composition (e.g., Gboard glide or CJK preedit) finishes committing.
-      if (value.composing.isValid && !value.composing.isCollapsed) {
-        return;
-      }
-      if (cleaned.isEmpty) {
-        if (text == _sentinelBuf) {
-          // Pure selection movement across centered sentinel buffer (Android Spacebar swipe).
-          if (value.selection.isValid && value.selection.isCollapsed) {
-            _emitSelectionCursorDelta(
-              value.selection.baseOffset.clamp(0, _sentinelLen),
-              recenterAtEdge: true,
-            );
-          }
-          return;
-        }
-        if (text.isEmpty || text.length < _sentinelLen) {
-          final isForwardDelete = text.isNotEmpty &&
-              value.selection.isValid &&
-              value.selection.isCollapsed &&
-              value.selection.baseOffset >= _lastSelectionOffset;
-          final deleted = text.isEmpty
-              ? 1
-              : (_sentinelLen - text.length).clamp(1, 32);
-          for (var i = 0; i < deleted; i++) {
-            sendSpecialKey(
-              isForwardDelete
-                  ? TerminalSpecialKey.deleteKey
-                  : TerminalSpecialKey.backspace,
-            );
-          }
-          _resetSentinel();
-          return;
-        }
-        _resetSentinel();
-        return;
-      }
-
-      if (cleaned.length > 1 && cleaned.contains('\n')) {
-        _committedWord = '';
-        _currentValue = _baseValue;
-        sendPasteText(cleaned);
-      } else {
-        sendRawBytes(encodeTypedText(cleaned));
-      }
-      _resetSentinel();
+    // During an active iOS floating-cursor drag, updateFloatingCursor owns cursor movement;
+    // ignore UIKit selection updates (e.g. 2-finger selection) so buffered words are never re-echoed.
+    if (_floatingCursorActive) {
+      _currentValue = value;
       return;
     }
+    final resetRan = _handleEditingValue(value);
+    if (!resetRan) _syncEditableGeometry();
+  }
 
-    // Autocorrect mode: keep the active word buffered (inside centered sentinel) so iOS/Android
-    // predictive bar & autocorrect can revise it cleanly, while still echoing every char live.
+  /// Returns `true` when [_resetSentinel] already synced state and geometry.
+  bool _handleEditingValue(TextEditingValue value) {
+    _currentValue = value;
+    final text = value.text;
+    if (_autocorrect) {
+      return _handleAutocorrectValue(value);
+    }
+    final cleaned = text.replaceAll(_sentinel, '');
+
+    // Wait until IME composition (e.g., Gboard glide or CJK preedit) finishes committing.
+    if (value.composing.isValid && !value.composing.isCollapsed) {
+      return false;
+    }
     if (cleaned.isEmpty) {
-      if (text == _sentinelBuf && _committedWord.isEmpty) {
+      if (text == _sentinelBuf) {
+        // Pure selection movement across centered sentinel buffer (Android Spacebar swipe).
         if (value.selection.isValid && value.selection.isCollapsed) {
           _emitSelectionCursorDelta(
             value.selection.baseOffset.clamp(0, _sentinelLen),
             recenterAtEdge: true,
           );
         }
-        return;
+        return false;
       }
-      if (_committedWord.isNotEmpty) {
-        _emitWordDiff(_committedWord, '');
-      } else if (text.isEmpty || text.length < _sentinelLen) {
+      if (text.isEmpty || text.length < _sentinelLen) {
         final isForwardDelete = text.isNotEmpty &&
             value.selection.isValid &&
             value.selection.isCollapsed &&
@@ -541,11 +627,92 @@ class FlutterTextInputAdapter
                 : TerminalSpecialKey.backspace,
           );
         }
+        _resetSentinel(refreshGeometry: true);
+        return true;
       }
-      _resetSentinel();
-      return;
+      _resetSentinel(refreshGeometry: true);
+      return true;
     }
 
+    if (cleaned.length > 1 && cleaned.contains('\n')) {
+      _committedWord = '';
+      _currentValue = _baseValue;
+      sendPasteText(cleaned);
+    } else {
+      sendRawBytes(encodeTypedText(cleaned));
+    }
+    _resetSentinel(refreshGeometry: true);
+    return true;
+  }
+
+  /// Autocorrect mode: keep the active word buffered (after the 16-space prefix) so the iOS/Android
+  /// predictive bar & autocorrect can revise it cleanly, while still echoing every char live.
+  bool _handleAutocorrectValue(TextEditingValue value) {
+    final text = value.text;
+    final sp = _splitAutocorrect(value);
+    final allSpace = sp.leading == text.length;
+
+    if (allSpace && _committedWord.isEmpty) {
+      if (text.length == _baseLen) {
+        // Pure selection movement (Android Spacebar swipe / iOS two-finger trackpad).
+        if (value.selection.isValid && value.selection.isCollapsed) {
+          _emitSelectionCursorDelta(
+            value.selection.baseOffset.clamp(0, _baseLen),
+            recenterAtEdge: true,
+          );
+        }
+        return false;
+      }
+      if (text.length > _baseLen) {
+        // Literal Space(s) typed on an empty buffer.
+        sendRawBytes(encodeTypedText(' ' * (text.length - _baseLen)));
+      } else {
+        // Backspace / forward-delete on the empty buffer eats pad spaces: one key per pad
+        // char (never 16 phantom backspaces when the whole buffer was cleared).
+        final isForwardDelete = _suffixLen > 0 &&
+            text.isNotEmpty &&
+            value.selection.isValid &&
+            value.selection.isCollapsed &&
+            value.selection.baseOffset >= _lastSelectionOffset;
+        final deleted =
+            text.isEmpty ? 1 : (_baseLen - text.length).clamp(1, _sentinelHalf);
+        _emitDeleteKeys(deleted, forward: isForwardDelete);
+      }
+      _resetSentinel(refreshGeometry: true);
+      return true;
+    }
+    if (allSpace && text.length < _baseLen) {
+      // Undo the echoed word; if a held Backspace also ate pad spaces (non-empty buffer),
+      // forward those extra deletes too, while Select-All + Delete (empty text) sends no phantom DELs.
+      _emitWordDiff(_committedWord, '');
+      if (text.isNotEmpty) {
+        final extra = (_baseLen - text.length).clamp(1, _sentinelHalf);
+        _emitDeleteKeys(extra, forward: false);
+      }
+      _resetSentinel(refreshGeometry: true);
+      return true;
+    }
+    if (!allSpace && sp.leading < _wordStart) {
+      // Undo the echoed word first. Only emit prefix backspaces when 1-2 pad spaces were eaten
+      // (e.g. iOS double-space-to-period turning the last pad space into ". "); a full-buffer
+      // replacement (Select-All + Paste/Type or Undo) must never emit 16 phantom backspaces!
+      _emitWordDiff(_committedWord, '');
+      final eaten = _wordStart - sp.leading;
+      if (eaten <= 2) {
+        _emitDeleteKeys(eaten, forward: false);
+      }
+      if (sp.body.length > 1 && sp.body.contains('\n')) {
+        _committedWord = '';
+        _currentValue = _baseValue;
+        sendPasteText(sp.body);
+      } else {
+        sendRawBytes(encodeTypedText(sp.body));
+      }
+      _resetSentinel(refreshGeometry: true);
+      return true;
+    }
+
+    final cleaned = sp.body;
     final isComposing = value.composing.isValid && !value.composing.isCollapsed;
     if (!isComposing &&
         cleaned == _committedWord &&
@@ -554,8 +721,8 @@ class FlutterTextInputAdapter
         value.selection.baseOffset != _lastSelectionOffset) {
       _emitSelectionCursorDelta(value.selection.baseOffset, recenterAtEdge: false);
       // Reset both _committedWord and the IME buffer so the next keystroke does not re-emit the old word!
-      _resetSentinel();
-      return;
+      _resetSentinel(refreshGeometry: true);
+      return true;
     }
 
     final singleTrailingNewline = _committedWord.isNotEmpty &&
@@ -569,15 +736,15 @@ class FlutterTextInputAdapter
       _committedWord = '';
       _currentValue = _baseValue;
       sendPasteText(cleaned);
-      _resetSentinel();
-      return;
+      _resetSentinel(refreshGeometry: true);
+      return true;
     }
 
     if (_ctrlActive && cleaned.isNotEmpty) {
       final lastChar = String.fromCharCode(cleaned.runes.last);
       sendRawBytes(encodeTypedText(lastChar));
-      _resetSentinel();
-      return;
+      _resetSentinel(refreshGeometry: true);
+      return true;
     }
 
     _emitWordDiff(_committedWord, cleaned);
@@ -593,16 +760,20 @@ class FlutterTextInputAdapter
             cleaned.endsWith('\n') ||
             cleaned.endsWith('\t') ||
             cleaned.length >= 48)) {
-      _resetSentinel();
+      _resetSentinel(refreshGeometry: true);
+      return true;
     }
+    return false;
   }
 
-  void _resetSentinel() {
+  void _resetSentinel({bool refreshGeometry = false}) {
     _committedWord = '';
+    _wordStart = _sentinelHalf;
     _currentValue = _baseValue;
     _lastSelectionOffset = _sentinelHalf;
     if (isAttached && !_floatingCursorActive) {
       _connection!.setEditingState(_baseValue);
+      _syncEditableGeometry(forceRefresh: refreshGeometry);
     }
   }
 
@@ -610,7 +781,7 @@ class FlutterTextInputAdapter
   void performAction(TextInputAction action) {
     if (action == TextInputAction.newline || action == TextInputAction.done) {
       sendSpecialKey(TerminalSpecialKey.enter);
-      _resetSentinel();
+      _resetSentinel(refreshGeometry: true);
     }
   }
 
@@ -619,7 +790,7 @@ class FlutterTextInputAdapter
     switch (point.state) {
       case FloatingCursorDragState.Start:
         _floatingCursorActive = true;
-        _floatingCursorLastOffset = point.offset;
+        _floatingCursorLastOffset = point.offset ?? Offset.zero;
         _floatingCursorAccumX = 0.0;
         _floatingCursorAccumY = 0.0;
       case FloatingCursorDragState.Update:
@@ -654,6 +825,8 @@ class FlutterTextInputAdapter
         _floatingCursorLastOffset = null;
         _floatingCursorAccumX = 0.0;
         _floatingCursorAccumY = 0.0;
+        // Re-center buffer + selection rects at (180, 160) for the next drag.
+        _resetSentinel(refreshGeometry: true);
     }
   }
 
@@ -664,6 +837,7 @@ class FlutterTextInputAdapter
   void connectionClosed() {
     _floatingCursorActive = false;
     _committedWord = '';
+    _wordStart = _sentinelHalf;
     _currentValue = _baseValue;
     _lastSelectionOffset = _sentinelHalf;
     _connection = null;

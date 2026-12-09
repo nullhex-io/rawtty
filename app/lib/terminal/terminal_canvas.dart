@@ -884,20 +884,30 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               return;
             }
             final vy = details.velocity.pixelsPerSecond.dy;
-            if (vy.abs() < 60.0) {
+            if (vy.abs() < 220.0) {
+              // Deliberate slow positioning drags stop cleanly when the finger lifts.
               _dragAccumPx = 0;
               return;
             }
-            final clampedVy = vy.clamp(-7000.0, 7000.0);
+            // Progressive ramp from 0 above the deadzone: gentle flicks stay slow and controllable
+            // at the start, while hard fast swipes still reach deep scrollback cleanly.
+            final excess = vy.abs() - 220.0;
+            final factor = (0.45 + (excess / 3000.0) * 0.45).clamp(0.45, 0.90);
+            final scaledVy = (vy.sign * excess * factor).clamp(-5500.0, 5500.0);
+            final minVel = metrics.cellHeight * 2.5;
+            if (scaledVy.abs() <= minVel) {
+              _dragAccumPx = 0;
+              return;
+            }
             _flingCellHeight = metrics.cellHeight;
             _lastFlingPx = 0.0;
             // Stop cleanly as soon as velocity drops below ~2.5 lines/s so there is zero dead tail
             // swallowing taps after visible scrolling stops!
             final sim = FrictionSimulation(
-              0.055,
+              0.04,
               0.0,
-              clampedVy,
-              tolerance: Tolerance(velocity: metrics.cellHeight * 2.5),
+              scaledVy,
+              tolerance: Tolerance(velocity: minVel),
             );
             _flingCtrl.animateWith(sim);
           },

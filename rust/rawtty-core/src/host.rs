@@ -1935,7 +1935,9 @@ where
                     if let Some(ref mut att) = active_attach {
                         if ep == conn_epoch && att.attach_gen == gen && att.terminal_id == terminal_id {
                             if let Some(bytes) = att.vt.encode_scroll_bytes(delta_lines) {
-                                let _ = norm_tx.try_send(Frame::data(att.channel, bytes));
+                                if !bytes.is_empty() {
+                                    let _ = norm_tx.try_send(Frame::data(att.channel, bytes));
+                                }
                             } else {
                                 att.vt.scroll_viewport(delta_lines as isize);
                                 att.dirty_pending = true;

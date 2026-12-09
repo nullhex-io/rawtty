@@ -181,7 +181,12 @@ pub struct VtEngine {
     cached_title: String,
     last_modes: (bool, bool, bool),
     utf8_buf: Vec<u8>,
+    /// Sub-tick remainder of finger-drag lines while the TUI owns mouse wheel input.
+    wheel_accum: i32,
 }
+
+/// Claude Code / tmux / vim scroll 3 lines per wheel tick, so one tick per 3 drag lines.
+const LINES_PER_WHEEL_TICK: i32 = 3;
 
 // SAFETY: VtEngine owns all Ghostty handles and cb_state exclusively and never shares them across threads.
 unsafe impl Send for VtEngine {}
@@ -288,6 +293,7 @@ impl VtEngine {
             cached_title: String::new(),
             last_modes: (false, false, false),
             utf8_buf: vec![0u8; 64],
+            wheel_accum: 0,
         })
     }
 
@@ -350,7 +356,11 @@ impl VtEngine {
     /// owns its own viewport via mouse tracking (`?1000h`/`?1002h`/`?1003h` + `?1006h`)
     /// or the alternate screen buffer (`?1049h`). Returns `None` on normal primary-screen
     /// shells so the caller scrolls local libghostty-vt scrollback instead.
-    pub fn encode_scroll_bytes(&self, delta_lines: i32) -> Option<Vec<u8>> {
+    ///
+    /// Under mouse tracking, drag lines accumulate until a full wheel tick
+    /// (`LINES_PER_WHEEL_TICK`) is reached; a sub-tick drag returns `Some(vec![])` so the
+    /// caller neither sends bytes nor falls through to local scrollback.
+    pub fn encode_scroll_bytes(&mut self, delta_lines: i32) -> Option<Vec<u8>> {
         if delta_lines == 0 {
             return None;
         }
@@ -361,7 +371,16 @@ impl VtEngine {
         let scroll_up = delta_lines < 0;
 
         if mouse_tracking {
-            let count = delta_lines.unsigned_abs().clamp(1, 20) as usize;
+            if self.wheel_accum != 0 && self.wheel_accum.signum() != delta_lines.signum() {
+                self.wheel_accum = 0;
+            }
+            self.wheel_accum += delta_lines;
+            let ticks = self.wheel_accum / LINES_PER_WHEEL_TICK;
+            self.wheel_accum -= ticks * LINES_PER_WHEEL_TICK;
+            if ticks == 0 {
+                return Some(Vec::new());
+            }
+            let count = ticks.unsigned_abs().clamp(1, 20) as usize;
             let cx = (self.cols / 2).max(1);
             let cy = (self.rows / 2).max(1);
             let btn: u8 = if scroll_up { 64 } else { 65 };
@@ -381,6 +400,8 @@ impl VtEngine {
             }
             return Some(out);
         }
+
+        self.wheel_accum = 0;
 
         if self.is_alt_screen() {
             let count = delta_lines.unsigned_abs().clamp(1, 10) as usize;

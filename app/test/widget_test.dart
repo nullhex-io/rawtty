@@ -66,6 +66,16 @@ HostTerminalInfo _term({
   );
 }
 
+/// Autocorrect-mode IME buffer: 16 leading ASCII spaces, then [body], then 16 trailing spaces
+/// on Android (none on iOS), with the caret at the end of [body] unless [caret] is given.
+TextEditingValue _acv(String body, {bool ios = false, int? caret}) {
+  final pad = ' ' * 16;
+  return TextEditingValue(
+    text: '$pad$body${ios ? '' : pad}',
+    selection: TextSelection.collapsed(offset: caret ?? 16 + body.length),
+  );
+}
+
 void main() {
   test(
     'FlutterTextInputAdapter handles empty-buffer backspace, sticky Ctrl, and bracketed paste',
@@ -1863,7 +1873,7 @@ duplicate Telegram loop completely stopped.
     'FlutterTextInputAdapter autocorrect mode echoes live chars and emits minimal backspace diff on iOS autocorrect',
     () {
       final sent = <List<int>>[];
-      final adapter = FlutterTextInputAdapter();
+      final adapter = FlutterTextInputAdapter(isIOS: false);
       adapter.attach(
         onBytes: sent.add,
         onStateChanged: () {},
@@ -1873,10 +1883,10 @@ duplicate Telegram loop completely stopped.
       adapter.setAutocorrect(true);
 
       // Type "suto" live -> echoes "s", "u", "t", "o" immediately without waiting for Space.
-      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bs'));
-      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bsu'));
-      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bsut'));
-      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bsuto'));
+      adapter.updateEditingValue(_acv('s'));
+      adapter.updateEditingValue(_acv('su'));
+      adapter.updateEditingValue(_acv('sut'));
+      adapter.updateEditingValue(_acv('suto'));
       expect(
         utf8.decode(sent.expand((b) => b).toList()),
         equals('suto'),
@@ -1884,7 +1894,7 @@ duplicate Telegram loop completely stopped.
 
       // iOS autocorrects "suto" -> "auto " on Space -> emits 4x DEL (0x7f) + "auto "!
       sent.clear();
-      adapter.updateEditingValue(const TextEditingValue(text: '\u200Bauto '));
+      adapter.updateEditingValue(_acv('auto '));
       expect(
         sent.single,
         equals([0x7f, 0x7f, 0x7f, 0x7f, ...utf8.encode('auto ')]),
@@ -1892,7 +1902,7 @@ duplicate Telegram loop completely stopped.
 
       // Next word starts from fresh sentinel buffer.
       sent.clear();
-      adapter.updateEditingValue(const TextEditingValue(text: '\u200Btest'));
+      adapter.updateEditingValue(_acv('test'));
       expect(utf8.decode(sent.single), equals('test'));
       adapter.detach();
     },
@@ -2054,7 +2064,7 @@ duplicate Telegram loop completely stopped.
   test(
     'FlutterTextInputAdapter autocorrect emits Enter cleanly (not paste) and resets word on Tab/Paste',
     () {
-      final adapter = FlutterTextInputAdapter();
+      final adapter = FlutterTextInputAdapter(isIOS: false);
       final sent = <List<int>>[];
       adapter.attach(
         onBytes: sent.add,
@@ -2065,48 +2075,23 @@ duplicate Telegram loop completely stopped.
       adapter.setAutocorrect(true);
 
       // Typing "ls" then pressing Return must emit CR (0x0d), NOT bracketed paste!
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Bls',
-          selection: TextSelection.collapsed(offset: 3),
-        ),
-      );
+      adapter.updateEditingValue(_acv('ls'));
       expect(sent.last, equals(utf8.encode('ls')));
 
       sent.clear();
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Bls\n',
-          selection: TextSelection.collapsed(offset: 4),
-        ),
-      );
+      adapter.updateEditingValue(_acv('ls\n'));
       expect(sent, equals([[0x0d]]));
 
       // Simultaneous autocorrect + Return ("teh" -> "the\n") emits minimal diff + CR!
       sent.clear();
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Bteh',
-          selection: TextSelection.collapsed(offset: 4),
-        ),
-      );
+      adapter.updateEditingValue(_acv('teh'));
       sent.clear();
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Bthe\n',
-          selection: TextSelection.collapsed(offset: 5),
-        ),
-      );
+      adapter.updateEditingValue(_acv('the\n'));
       expect(sent, equals([[0x7f, 0x7f, 0x68, 0x65, 0x0d]]));
 
       // Genuine multi-char paste containing newline on empty buffer STILL uses bracketed paste!
       sent.clear();
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Becho hi\n',
-          selection: TextSelection.collapsed(offset: 9),
-        ),
-      );
+      adapter.updateEditingValue(_acv('echo hi\n'));
       expect(
         utf8.decode(sent.expand((e) => e).toList()),
         equals('\x1b[200~echo hi\r\x1b[201~'),
@@ -2114,22 +2099,12 @@ duplicate Telegram loop completely stopped.
 
       // Pressing Tab or Paste mid-word resets _committedWord so next char never backspaces past Tab!
       sent.clear();
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Bgit',
-          selection: TextSelection.collapsed(offset: 4),
-        ),
-      );
+      adapter.updateEditingValue(_acv('git'));
       sent.clear();
       adapter.sendSpecialKey(TerminalSpecialKey.tab);
       expect(sent, equals([[0x09]]));
       sent.clear();
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Bs',
-          selection: TextSelection.collapsed(offset: 2),
-        ),
-      );
+      adapter.updateEditingValue(_acv('s'));
       expect(sent, equals([utf8.encode('s')]));
 
       adapter.detach();
@@ -2687,7 +2662,7 @@ duplicate Telegram loop completely stopped.
   test(
     'FlutterTextInputAdapter autocorrect handles space-introducing Return and mid-word cursor move without duplication',
     () {
-      final adapter = FlutterTextInputAdapter();
+      final adapter = FlutterTextInputAdapter(isIOS: false);
       final sent = <List<int>>[];
       adapter.attach(
         onBytes: sent.add,
@@ -2698,19 +2673,9 @@ duplicate Telegram loop completely stopped.
       adapter.setAutocorrect(true);
 
       // 1) "alot" -> iOS autocorrects to "a lot\n" on Return: emits minimal diff + CR (NOT bracketed paste!)
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Balot',
-          selection: TextSelection.collapsed(offset: 5),
-        ),
-      );
+      adapter.updateEditingValue(_acv('alot'));
       sent.clear();
-      adapter.updateEditingValue(
-        const TextEditingValue(
-          text: '\u200Ba lot\n',
-          selection: TextSelection.collapsed(offset: 7),
-        ),
-      );
+      adapter.updateEditingValue(_acv('a lot\n'));
       expect(
         sent,
         equals([[0x7f, 0x7f, 0x7f, 0x20, 0x6c, 0x6f, 0x74, 0x0d]]),
@@ -2718,31 +2683,14 @@ duplicate Telegram loop completely stopped.
 
       // 2) Typing "abc", moving cursor left via Spacebar swipe, then typing "x" must NOT re-send "abc"!
       sent.clear();
-      final pre = '\u200B' * 16;
-      final post = '\u200B' * 16;
-      adapter.updateEditingValue(
-        TextEditingValue(
-          text: '${pre}abc$post',
-          selection: const TextSelection.collapsed(offset: 19),
-        ),
-      );
+      adapter.updateEditingValue(_acv('abc'));
       sent.clear();
       // Cursor moves 1 left (offset 19 -> 18) while text stays unchanged
-      adapter.updateEditingValue(
-        TextEditingValue(
-          text: '${pre}abc$post',
-          selection: const TextSelection.collapsed(offset: 18),
-        ),
-      );
+      adapter.updateEditingValue(_acv('abc', caret: 18));
       expect(sent, equals([utf8.encode('\x1b[D')]));
       // Next keystroke arrives on reset buffer -> emits ONLY 'x', never 'abc'!
       sent.clear();
-      adapter.updateEditingValue(
-        TextEditingValue(
-          text: '${pre}x$post',
-          selection: const TextSelection.collapsed(offset: 17),
-        ),
-      );
+      adapter.updateEditingValue(_acv('x'));
       expect(sent, equals([utf8.encode('x')]));
 
       adapter.detach();
@@ -2958,4 +2906,448 @@ duplicate Telegram loop completely stopped.
       store.dispose();
     },
   );
+
+  testWidgets(
+    'TerminalCanvasWidget slow drag lift does not fling and fast swipes retain deep scrollback reach',
+    (tester) async {
+      final scrolls = <int>[];
+      await _pumpScrollCanvas(tester, scrolls);
+
+      // ~180 px/s lift is below the 220 px/s deadzone: scrolling stops with the finger.
+      await tester.timedDrag(
+        find.byType(TerminalCanvasWidget),
+        const Offset(0, 180),
+        const Duration(seconds: 1),
+      );
+      final atLift = scrolls.length;
+      expect(atLift, greaterThan(0));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(scrolls.length, equals(atLift));
+
+      // Fast flick (4500 px/s) still reaches deep scrollback smoothly.
+      scrolls.clear();
+      await tester.fling(find.byType(TerminalCanvasWidget), const Offset(0, 140), 4500);
+      final fastLift = _absSum(scrolls);
+      await tester.pumpAndSettle();
+      final fastGlide = _absSum(scrolls) - fastLift;
+      expect(fastGlide, greaterThan(30));
+    },
+  );
+
+  testWidgets(
+    'TerminalCanvasWidget medium swipe glides smoothly and pointer down stops it',
+    (tester) async {
+      final scrolls = <int>[];
+      await _pumpScrollCanvas(tester, scrolls);
+      final canvas = find.byType(TerminalCanvasWidget);
+
+      await tester.fling(canvas, const Offset(0, 140), 1200);
+      final atLift = _absSum(scrolls);
+      await tester.pumpAndSettle();
+      final glide = _absSum(scrolls) - atLift;
+      expect(glide, inInclusiveRange(4, 24));
+
+      await tester.fling(canvas, const Offset(0, 140), 1200);
+      await tester.pump(const Duration(milliseconds: 100));
+      final gesture = await tester.startGesture(tester.getCenter(canvas));
+      final stopped = _absSum(scrolls);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(_absSum(scrolls), equals(stopped));
+      await gesture.up();
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'FlutterTextInputAdapter publishes in-screen iOS selection rects, refreshes raw-mode rects, and safely toggles autocorrect',
+    (tester) async {
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.textInput,
+        (call) async {
+          calls.add(call);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.textInput, null),
+      );
+      List<List<num>> lastRects() {
+        final c = calls.lastWhere((c) => c.method == 'TextInput.setSelectionRects');
+        return (c.arguments as List)
+            .map((r) => (r as List).cast<num>())
+            .toList();
+      }
+
+      final adapter = FlutterTextInputAdapter(isIOS: true);
+      adapter.attach(
+        onBytes: (_) {},
+        onStateChanged: () {},
+        isBracketedPaste: () => false,
+        isAppCursorKeys: () => false,
+      );
+      adapter.showKeyboard();
+
+      // Raw mode: 32 sentinel units inside iPhone screen bounds, caret at x = 180, y = 160.
+      var rects = lastRects();
+      expect(rects.length, equals(32));
+      expect(rects[15].sublist(0, 4), equals([172, 160, 8, 20]));
+      expect(rects[16][0], equals(180));
+      expect(rects[16][1], equals(160));
+
+      // Raw-mode keystroke resets sentinel and busts TextInputConnection's listEquals cache
+      // so native FlutterTextInputView._selectionRects never leaks past 32 entries.
+      calls.clear();
+      final pre = '\u200B' * 16;
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${pre}a$pre',
+          selection: const TextSelection.collapsed(offset: 17),
+        ),
+      );
+      expect(
+        calls.where((c) => c.method == 'TextInput.setSelectionRects').length,
+        equals(1),
+      );
+      expect(lastRects().length, equals(32));
+
+      // iOS ignores updateConfig: close stale connection WITHOUT popping keyboard over Settings.
+      calls.clear();
+      adapter.setAutocorrect(true);
+      final closeMethods = calls.map((c) => c.method).toList();
+      expect(closeMethods, contains('TextInput.clearClient'));
+      expect(closeMethods, isNot(contains('TextInput.updateConfig')));
+      expect(closeMethods, isNot(contains('TextInput.show')));
+      expect(adapter.isAttached, isFalse);
+
+      // Next tap on VT attaches fresh with autocorrect enabled and inline prediction off.
+      calls.clear();
+      adapter.showKeyboard();
+      final cfg =
+          (calls.firstWhere((c) => c.method == 'TextInput.setClient').arguments
+                  as List)[1]
+              as Map;
+      expect(cfg['autocorrect'], isTrue);
+      expect(cfg['enableSuggestions'], isTrue);
+      expect(cfg['enableInlinePrediction'], isNot(isTrue));
+      expect(adapter.isAttached, isTrue);
+
+      // iOS autocorrect buffer: 16 leading ASCII spaces, no trailing pad, caret at end (180, 160).
+      final edit =
+          calls.lastWhere((c) => c.method == 'TextInput.setEditingState').arguments
+              as Map;
+      expect(edit['text'], equals(' ' * 16));
+      expect(edit['selectionBase'], equals(16));
+      rects = lastRects();
+      expect(rects.length, equals(16));
+      expect(rects[15][0], equals(172));
+      expect(rects[15][2], equals(8));
+      expect(rects[15][3], equals(20));
+
+      // Long 40-char word in iOS autocorrect mode still centers caret at x = 180 (inside 360 pt box).
+      final longWord = 'a' * 40;
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 16}$longWord',
+          selection: const TextSelection.collapsed(offset: 56),
+        ),
+      );
+      rects = lastRects();
+      expect(rects.length, equals(56));
+      final lastRectRight = rects.last[0] + rects.last[2];
+      expect(lastRectRight, closeTo(180.0, 0.5));
+      expect(rects.first[0], closeTo(8.0, 0.5));
+
+      // Android updates config in-place via TextInput.updateConfig without closing/reopening.
+      adapter.detach();
+      final androidAdapter = FlutterTextInputAdapter(isIOS: false);
+      androidAdapter.attach(
+        onBytes: (_) {},
+        onStateChanged: () {},
+        isBracketedPaste: () => false,
+        isAppCursorKeys: () => false,
+      );
+      androidAdapter.showKeyboard();
+      calls.clear();
+      androidAdapter.setAutocorrect(true);
+      final androidMethods = calls.map((c) => c.method).toList();
+      expect(androidMethods, contains('TextInput.updateConfig'));
+      expect(androidMethods, isNot(contains('TextInput.clearClient')));
+      expect(androidAdapter.isAttached, isTrue);
+      androidAdapter.detach();
+    },
+  );
+
+  test(
+    'FlutterTextInputAdapter iOS autocorrect handles autocorrect, deletes, paste, double-space and floating cursor safely',
+    () {
+      final sent = <List<int>>[];
+      final adapter = FlutterTextInputAdapter(isIOS: true);
+      adapter.attach(
+        onBytes: sent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => true,
+        isAppCursorKeys: () => false,
+      );
+      adapter.setAutocorrect(true);
+      TextEditingValue v(String body) => _acv(body, ios: true);
+
+      // "teh" -> iOS autocorrects to "the " on Space.
+      adapter.updateEditingValue(v('teh'));
+      expect(sent.last, equals(utf8.encode('teh')));
+      sent.clear();
+      adapter.updateEditingValue(v('the '));
+      expect(sent, equals([[0x7f, 0x7f, 0x68, 0x65, 0x20]]));
+
+      // Literal Space on the empty buffer.
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: ' ' * 17,
+          selection: const TextSelection.collapsed(offset: 17),
+        ),
+      );
+      expect(sent, equals([[0x20]]));
+
+      // Backspace on the empty buffer emits ONE DEL, never 16 phantom ones.
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: ' ' * 15,
+          selection: const TextSelection.collapsed(offset: 15),
+        ),
+      );
+      expect(sent, equals([[0x7f]]));
+      sent.clear();
+      adapter.updateEditingValue(const TextEditingValue(text: ''));
+      expect(sent, equals([[0x7f]]));
+
+      // Select-All + Delete only undoes the echoed word (0 phantom DELs).
+      adapter.updateEditingValue(v('abc'));
+      sent.clear();
+      adapter.updateEditingValue(const TextEditingValue(text: ''));
+      expect(sent, equals([[0x7f, 0x7f, 0x7f]]));
+
+      // Held Backspace deleting buffered "a" + 2 pad spaces emits 1 + 2 = 3 DELs.
+      adapter.updateEditingValue(v('a'));
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: ' ' * 14,
+          selection: const TextSelection.collapsed(offset: 14),
+        ),
+      );
+      expect(sent.expand((e) => e).toList(), equals([0x7f, 0x7f, 0x7f]));
+
+      // Double-space-to-period rewrites the last pad space into ". ".
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 15}. ',
+          selection: const TextSelection.collapsed(offset: 17),
+        ),
+      );
+      expect(sent, equals([[0x7f], utf8.encode('. ')]));
+
+      // Full-buffer replacement / Select-All + Paste sends 0 phantom DELs and uses bracketed paste.
+      sent.clear();
+      adapter.updateEditingValue(
+        const TextEditingValue(
+          text: 'echo 1\necho 2',
+          selection: TextSelection.collapsed(offset: 13),
+        ),
+      );
+      expect(
+        utf8.decode(sent.expand((e) => e).toList()),
+        equals('\x1b[200~echo 1\recho 2\x1b[201~'),
+      );
+
+      // Floating cursor ignores mid-drag selection updates (no duplicate "hello") and emits arrows.
+      sent.clear();
+      adapter.updateEditingValue(v('hello'));
+      sent.clear();
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(
+          state: FloatingCursorDragState.Start,
+          offset: Offset.zero,
+        ),
+      );
+      // Simulated iOS 2-finger selection update while drag is active must NOT re-emit "hello"!
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 16}hello',
+          selection: const TextSelection(baseOffset: 18, extentOffset: 21),
+        ),
+      );
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(
+          state: FloatingCursorDragState.Update,
+          offset: const Offset(-25, 0),
+        ),
+      );
+      adapter.updateFloatingCursor(
+        RawFloatingCursorPoint(state: FloatingCursorDragState.End),
+      );
+      expect(sent, equals([utf8.encode('\x1b[D'), utf8.encode('\x1b[D')]));
+      sent.clear();
+      adapter.updateEditingValue(v('x'));
+      expect(sent, equals([utf8.encode('x')]));
+
+      // Switching autocorrect flushes any active composing text instead of silently dropping it.
+      adapter.setAutocorrect(false);
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${'\u200B' * 16}ni${'\u200B' * 16}',
+          selection: const TextSelection.collapsed(offset: 18),
+          composing: const TextRange(start: 16, end: 18),
+        ),
+      );
+      expect(sent, isEmpty);
+      adapter.setAutocorrect(true);
+      expect(sent, equals([utf8.encode('ni')]));
+      adapter.detach();
+    },
+  );
+
+  test(
+    'FlutterTextInputAdapter Android autocorrect uses 16+16 spaces for autocorrect, backspace and spacebar swipe',
+    () {
+      final sent = <List<int>>[];
+      final adapter = FlutterTextInputAdapter(isIOS: false);
+      adapter.attach(
+        onBytes: sent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => false,
+        isAppCursorKeys: () => false,
+      );
+      adapter.setAutocorrect(true);
+
+      // Backspace on the empty 32-space buffer emits ONE DEL.
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: ' ' * 31,
+          selection: const TextSelection.collapsed(offset: 15),
+        ),
+      );
+      expect(sent, equals([[0x7f]]));
+
+      // Literal Space on the empty buffer.
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: ' ' * 33,
+          selection: const TextSelection.collapsed(offset: 17),
+        ),
+      );
+      expect(sent, equals([[0x20]]));
+
+      // Spacebar swipe left to offset 14, then typing 'x' at offset 14 must emit ONLY 'x'
+      // (no phantom DEL and no stray trailing space!).
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: ' ' * 32,
+          selection: const TextSelection.collapsed(offset: 14),
+        ),
+      );
+      expect(sent, equals([utf8.encode('\x1b[D'), utf8.encode('\x1b[D')]));
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 14}x${' ' * 18}',
+          selection: const TextSelection.collapsed(offset: 15),
+        ),
+      );
+      expect(sent, equals([utf8.encode('x')]));
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 14}x ${' ' * 18}',
+          selection: const TextSelection.collapsed(offset: 16),
+        ),
+      );
+
+      // Spacebar swipe right to offset 18, then typing 'y' at offset 18 emits ONLY 'y' (no stray leading space!).
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: ' ' * 32,
+          selection: const TextSelection.collapsed(offset: 18),
+        ),
+      );
+      expect(sent, equals([utf8.encode('\x1b[C'), utf8.encode('\x1b[C')]));
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 18}y${' ' * 14}',
+          selection: const TextSelection.collapsed(offset: 19),
+        ),
+      );
+      expect(sent, equals([utf8.encode('y')]));
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 18}y ${' ' * 14}',
+          selection: const TextSelection.collapsed(offset: 20),
+        ),
+      );
+
+      // "teh" -> "the " even when IME swallowed a trailing pad space and selection is non-collapsed.
+      sent.clear();
+      adapter.updateEditingValue(_acv('teh'));
+      sent.clear();
+      adapter.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 16}the ${' ' * 15}',
+          selection: const TextSelection(baseOffset: 16, extentOffset: 20),
+        ),
+      );
+      expect(sent, equals([[0x7f, 0x7f, 0x68, 0x65, 0x20]]));
+      adapter.detach();
+    },
+  );
+}
+
+int _absSum(List<int> lines) => lines.fold(0, (a, b) => a + b.abs());
+
+Future<void> _pumpScrollCanvas(
+  WidgetTester tester,
+  List<int> scrolls, {
+  double fontSize = 13.0,
+}) async {
+  final vm = TerminalViewModel();
+  vm.applySnapshot(
+    const TerminalSnapshot(
+      cols: 60,
+      rows: 8,
+      defaultFgArgb: 0xFFE6EAF0,
+      defaultBgArgb: 0xFF0C0E12,
+      cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+      dirtyRows: [],
+      fullRedraw: true,
+      title: '',
+      altScreen: false,
+      bracketedPaste: false,
+      appCursorKeys: false,
+    ),
+  );
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 480,
+          height: 320,
+          child: TerminalCanvasWidget(
+            key: ValueKey(fontSize),
+            viewModel: vm,
+            fontSize: fontSize,
+            onGridSizeChanged: (_, _) {},
+            onTap: () {},
+            onScrollLines: scrolls.add,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
