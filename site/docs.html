@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation - rawtty</title>
+  <meta name="description" content="Technical documentation for rawtty: architecture, libghostty-vt terminal behavior, push-v1 encryption, host CLI, and mobile builds.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="docs-header">
+    <div class="docs-header-inner">
+      <a class="docs-brand" href="index.html">
+        <img src="favicon.svg" width="22" height="22" alt="">
+        <span>rawtty</span>
+      </a>
+      <nav class="docs-top-nav" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a class="active" href="docs.html" aria-current="page">Docs</a>
+        <a href="https://github.com/nullhex-io/rawtty">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar" aria-label="Documentation sections">
+      <div class="docs-sidebar-group">
+        <p class="docs-sidebar-title">Guide</p>
+        <ul>
+          <li><a href="#overview" class="is-current">Overview</a></li>
+          <li><a href="#install">Install &amp; Pair</a></li>
+          <li><a href="#terminal">Terminal &amp; Input</a></li>
+          <li><a href="#chat">Chat View</a></li>
+        </ul>
+      </div>
+      <div class="docs-sidebar-group">
+        <p class="docs-sidebar-title">Reference</p>
+        <ul>
+          <li><a href="#protocol">Architecture &amp; Protocol</a></li>
+          <li><a href="#security">Security &amp; push-v1</a></li>
+          <li><a href="#cli">Host CLI</a></li>
+          <li><a href="#building">Building from Source</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <article class="docs-content">
+      <section id="overview">
+        <h1>rawtty Documentation</h1>
+        <p class="docs-intro">
+          <code>rawtty</code> is a native iOS and Android SSH terminal and agent console for <code>herdr-core</code>. It embeds <code>russh</code> and the official <code>libghostty-vt</code> static library over Rust FFI (<code>flutter_rust_bridge</code>), rendering both a row-cached VT viewport and a structured Chat transcript view over one persistent SSH connection.
+        </p>
+        <p>
+          Every terminal session remains a real PTY on the host. Switching between <strong>Raw VT</strong> and <strong>Chat View</strong> switches only the client presentation without re-attaching or dropping state.
+        </p>
+      </section>
+
+      <section id="install">
+        <h2>Install &amp; Pair</h2>
+        <p>
+          Build and install the host binaries (<code>rawtty</code> and <code>rawtty-gate</code>) on the Linux or macOS machine running <code>herdr-core</code>:
+        </p>
+        <div class="code-block">
+          <pre><code>cd rust
+cargo build --release -p rawtty-cli
+install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/</code></pre>
+        </div>
+        <p>
+          Verify host prerequisites, then start an interactive QR pairing session:
+        </p>
+        <div class="code-block">
+          <pre><code>rawtty doctor
+rawtty pair</code></pre>
+        </div>
+        <p>
+          <code>rawtty pair</code> opens a short-lived SSH bootstrap token and renders a half-block terminal QR code (<code>rawtty://pair?...</code>). Scan the QR code in the mobile app and confirm the 6-digit Short Authentication String (SAS) derived from both public keys. On confirmation, the host appends a forced-command entry restricted to <code>rawtty-gate</code> in <code>~/.ssh/authorized_keys</code> and pins the server's Ed25519 SHA-256 fingerprint on the phone.
+        </p>
+      </section>
+
+      <section id="terminal">
+        <h2>Terminal &amp; Input</h2>
+        <p>
+          Raw VT runs on <code>libghostty-vt</code> compiled into <code>librawtty_core</code> for <code>aarch64-apple-ios</code> and <code>aarch64-linux-android</code> (16 KB ELF page-aligned).
+        </p>
+
+        <div class="docs-table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Subsystem</th>
+                <th>Behavior</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>VT modes</td>
+                <td><code>?2004h</code> bracketed paste, <code>?2026h</code> synchronized output, <code>?1049h</code> alt screen, <code>?1000</code>/<code>?1002</code>/<code>?1003</code>/<code>?1006</code> mouse tracking, wide CJK/emoji cells, OSC window title and program status.</td>
+              </tr>
+              <tr>
+                <td>Render cache</td>
+                <td>Rust coalesces dirty snapshots at 8 ms. Flutter caches shaped <code>TextPainter</code> runs per row version in <code>TerminalRowRenderCache</code> so cursor ticks do not re-shape unchanged lines.</td>
+              </tr>
+              <tr>
+                <td>Scrolling</td>
+                <td><code>terminal.attach</code> requests <code>history: 2000</code> lines into <code>libghostty-vt</code>'s 2 MiB scrollback buffer. When a TUI enables DEC mouse tracking or alternate screen, vertical drags and inertial flings (<code>FrictionSimulation</code>, 0 ms tap-to-stop) emit SGR wheel sequences (<code>\x1b[&lt;64;cx;cyM</code> / <code>65</code>) or cursor keys.</td>
+              </tr>
+              <tr>
+                <td>Touch copy</td>
+                <td>Long-press selects the contiguous token under the finger, displays draggable start/end handles, and opens a <code>Copy / Line / Screen</code> toolbar. Stale selections clear automatically when scrolled output shifts underneath.</td>
+              </tr>
+              <tr>
+                <td>Hyperlinks</td>
+                <td>Strict <code>http://</code> and <code>https://</code> detection with balanced parentheses and soft-wrapped multi-row stitching. Highlighted with accent underlines and opened via native <code>UIApplication.open</code> / <code>Intent.ACTION_VIEW</code>.</td>
+              </tr>
+              <tr>
+                <td>Keyboard &amp; IME</td>
+                <td>Zero-width sentinel <code>TextInputClient</code>, sticky <code>Ctrl</code>, hardware keyboard passthrough, Spacebar cursor movement (iOS floating cursor + Android centered sentinel trackpad), floating draggable D-pad + Enter overlay, Hold <code>^C</code> interrupt, and configurable autocorrect (<code>off</code>, <code>chat</code>, <code>all</code>; default <code>chat</code>).</td>
+              </tr>
+              <tr>
+                <td>Image upload</td>
+                <td>Reads images directly from the native clipboard (<code>UIPasteboard</code> / <code>ClipboardManager</code>) or system photo picker (<code>PHPicker</code> / <code>ACTION_PICK_IMAGES</code>), normalizes to <code>&lt;=2048 px</code> PNG/JPEG, and uploads via <code>terminal.put</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="chat">
+        <h2>Chat View</h2>
+        <p>
+          Chat View merges <code>terminal.read</code> history backfill with live primary-screen lines to present CLI coding-agent sessions (Claude Code, Codex, Antigravity) without redraw stutter:
+        </p>
+        <ul>
+          <li>Subscribes strictly to <code>contentVersion</code> so cursor blink frames do not trigger widget rebuilds, and isolates the composer <code>TextField</code> from feed updates.</li>
+          <li>Renders Markdown, Unicode box-drawing, and multi-line wrapped CLI tables as horizontally scrollable native tables with single-tap copy buttons, stripping TUI border chrome and wrapped dash separators.</li>
+          <li>Supports native text selection (<code>SelectionArea</code>), clickable Markdown and bare links (including inside expanded tool chips), opening anchored at the bottom (<code>reverse: true</code>), and auto-scrolling when the soft keyboard opens.</li>
+          <li>Supports foldable split-pane layouts with hinge clearance, resizable/collapsible sidebar, session pinning, and an iPhone Duo thumb rail (<code>Hide/List</code>, <code>Next !</code>, <code>Last</code>, <code>Usage %</code>, <code>New +</code>).</li>
+        </ul>
+      </section>
+
+      <section id="protocol">
+        <h2>Architecture &amp; Wire Protocol</h2>
+        <p>
+          One persistent SSH connection per active host multiplexes framed <code>herdr-core connect</code> channels using a 9-byte little-endian header (<code>u32 channel</code>, <code>u8 kind</code>, <code>u32 len</code>):
+        </p>
+        <div class="code-block">
+          <pre><code>Mobile Client (iOS / Android)                        Host (Linux / macOS)
+--------------------------------------------------   -----------------------------------------
+Flutter / Impeller UI                                sshd -&gt; rawtty-gate -&gt; herdr-core connect
+  |- Raw VT Canvas (TerminalRowRenderCache, 8ms)     |- Ch 0 : JSON-RPC 2.0 (attach, send, put)
+  |- Chat View (parser, tables, SelectionArea)       |- Ch E : events.subscribe (authoritative)
+  |- ActivityKit / Android Promoted Live Updates     `- Ch N : PTY data, CREDIT, RESIZE, FOCUS
+  `- Rust rawtty-core (FRB FFI)
+       |- russh (Ed25519 + SHA-256 host-key pin)     rawtty-notify (systemd user unit)
+       `- libghostty-vt (C/Zig VT state machine)       `- push-v1 AEAD -&gt; blind relay -&gt; APNs/FCM
+                                                     rawtty usage --publish
+Pure-Swift NSE (&lt;5 MB) / Android Keystore FCM          `- writes multi-provider quota snapshot
+  `- X25519 + XChaCha20-Poly1305 decryption</code></pre>
+        </div>
+        <h3>Invariants</h3>
+        <ul>
+          <li><strong>Prioritized frame writer:</strong> <code>CREDIT</code>, <code>CLOSE</code>, and <code>terminal.interrupt</code> preempt queued keystrokes and normal RPCs.</li>
+          <li><strong>Epoch-gated input:</strong> Every <code>terminal.attach</code> creates a fresh <code>VtEngine</code> with a monotonic <code>attach_gen</code>. Input, wheel scroll, and resize frames pass through <code>AttachInputGate(conn_epoch, attach_gen, terminal_id)</code> and serialize on <code>data_tx</code> so stale input never replays across reconnects or session switches.</li>
+        </ul>
+      </section>
+
+      <section id="security">
+        <h2>Security &amp; <code>push-v1</code></h2>
+        <ul>
+          <li><strong>SSH keys:</strong> Device-bound Ed25519 private keys live in iOS Keychain (<code>kSecAttrAccessibleWhenUnlockedThisDeviceOnly</code>, isolated from the Notification Service Extension access group) and Android Keystore. Host keys are SHA-256 pinned; mismatches halt without auto-retry.</li>
+          <li><strong>Forced-command gate:</strong> Paired keys in <code>~/.ssh/authorized_keys</code> are restricted to <code>rawtty-gate</code>, limiting the SSH channel to <code>herdr-core connect</code> and quota snapshot reads.</li>
+          <li><strong>End-to-end encrypted push (<code>push-v1</code>):</strong> <code>rawtty-notify</code> encrypts alert payloads on the host using ephemeral X25519 ECDH + HKDF-SHA256 + XChaCha20-Poly1305 AEAD. The relay forwards opaque ciphertext only. Decryption runs on-device in a pure-Swift NSE (verified <code>&lt;5 MB</code> and zero Flutter/Rust linkage via <code>otool -L</code>) and Android <code>FcmPushService</code>. All three implementations share deterministic test vectors in <code>crypto/push-v1.json</code>.</li>
+          <li><strong>Live Activities:</strong> iOS ActivityKit and Android Promoted Live Updates support configurable visibility scopes (<code>needs_input</code> default, <code>needs_input_and_done</code>, <code>all_active</code>, <code>pinned_only</code>) and Lock Screen detail redaction.</li>
+        </ul>
+      </section>
+
+      <section id="cli">
+        <h2>Host CLI</h2>
+        <div class="docs-table-wrap">
+          <table class="docs-table">
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th>Description</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>rawtty pair</code></td>
+                <td>Start short-lived SSH bootstrap pairing, render terminal QR (<code>rawtty://pair?...</code>), and verify the 6-digit SAS.</td>
+              </tr>
+              <tr>
+                <td><code>rawtty devices</code></td>
+                <td>List enrolled devices, key fingerprints, and push registration state.</td>
+              </tr>
+              <tr>
+                <td><code>rawtty revoke &lt;id&gt;</code></td>
+                <td>Remove a device's <code>authorized_keys</code> entry and push registration.</td>
+              </tr>
+              <tr>
+                <td><code>rawtty notify --install-systemd</code></td>
+                <td>Install and start the <code>rawtty-notify</code> user unit watching <code>herdr-core</code> status events for E2E push alerts.</td>
+              </tr>
+              <tr>
+                <td><code>rawtty usage --publish</code></td>
+                <td>Collect and publish local provider quota snapshots (Gemini, Claude, Codex) for connected mobile clients.</td>
+              </tr>
+              <tr>
+                <td><code>rawtty doctor</code></td>
+                <td>Check <code>herdr-core</code> socket, <code>sshd</code>, <code>rawtty-gate</code> path, <code>authorized_keys</code> permissions, and relay reachability.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="building">
+        <h2>Building from Source</h2>
+        <p>
+          Requires Rust stable (<code>aarch64-linux-android</code> + <code>cargo-ndk</code> for Android; <code>aarch64-apple-ios</code> for iOS), Flutter <code>3.50.2</code>, Zig (fetched automatically by <code>scripts/build-libghostty-vt.sh</code>), and Android NDK <code>27.2.12479018</code> or Xcode 27+.
+        </p>
+
+        <h3>Android (arm64-v8a, 16 KB ELF alignment)</h3>
+        <div class="code-block">
+          <pre><code>./scripts/build-libghostty-vt.sh android
+(
+  cd rust
+  RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
+    cargo ndk -t arm64-v8a -P 26 -o ../app/android/app/src/main/jniLibs \
+    build -p rawtty-core --release
+)
+./scripts/check-elf-16k.sh app/android/app/src/main/jniLibs/arm64-v8a/librawtty_core.so
+
+cd app
+flutter pub get
+flutter build apk --release --target-platform android-arm64</code></pre>
+        </div>
+
+        <h3>iOS (Runner + Pure-Swift NSE + ActivityKit)</h3>
+        <div class="code-block">
+          <pre><code>./scripts/build-libghostty-vt.sh ios
+(cd rust &amp;&amp; cargo build -p rawtty-core --release --target aarch64-apple-ios)
+(cd app &amp;&amp; flutter pub get &amp;&amp; ruby ios/scripts/wire_nse.rb)</code></pre>
+        </div>
+        <p>
+          Signed archive builds, NSE linkage/size gates (<code>&lt;5 MB</code>), FRB symbol checks, and TestFlight uploads are defined in <a href="https://github.com/nullhex-io/rawtty/blob/main/.github/workflows/ci-ios.yml">.github/workflows/ci-ios.yml</a>.
+        </p>
+
+        <h3>Test Suites</h3>
+        <div class="code-block">
+          <pre><code>(cd rust &amp;&amp; cargo test --workspace)
+(cd app &amp;&amp; flutter analyze &amp;&amp; flutter test)
+(cd app/android &amp;&amp; ./gradlew :app:testDebugUnitTest --no-daemon)
+(cd app/ios/RawttyPushCrypto &amp;&amp; swift test)   # macOS</code></pre>
+        </div>
+      </section>
+    </article>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
