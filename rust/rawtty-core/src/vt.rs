@@ -186,8 +186,11 @@ pub struct VtEngine {
     wheel_accum: i32,
 }
 
-/// Claude Code / tmux / vim scroll 3 lines per wheel tick, so one tick per 3 drag lines.
-const LINES_PER_WHEEL_TICK: i32 = 3;
+/// Drag lines per wheel event sent to a TUI that owns the mouse. Claude Code 2.1.341 scrolls
+/// one line per wheel event (measured; faster only when events arrive under ~30 ms apart and
+/// its `wheelScrollAccelerationEnabled` is on), so 1 keeps the text under the finger. At 3 the
+/// text moved a third as far as the finger.
+const LINES_PER_WHEEL_TICK: i32 = 1;
 
 // SAFETY: VtEngine owns all Ghostty handles and cb_state exclusively and never shares them across threads.
 unsafe impl Send for VtEngine {}
