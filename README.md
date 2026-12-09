@@ -39,7 +39,8 @@
 </p>
 
 <p align="center">
-  <img src="site/shots/phone-vt.png" alt="rawtty portrait phone layout with Raw VT touch selection toolbar" width="360">
+  <img src="site/shots/phone-sessions.png" alt="rawtty session list on a phone, with one agent waiting for permission" width="300">
+  <img src="site/shots/phone-chat.png" alt="rawtty Chat View on a phone" width="300">
 </p>
 
 ## Quick Start

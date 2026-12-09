@@ -1,39 +1,29 @@
 (() => {
   'use strict';
 
-  // Homepage screenshot tab switcher
-  const tabs = Array.from(document.querySelectorAll('.shot-tab'));
-  const rawLink = document.getElementById('raw-shot-link');
-  const shotFiles = {
-    vt: 'shots/foldable-vt.png',
-    chat: 'shots/foldable-chat.png',
-    phone: 'shots/phone-vt.png',
-  };
-
-  if (tabs.length > 0) {
-    const activate = (key) => {
-      tabs.forEach((btn) => {
-        const active = btn.dataset.shot === key;
-        btn.setAttribute('aria-selected', active ? 'true' : 'false');
-        const panel = document.getElementById(btn.getAttribute('aria-controls'));
-        if (panel) panel.hidden = !active;
-      });
-      if (rawLink && shotFiles[key]) {
-        rawLink.href = shotFiles[key];
-      }
-    };
-
-    tabs.forEach((btn, index) => {
-      btn.addEventListener('click', () => activate(btn.dataset.shot));
-      btn.addEventListener('keydown', (e) => {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        e.preventDefault();
-        const next = (index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-        tabs[next].focus();
-        activate(tabs[next].dataset.shot);
-      });
+  // Homepage: Raw VT / Chat switch over the two foldable screenshots
+  const tabs = Array.from(document.querySelectorAll('.view-tab'));
+  const activate = (tab) => {
+    tabs.forEach((btn) => {
+      const active = btn === tab;
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      btn.tabIndex = active ? 0 : -1;
+      const panel = document.getElementById(btn.getAttribute('aria-controls'));
+      if (!panel) return;
+      panel.classList.toggle('is-active', active);
+      panel.setAttribute('aria-hidden', active ? 'false' : 'true');
     });
-  }
+  };
+  tabs.forEach((btn, index) => {
+    btn.addEventListener('click', () => activate(btn));
+    btn.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const next = tabs[(index + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+      next.focus();
+      activate(next);
+    });
+  });
 
   // Docs: subtle copy button on code blocks
   document.querySelectorAll('.code-block').forEach((wrap) => {

@@ -3,130 +3,173 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>rawtty</title>
-  <meta name="description" content="rawtty is a native iOS and Android SSH terminal and coding-agent client built with libghostty-vt and russh.">
+  <title>rawtty - check on your coding agents from your phone</title>
+  <meta name="description" content="rawtty is an iOS and Android app for the Claude Code, Codex and Antigravity sessions running on your own machine. See which agent is waiting on you and answer it from your phone.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-  <main class="home-main">
-    <section class="hero" aria-label="rawtty overview">
-      <div class="term-window" role="img" aria-label="rawtty terminal banner">
-        <div class="term-bar" aria-hidden="true">
-          <div class="term-dots">
-            <span></span><span></span><span></span>
-          </div>
-          <div class="term-title">rawtty</div>
-          <div class="term-spacer"></div>
+<body class="home">
+  <header class="home-header">
+    <a class="wordmark" href="index.html">
+      <img src="favicon.svg" width="26" height="26" alt="">
+      <span>rawtty</span>
+    </a>
+    <nav class="home-nav" aria-label="Primary">
+      <a href="docs.html">Docs</a>
+      <a href="https://github.com/nullhex-io/rawtty">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <h1>Check on your coding agents from your phone.</h1>
+        <p class="lead">
+          rawtty is an iOS and Android app for the Claude Code, Codex and Antigravity sessions running on your own machine. See which agent is working, which has finished and which is waiting on you, then answer it from wherever you are.
+        </p>
+        <div class="actions">
+          <a class="btn btn-solid" href="#setup">Set it up</a>
+          <a class="btn" href="docs.html">Read the docs</a>
         </div>
-        <div class="term-body">
-          <p class="term-cmd"><span class="prompt">$</span><span class="cmd">rawtty --version</span></p>
-          <p class="term-meta">rawtty 0.1.0 (libghostty-vt 1.0.2, russh, push-v1)</p>
-<pre class="ascii-art" aria-hidden="true">██████<span class="sh">╗</span>  █████<span class="sh">╗</span> ██<span class="sh">╗</span>    ██<span class="sh">╗</span>████████<span class="sh">╗</span>████████<span class="sh">╗</span>██<span class="sh">╗</span>   ██<span class="sh">╗</span>
-██<span class="sh">╔══</span>██<span class="sh">╗</span>██<span class="sh">╔══</span>██<span class="sh">╗</span>██<span class="sh">║</span>    ██<span class="sh">║╚══</span>██<span class="sh">╔══╝╚══</span>██<span class="sh">╔══╝╚</span>██<span class="sh">╗</span> ██<span class="sh">╔╝</span>
-██████<span class="sh">╔╝</span>███████<span class="sh">║</span>██<span class="sh">║</span> █<span class="sh">╗</span> ██<span class="sh">║</span>   ██<span class="sh">║</span>      ██<span class="sh">║</span>    <span class="sh">╚</span>████<span class="sh">╔╝</span>
-██<span class="sh">╔══</span>██<span class="sh">╗</span>██<span class="sh">╔══</span>██<span class="sh">║</span>██<span class="sh">║</span>███<span class="sh">╗</span>██<span class="sh">║</span>   ██<span class="sh">║</span>      ██<span class="sh">║</span>     <span class="sh">╚</span>██<span class="sh">╔╝</span>
-██<span class="sh">║</span>  ██<span class="sh">║</span>██<span class="sh">║</span>  ██<span class="sh">║╚</span>███<span class="sh">╔</span>███<span class="sh">╔╝</span>   ██<span class="sh">║</span>      ██<span class="sh">║</span>      ██<span class="sh">║</span>
-<span class="sh">╚═╝  ╚═╝╚═╝  ╚═╝ ╚══╝╚══╝    ╚═╝      ╚═╝      ╚═╝</span></pre>
-          <p class="term-sub">ios · android · foldables · herdr-core</p>
-          <p class="term-cursor-line"><span class="prompt">$</span><span class="cursor-block" aria-hidden="true"></span></p>
-        </div>
+        <p class="fineprint">Open source under Apache-2.0. Needs <code>herdr-core</code> on the machine your agents run on.</p>
       </div>
-
-      <p class="hero-lead">
-        <strong>rawtty</strong> is a native iOS and Android SSH terminal and coding-agent client built with <strong>libghostty-vt</strong> and <strong>russh</strong>.
-      </p>
-
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="docs.html">Documentation</a>
-        <a class="btn" href="https://github.com/nullhex-io/rawtty">GitHub</a>
-      </div>
-
-      <a class="hero-jump" href="#screenshots">Screenshots ↓</a>
-    </section>
-
-    <section class="shots-section" id="screenshots" aria-label="Application screenshots">
-      <div class="shots-bar">
-        <div class="shot-tabs" role="tablist" aria-label="Screenshot views">
-          <button class="shot-tab" type="button" role="tab" id="tab-vt" aria-selected="true" aria-controls="panel-vt" data-shot="vt">
-            Raw VT
-          </button>
-          <button class="shot-tab" type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="panel-chat" data-shot="chat">
-            Chat View
-          </button>
-          <button class="shot-tab" type="button" role="tab" id="tab-phone" aria-selected="false" aria-controls="panel-phone" data-shot="phone">
-            Phone Touch Copy
-          </button>
-        </div>
-        <a class="shots-open-raw" id="raw-shot-link" href="shots/foldable-vt.png" target="_blank" rel="noopener">
-          open full-res png ↗
-        </a>
-      </div>
-
-      <div class="shot-stage">
-        <figure class="shot-panel" id="panel-vt" role="tabpanel" aria-labelledby="tab-vt">
-          <div class="shot-frame">
-            <img src="shots/foldable-vt.png" width="2040" height="1280" alt="rawtty split-pane foldable layout in Raw VT mode showing ANSI terminal output, underlined URL, pinned session list, usage footer, and floating D-pad overlay">
-          </div>
-          <figcaption class="shot-caption">
-            Foldable split-pane in Raw VT mode: row-cached libghostty-vt viewport, underlined clickable URLs, pinned sessions, floating D-pad/Enter pad, and provider quota bar.
-          </figcaption>
-        </figure>
-
-        <figure class="shot-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" hidden>
-          <div class="shot-frame">
-            <img src="shots/foldable-chat.png" width="2040" height="1280" alt="rawtty split-pane foldable layout in Chat View showing structured agent turns, collapsible tool chips, Markdown link, native table with copy button, and message composer">
-          </div>
-          <figcaption class="shot-caption">
-            Same live session in Chat View: parsed turns, collapsible tool chips, clickable links, horizontally scrollable native tables with single-tap copy, and isolated composer.
-          </figcaption>
-        </figure>
-
-        <figure class="shot-panel" id="panel-phone" role="tabpanel" aria-labelledby="tab-phone" hidden>
-          <div class="shot-frame is-phone">
-            <img src="shots/phone-vt.png" width="780" height="1520" alt="rawtty portrait phone view showing rawtty doctor output, active long-press token selection with drag handles, Copy Line Screen toolbar, and bottom keybar">
-          </div>
-          <figcaption class="shot-caption">
-            Portrait phone layout: long-press token selection with drag handles and Copy / Line / Screen toolbar, clickable hyperlinks, and single-thumb keybar.
-          </figcaption>
-        </figure>
-      </div>
-
-      <div class="notes-grid">
-        <div class="note-item">
-          <h2>Terminal</h2>
-          <p>
-            Official <code>libghostty-vt</code> static library via Rust FFI, 8 ms row-cached Impeller rendering, <code>history: 2000</code> scrollback, SGR <code>?1006h</code> mouse wheel forwarding, and inertial fling scrolling.
-          </p>
-        </div>
-        <div class="note-item">
-          <h2>Transport</h2>
-          <p>
-            One persistent <code>russh</code> connection per host multiplexing framed <code>herdr-core connect</code> channels, SHA-256 host-key pinning, and <code>rawtty-gate</code> forced-command restriction.
-          </p>
-        </div>
-        <div class="note-item">
-          <h2>Push &amp; Live Activities</h2>
-          <p>
-            <code>push-v1</code> ephemeral X25519 + XChaCha20-Poly1305 encryption over a blind relay, pure-Swift <code>&lt;5 MB</code> NSE decryption, ActivityKit Dynamic Island, and Android Promoted Live Updates.
-          </p>
-        </div>
+      <div class="phone hero-phone">
+        <img src="shots/phone-sessions.png" width="780" height="1440" alt="The rawtty session list on a phone. Five sessions on a machine called devbox: one waiting for permission to run a build, one working, two done, and a plain shell.">
       </div>
     </section>
 
-    <footer class="site-footer">
-      <div class="footer-links">
-        <a href="docs.html">Documentation</a>
-        <a href="docs.html#building">Building</a>
-        <a href="docs.html#security">Security</a>
-        <a href="https://github.com/nullhex-io/rawtty">GitHub</a>
+    <section class="band" aria-labelledby="states-title">
+      <div class="band-head">
+        <h2 id="states-title">It tells you when to look</h2>
+        <p>
+          Every session reports what it is doing, and the list puts the ones that need you first. When an agent stops to ask something or finishes its turn, your phone gets a notification, and the lock screen keeps a running count: the Dynamic Island on iOS, Live Updates on Android.
+        </p>
       </div>
-      <span>Apache-2.0 · nullhex</span>
-    </footer>
+      <dl class="states">
+        <div class="state state-waiting">
+          <dt>Waiting for you</dt>
+          <dd>The agent has stopped at a permission prompt or a question. Nothing moves until you answer.</dd>
+        </div>
+        <div class="state state-working">
+          <dt>Working</dt>
+          <dd>The agent is in the middle of a turn. Leave it alone, or open the session and watch.</dd>
+        </div>
+        <div class="state state-done">
+          <dt>Done</dt>
+          <dd>The turn has finished. A dot marks results you have not opened yet.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="band" aria-labelledby="views-title">
+      <div class="band-head">
+        <h2 id="views-title">One session, read two ways</h2>
+        <p>
+          Each session is a real terminal on your machine. Raw VT shows it exactly as the agent draws it. Chat turns the same output into messages, tool calls you can fold away, tables and links. Switching never restarts anything.
+        </p>
+      </div>
+
+      <div class="view-switch" role="tablist" aria-label="Session view">
+        <button class="view-tab" type="button" role="tab" id="tab-vt" aria-selected="true" aria-controls="panel-vt">Raw VT</button>
+        <button class="view-tab" type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="panel-chat" tabindex="-1">Chat</button>
+      </div>
+
+      <div class="view-stage">
+        <figure class="view-panel is-active" id="panel-vt" role="tabpanel" aria-labelledby="tab-vt">
+          <a class="frame" href="shots/foldable-vt.png" title="Open the full-size screenshot">
+            <img src="shots/foldable-vt.png" width="2040" height="1280" alt="rawtty on an unfolded phone in Raw VT. The session list is on the left; on the right a terminal shows a passing test run, with a floating pad of arrow keys and Enter.">
+          </a>
+          <figcaption>Raw VT on a foldable. The session list stays beside a full terminal, with arrow keys and Enter on a pad you can park under your thumb.</figcaption>
+        </figure>
+        <figure class="view-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" aria-hidden="true">
+          <a class="frame" href="shots/foldable-chat.png" title="Open the full-size screenshot">
+            <img src="shots/foldable-chat.png" width="2040" height="1280" loading="lazy" alt="The same session in Chat. Two prompts, the agent's replies, two folded tool calls and a table, above a message box.">
+          </a>
+          <figcaption>The same session in Chat. Your prompts, the agent's replies, and each tool call folded into a single line you can open.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band thumb" aria-labelledby="thumb-title">
+      <div class="phone">
+        <img src="shots/phone-chat.png" width="780" height="1440" loading="lazy" alt="A Chat conversation on a phone. The agent explains a flaky test and offers two fixes; the reply picks the first and asks it to run the suite and push.">
+      </div>
+      <div class="thumb-copy">
+        <h2 id="thumb-title">Made for a thumb, not a desk</h2>
+        <h3>Answer in a sentence</h3>
+        <p>Type a reply in the message box as you would in any chat. Attach a screenshot or a photo and rawtty uploads it to the session for the agent to read.</p>
+        <h3>The keys a phone keyboard lacks</h3>
+        <p>Esc, Tab and Ctrl sit above the keyboard, and the arrows and Enter float on a pad you can drag anywhere. Hold <kbd>^C</kbd> to interrupt. Drag the spacebar to move the cursor.</p>
+        <h3>A real terminal underneath</h3>
+        <p>The terminal is <code>libghostty-vt</code>, the emulator core from Ghostty. Full-screen programs, colour, scrollback and wheel scrolling behave as they do at your desk.</p>
+        <h3>The whole screen of a foldable</h3>
+        <p>Unfolded, the session list and the open session sit side by side and keep clear of the hinge.</p>
+      </div>
+    </section>
+
+    <section class="band" aria-labelledby="yours-title">
+      <div class="band-head">
+        <h2 id="yours-title">Your machine, your keys</h2>
+      </div>
+      <div class="facts">
+        <div>
+          <h3>No account and no hosted terminal</h3>
+          <p>The app connects straight to your machine over SSH. Sessions keep running there whether or not a phone is attached.</p>
+        </div>
+        <div>
+          <h3>A key that does one job</h3>
+          <p>Pairing creates a key that never leaves the iOS Keychain or Android Keystore. Your machine accepts it only for rawtty's own gate command, and the app refuses any host whose identity has changed.</p>
+        </div>
+        <div>
+          <h3>Notifications the relay cannot read</h3>
+          <p>Alerts are encrypted on your machine and decrypted on your phone. The relay between them only passes sealed messages along.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="band setup" id="setup" aria-labelledby="setup-title">
+      <div class="band-head">
+        <h2 id="setup-title">Set it up</h2>
+        <p>
+          You need a Linux or macOS machine running <code>herdr-core</code>. The app is not on the App Store or Play Store yet, so you build it yourself; the <a href="docs.html#building">docs</a> cover both platforms.
+        </p>
+      </div>
+      <ol class="steps">
+        <li>
+          <h3>Install the host tools</h3>
+          <div class="code-block">
+            <pre><code>cd rust
+cargo build --release -p rawtty-cli
+install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/</code></pre>
+          </div>
+        </li>
+        <li>
+          <h3>Check the host, then start pairing</h3>
+          <div class="code-block">
+            <pre><code>rawtty doctor
+rawtty pair</code></pre>
+          </div>
+        </li>
+        <li>
+          <h3>Scan the QR code in the app</h3>
+          <p>Confirm that the 6-digit code matches on both screens. Your sessions appear as soon as you do.</p>
+        </li>
+      </ol>
+    </section>
   </main>
+
+  <footer class="home-footer">
+    <nav class="footer-links" aria-label="Footer">
+      <a href="docs.html">Docs</a>
+      <a href="docs.html#security">Security</a>
+      <a href="docs.html#building">Building from source</a>
+      <a href="https://github.com/nullhex-io/rawtty">GitHub</a>
+    </nav>
+    <span>Apache-2.0. Made by nullhex.</span>
+  </footer>
 
   <script src="app.js" defer></script>
 </body>
