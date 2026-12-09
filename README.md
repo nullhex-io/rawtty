@@ -7,7 +7,7 @@
 <h1 align="center">rawtty</h1>
 
 <p align="center">
-  Native iOS and Android SSH terminal and coding-agent client built with <code>libghostty-vt</code> and <code>russh</code>.
+  SSH terminal and coding-agent client for the iPhone Duo and Android foldables, built with <code>libghostty-vt</code> and <code>russh</code>.
 </p>
 
 <p align="center">
@@ -31,16 +31,17 @@
 ## Screenshots
 
 <p align="center">
-  <img src="site/shots/foldable-vt.png" alt="rawtty foldable split-pane in Raw VT mode" width="100%">
+  <img src="site/shots/duo-unfolded-vt.png" alt="rawtty on an unfolded iPhone Duo in Raw VT" width="100%">
 </p>
 
 <p align="center">
-  <img src="site/shots/foldable-chat.png" alt="rawtty foldable split-pane in Chat View mode" width="100%">
+  <img src="site/shots/duo-unfolded-chat.png" alt="rawtty on an unfolded iPhone Duo in Chat View" width="100%">
 </p>
 
 <p align="center">
-  <img src="site/shots/phone-sessions.png" alt="rawtty session list on a phone, with one agent waiting for permission" width="300">
-  <img src="site/shots/phone-chat.png" alt="rawtty Chat View on a phone" width="300">
+  <img src="site/shots/duo-folded-sessions.png" alt="Session list on a folded iPhone Duo" width="31%">
+  <img src="site/shots/duo-folded-vt.png" alt="Raw VT on a folded iPhone Duo" width="31%">
+  <img src="site/shots/duo-folded-chat.png" alt="Chat View on a folded iPhone Duo" width="31%">
 </p>
 
 ## Quick Start

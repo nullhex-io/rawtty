@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>rawtty - check on your coding agents from your phone</title>
-  <meta name="description" content="rawtty is an iOS and Android app for the Claude Code, Codex and Antigravity sessions running on your own machine. See which agent is waiting on you and answer it from your phone.">
+  <title>rawtty - terminal and coding-agent client for iPhone Duo and foldables</title>
+  <meta name="description" content="rawtty is an SSH terminal and coding-agent client for the iPhone Duo and Android foldables. It attaches to Claude Code, Codex and Antigravity sessions running under herdr-core on your own machine.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,139 +25,162 @@
 
   <main>
     <section class="hero">
-      <div class="hero-copy">
-        <h1>Check on your coding agents from your phone.</h1>
-        <p class="lead">
-          rawtty is an iOS and Android app for the Claude Code, Codex and Antigravity sessions running on your own machine. See which agent is working, which has finished and which is waiting on you, then answer it from wherever you are.
-        </p>
-        <div class="actions">
-          <a class="btn btn-solid" href="#setup">Set it up</a>
-          <a class="btn" href="docs.html">Read the docs</a>
+      <h1>Terminal and coding&#8209;agent client for the iPhone Duo and Android foldables</h1>
+      <p class="lead">
+        rawtty connects over SSH to <code>herdr-core</code> on your own machine and attaches to the sessions running there: Claude Code, Codex, Antigravity or a plain shell. The layout is designed around the iPhone Duo's folded and unfolded screens and is tested on an Honor Magic V6. It also runs on ordinary phones.
+      </p>
+      <div class="actions">
+        <a class="btn btn-solid" href="#install">Install</a>
+        <a class="btn" href="docs.html">Documentation</a>
+      </div>
+    </section>
+
+    <section class="shots" aria-labelledby="unfolded-title">
+      <div class="shots-head">
+        <h2 id="unfolded-title">Unfolded</h2>
+        <div class="view-switch" role="tablist" aria-label="Session view">
+          <button class="view-tab" type="button" role="tab" id="tab-vt" aria-selected="true" aria-controls="panel-vt">Raw VT</button>
+          <button class="view-tab" type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="panel-chat" tabindex="-1">Chat</button>
         </div>
-        <p class="fineprint">Open source under Apache-2.0. Needs <code>herdr-core</code> on the machine your agents run on.</p>
       </div>
-      <div class="phone hero-phone">
-        <img src="shots/phone-sessions.png" width="780" height="1440" alt="The rawtty session list on a phone. Five sessions on a machine called devbox: one waiting for permission to run a build, one working, two done, and a plain shell.">
+      <div class="view-stage">
+        <figure class="view-panel is-active" id="panel-vt" role="tabpanel" aria-labelledby="tab-vt">
+          <a class="frame" href="shots/duo-unfolded-vt.png" title="Open the full-size screenshot">
+            <img src="shots/duo-unfolded-vt.png" width="1902" height="1338" alt="rawtty on an unfolded iPhone Duo in Raw VT. Session list on the left, a terminal with a passing test run in the middle, and a column of shortcut buttons down the right edge below the camera island.">
+          </a>
+        </figure>
+        <figure class="view-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" aria-hidden="true">
+          <a class="frame" href="shots/duo-unfolded-chat.png" title="Open the full-size screenshot">
+            <img src="shots/duo-unfolded-chat.png" width="1902" height="1338" loading="lazy" alt="The same session in Chat: two prompts, the agent's replies and four collapsed tool calls, above a message box.">
+          </a>
+        </figure>
       </div>
+      <p class="caption">
+        iPhone Duo unfolded, 951 x 669 pt. The session list sits beside the attached session. The rail on the right edge, below the camera island, hides the list, jumps to the next session that needs attention, returns to the previous one, shows usage and opens a new session. On Android foldables the same split view keeps clear of the hinge.
+      </p>
+    </section>
+
+    <section class="shots" aria-labelledby="folded-title">
+      <div class="shots-head">
+        <h2 id="folded-title">Folded</h2>
+      </div>
+      <div class="folded">
+        <figure>
+          <a class="frame" href="shots/duo-folded-sessions.png" title="Open the full-size screenshot">
+            <img src="shots/duo-folded-sessions.png" width="932" height="1356" loading="lazy" alt="The session list open as a drawer on a folded iPhone Duo: five sessions in two groups, one waiting for permission.">
+          </a>
+          <figcaption>Session list</figcaption>
+        </figure>
+        <figure>
+          <a class="frame" href="shots/duo-folded-vt.png" title="Open the full-size screenshot">
+            <img src="shots/duo-folded-vt.png" width="932" height="1356" loading="lazy" alt="Raw VT on a folded iPhone Duo with the key bar along the bottom and the rail on the right.">
+          </a>
+          <figcaption>Raw VT</figcaption>
+        </figure>
+        <figure>
+          <a class="frame" href="shots/duo-folded-chat.png" title="Open the full-size screenshot">
+            <img src="shots/duo-folded-chat.png" width="932" height="1356" loading="lazy" alt="Chat on a folded iPhone Duo with the message box along the bottom and the rail on the right.">
+          </a>
+          <figcaption>Chat</figcaption>
+        </figure>
+      </div>
+      <p class="caption">
+        iPhone Duo folded, 466 x 678 pt. One session fills the screen and the rail stays in the same place. Tabs opens the session list as a drawer.
+      </p>
     </section>
 
     <section class="band" aria-labelledby="states-title">
-      <div class="band-head">
-        <h2 id="states-title">It tells you when to look</h2>
+      <h2 id="states-title">Session states</h2>
+      <div class="band-body">
         <p>
-          Every session reports what it is doing, and the list puts the ones that need you first. When an agent stops to ask something or finishes its turn, your phone gets a notification, and the lock screen keeps a running count: the Dynamic Island on iOS, Live Updates on Android.
+          Each session reports its state through <code>herdr-core</code>. The list sorts sessions that need attention first.
+        </p>
+        <dl class="states">
+          <div class="state state-waiting">
+            <dt>Permission</dt>
+            <dd>The agent has stopped at a permission prompt or a question.</dd>
+          </div>
+          <div class="state state-working">
+            <dt>Working</dt>
+            <dd>The agent is in the middle of a turn.</dd>
+          </div>
+          <div class="state state-done">
+            <dt>Done</dt>
+            <dd>The turn has finished. A dot marks output that has not been opened.</dd>
+          </div>
+        </dl>
+        <p>
+          <code>rawtty-notify</code>, a service on the host, sends a push notification when a session blocks or finishes with unread output. The Dynamic Island on iOS and Live Updates on Android show running counts.
         </p>
       </div>
-      <dl class="states">
-        <div class="state state-waiting">
-          <dt>Waiting for you</dt>
-          <dd>The agent has stopped at a permission prompt or a question. Nothing moves until you answer.</dd>
-        </div>
-        <div class="state state-working">
-          <dt>Working</dt>
-          <dd>The agent is in the middle of a turn. Leave it alone, or open the session and watch.</dd>
-        </div>
-        <div class="state state-done">
-          <dt>Done</dt>
-          <dd>The turn has finished. A dot marks results you have not opened yet.</dd>
-        </div>
-      </dl>
     </section>
 
     <section class="band" aria-labelledby="views-title">
-      <div class="band-head">
-        <h2 id="views-title">One session, read two ways</h2>
+      <h2 id="views-title">Raw VT and Chat</h2>
+      <div class="band-body">
         <p>
-          Each session is a real terminal on your machine. Raw VT shows it exactly as the agent draws it. Chat turns the same output into messages, tool calls you can fold away, tables and links. Switching never restarts anything.
+          Each session is a PTY on the host. Raw VT renders it with <code>libghostty-vt</code>, the terminal core from Ghostty, with 2000 lines of scrollback, mouse-wheel forwarding, fling scrolling and clickable links.
+        </p>
+        <p>
+          Chat parses the same output into prompts, replies, collapsible tool calls, Markdown and tables. Switching between the two does not re-attach the session.
         </p>
       </div>
+    </section>
 
-      <div class="view-switch" role="tablist" aria-label="Session view">
-        <button class="view-tab" type="button" role="tab" id="tab-vt" aria-selected="true" aria-controls="panel-vt">Raw VT</button>
-        <button class="view-tab" type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="panel-chat" tabindex="-1">Chat</button>
-      </div>
-
-      <div class="view-stage">
-        <figure class="view-panel is-active" id="panel-vt" role="tabpanel" aria-labelledby="tab-vt">
-          <a class="frame" href="shots/foldable-vt.png" title="Open the full-size screenshot">
-            <img src="shots/foldable-vt.png" width="2040" height="1280" alt="rawtty on an unfolded phone in Raw VT. The session list is on the left; on the right a terminal shows a passing test run, with a floating pad of arrow keys and Enter.">
-          </a>
-          <figcaption>Raw VT on a foldable. The session list stays beside a full terminal, with arrow keys and Enter on a pad you can park under your thumb.</figcaption>
-        </figure>
-        <figure class="view-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" aria-hidden="true">
-          <a class="frame" href="shots/foldable-chat.png" title="Open the full-size screenshot">
-            <img src="shots/foldable-chat.png" width="2040" height="1280" loading="lazy" alt="The same session in Chat. Two prompts, the agent's replies, two folded tool calls and a table, above a message box.">
-          </a>
-          <figcaption>The same session in Chat. Your prompts, the agent's replies, and each tool call folded into a single line you can open.</figcaption>
-        </figure>
+    <section class="band" aria-labelledby="input-title">
+      <h2 id="input-title">Input</h2>
+      <div class="band-body">
+        <ul class="spec">
+          <li>Key bar with Esc, Tab, Ctrl, Enter, Paste and <kbd>^C</kbd>, which interrupts on a hold.</li>
+          <li>Floating D-pad with Enter that can be dragged anywhere on screen.</li>
+          <li>Dragging the spacebar moves the cursor.</li>
+          <li>Autocorrect can be off, on in Chat only, or on everywhere.</li>
+          <li>Images from the clipboard or the photo library are uploaded to the host for the agent to read.</li>
+        </ul>
       </div>
     </section>
 
-    <section class="band thumb" aria-labelledby="thumb-title">
-      <div class="phone">
-        <img src="shots/phone-chat.png" width="780" height="1440" loading="lazy" alt="A Chat conversation on a phone. The agent explains a flaky test and offers two fixes; the reply picks the first and asks it to run the suite and push.">
-      </div>
-      <div class="thumb-copy">
-        <h2 id="thumb-title">Made for a thumb, not a desk</h2>
-        <h3>Answer in a sentence</h3>
-        <p>Type a reply in the message box as you would in any chat. Attach a screenshot or a photo and rawtty uploads it to the session for the agent to read.</p>
-        <h3>The keys a phone keyboard lacks</h3>
-        <p>Esc, Tab and Ctrl sit above the keyboard, and the arrows and Enter float on a pad you can drag anywhere. Hold <kbd>^C</kbd> to interrupt. Drag the spacebar to move the cursor.</p>
-        <h3>A real terminal underneath</h3>
-        <p>The terminal is <code>libghostty-vt</code>, the emulator core from Ghostty. Full-screen programs, colour, scrollback and wheel scrolling behave as they do at your desk.</p>
-        <h3>The whole screen of a foldable</h3>
-        <p>Unfolded, the session list and the open session sit side by side and keep clear of the hinge.</p>
+    <section class="band" aria-labelledby="security-title">
+      <h2 id="security-title">Security</h2>
+      <div class="band-body">
+        <ul class="spec">
+          <li>The connection is plain SSH to your own machine. There is no account and no hosted service in the path.</li>
+          <li>Pairing creates a device-bound Ed25519 key held in the iOS Keychain or Android Keystore.</li>
+          <li>On the host that key is restricted to the <code>rawtty-gate</code> forced command.</li>
+          <li>The host key is pinned by its SHA-256 fingerprint.</li>
+          <li>Push notifications are encrypted on the host with X25519 and XChaCha20-Poly1305 and decrypted on the device. The relay cannot read them.</li>
+        </ul>
       </div>
     </section>
 
-    <section class="band" aria-labelledby="yours-title">
-      <div class="band-head">
-        <h2 id="yours-title">Your machine, your keys</h2>
-      </div>
-      <div class="facts">
-        <div>
-          <h3>No account and no hosted terminal</h3>
-          <p>The app connects straight to your machine over SSH. Sessions keep running there whether or not a phone is attached.</p>
-        </div>
-        <div>
-          <h3>A key that does one job</h3>
-          <p>Pairing creates a key that never leaves the iOS Keychain or Android Keystore. Your machine accepts it only for rawtty's own gate command, and the app refuses any host whose identity has changed.</p>
-        </div>
-        <div>
-          <h3>Notifications the relay cannot read</h3>
-          <p>Alerts are encrypted on your machine and decrypted on your phone. The relay between them only passes sealed messages along.</p>
-        </div>
-      </div>
-    </section>
-
-    <section class="band setup" id="setup" aria-labelledby="setup-title">
-      <div class="band-head">
-        <h2 id="setup-title">Set it up</h2>
+    <section class="band" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">Install</h2>
+      <div class="band-body">
         <p>
-          You need a Linux or macOS machine running <code>herdr-core</code>. The app is not on the App Store or Play Store yet, so you build it yourself; the <a href="docs.html#building">docs</a> cover both platforms.
+          Requires <code>herdr-core</code> on a Linux or macOS host. The app is not on the App Store or Play Store; build it from source as described in the <a href="docs.html#building">documentation</a>.
         </p>
-      </div>
-      <ol class="steps">
-        <li>
-          <h3>Install the host tools</h3>
-          <div class="code-block">
-            <pre><code>cd rust
+        <ol class="steps">
+          <li>
+            <h3>Build and install the host tools</h3>
+            <div class="code-block">
+              <pre><code>cd rust
 cargo build --release -p rawtty-cli
 install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/</code></pre>
-          </div>
-        </li>
-        <li>
-          <h3>Check the host, then start pairing</h3>
-          <div class="code-block">
-            <pre><code>rawtty doctor
+            </div>
+          </li>
+          <li>
+            <h3>Check the host and start pairing</h3>
+            <div class="code-block">
+              <pre><code>rawtty doctor
 rawtty pair</code></pre>
-          </div>
-        </li>
-        <li>
-          <h3>Scan the QR code in the app</h3>
-          <p>Confirm that the 6-digit code matches on both screens. Your sessions appear as soon as you do.</p>
-        </li>
-      </ol>
+            </div>
+          </li>
+          <li>
+            <h3>Scan the QR code in the app</h3>
+            <p>Confirm that the 6-digit code matches on both screens.</p>
+          </li>
+        </ol>
+      </div>
     </section>
   </main>
 
