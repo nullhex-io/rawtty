@@ -16,7 +16,10 @@ jobs:
     timeout-minutes: 30
     env:
       APPLE_TEAM_ID: "6V5RB8BBLZ"
-      WDA_TAG: "v16.15.3"
+      # The standalone appium/WebDriverAgent repository is frozen at 16.15.3, whose
+      # touches are addressed to the cover display on an unfolded iPhone Duo.
+      # Version 17 (appium-ios #155) targets the selected display.
+      WDA_TAG: "appium-webdriveragent@17.2.1"
       WDA_BUNDLE_ID: "io.nullhex.wda"
     steps:
       - name: Select the newest stable Xcode
@@ -26,33 +29,14 @@ jobs:
           xcodebuild -version
 
       - name: Fetch WebDriverAgent
-        run: git clone --depth 1 --branch "$WDA_TAG" https://github.com/appium/WebDriverAgent.git wda
+        run: git clone --depth 1 --branch "$WDA_TAG" https://github.com/appium/appium-ios.git wda
 
-      - name: Register the test device
+      - name: Write the App Store Connect key
         env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
-          IOS_DEVICE_UDID: ${{ secrets.IOS_DEVICE_UDID }}
         run: |
-          gem install fastlane --no-document
           mkdir -p "$RUNNER_TEMP/asc"
-          KEY_B64_ONELINE="$(printf '%s' "$ASC_PRIVATE_KEY_B64" | tr -d '\r\n')"
-          cat > "$RUNNER_TEMP/asc/api_key.json" <<EOF
-          {
-            "key_id": "${ASC_KEY_ID}",
-            "issuer_id": "${ASC_ISSUER_ID}",
-            "key": "${KEY_B64_ONELINE}",
-            "is_key_content_base64": true,
-            "in_house": false
-          }
-          EOF
-          printf '%s' "$KEY_B64_ONELINE" | base64 -D > "$RUNNER_TEMP/asc/AuthKey.p8"
-          fastlane run register_device \
-            name:"rawtty test iPhone" \
-            udid:"$IOS_DEVICE_UDID" \
-            team_id:"$APPLE_TEAM_ID" \
-            api_key_path:"$RUNNER_TEMP/asc/api_key.json"
+          printf '%s' "$ASC_PRIVATE_KEY_B64" | tr -d '\r\n' | base64 -D > "$RUNNER_TEMP/asc/AuthKey.p8"
 
       - name: Build and sign the runner for a device
         env:
@@ -61,7 +45,7 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild build-for-testing \
-            -project wda/WebDriverAgent.xcodeproj \
+            -project wda/packages/webdriveragent/WebDriverAgent.xcodeproj \
             -scheme WebDriverAgentRunner \
             -destination generic/platform=iOS \
             -derivedDataPath "$RUNNER_TEMP/wda_dd" \
