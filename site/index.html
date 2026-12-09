@@ -38,25 +38,14 @@
     <section class="shots" aria-labelledby="unfolded-title">
       <div class="shots-head">
         <h2 id="unfolded-title">Unfolded</h2>
-        <div class="view-switch" role="tablist" aria-label="Session view">
-          <button class="view-tab" type="button" role="tab" id="tab-vt" aria-selected="true" aria-controls="panel-vt">Raw VT</button>
-          <button class="view-tab" type="button" role="tab" id="tab-chat" aria-selected="false" aria-controls="panel-chat" tabindex="-1">Chat</button>
-        </div>
+        <p class="demo-hint">This screen responds: press a session, VT or Chat, or the Hide, Next and Last buttons.</p>
       </div>
-      <div class="view-stage">
-        <figure class="view-panel is-active" id="panel-vt" role="tabpanel" aria-labelledby="tab-vt">
-          <a class="frame" href="shots/duo-unfolded-vt.png" title="Open the full-size screenshot">
-            <img src="shots/duo-unfolded-vt.png" width="1902" height="1338" alt="rawtty on an unfolded iPhone Duo in Raw VT. Session list on the left, a terminal with a passing test run in the middle, and a column of shortcut buttons down the right edge below the camera island.">
-          </a>
-        </figure>
-        <figure class="view-panel" id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" aria-hidden="true">
-          <a class="frame" href="shots/duo-unfolded-chat.png" title="Open the full-size screenshot">
-            <img src="shots/duo-unfolded-chat.png" width="1902" height="1338" loading="lazy" alt="The same session in Chat: two prompts, the agent's replies and four collapsed tool calls, above a message box.">
-          </a>
-        </figure>
+      <div class="frame demo" data-device="unfolded" data-layout="panel" data-session="t1" data-view="vt" data-last="t3">
+        <img src="demo/unfolded-panel-t1-vt.webp" width="1902" height="1338" alt="rawtty on an unfolded iPhone Duo. The session list is on the left, the session claude-core is open in Raw VT in the middle, and a column of buttons runs down the right edge.">
       </div>
+      <p class="demo-status" aria-live="polite"></p>
       <p class="caption">
-        iPhone Duo unfolded, 951 x 669 pt. The session list sits beside the attached session. The rail on the right edge, below the camera island, hides the list, jumps to the next session that needs attention, returns to the previous one, shows usage and opens a new session. On Android foldables the same split view keeps clear of the hinge.
+        iPhone Duo unfolded, 951 x 669 pt. The session list sits beside the attached session. The rail on the right edge, beside the camera island, hides the list, jumps to the next session that needs attention, returns to the previous one, shows usage and opens a new session. On Android foldables the same split view keeps clear of the hinge. Every frame is rendered from the app's own widgets with sample sessions.
       </p>
     </section>
 
@@ -65,28 +54,20 @@
         <h2 id="folded-title">Folded</h2>
       </div>
       <div class="folded">
-        <figure>
-          <a class="frame" href="shots/duo-folded-sessions.png" title="Open the full-size screenshot">
-            <img src="shots/duo-folded-sessions.png" width="932" height="1356" loading="lazy" alt="The session list open as a drawer on a folded iPhone Duo: five sessions in two groups, one waiting for permission.">
-          </a>
-          <figcaption>Session list</figcaption>
-        </figure>
-        <figure>
-          <a class="frame" href="shots/duo-folded-vt.png" title="Open the full-size screenshot">
-            <img src="shots/duo-folded-vt.png" width="932" height="1356" loading="lazy" alt="Raw VT on a folded iPhone Duo with the key bar along the bottom and the rail on the right.">
-          </a>
-          <figcaption>Raw VT</figcaption>
-        </figure>
-        <figure>
-          <a class="frame" href="shots/duo-folded-chat.png" title="Open the full-size screenshot">
-            <img src="shots/duo-folded-chat.png" width="932" height="1356" loading="lazy" alt="Chat on a folded iPhone Duo with the message box along the bottom and the rail on the right.">
-          </a>
-          <figcaption>Chat</figcaption>
-        </figure>
+        <div>
+          <div class="frame demo" data-device="folded" data-layout="pane" data-session="t1" data-view="chat" data-last="t3">
+            <img src="demo/folded-pane-t1-chat.webp" width="932" height="1356" loading="lazy" alt="rawtty on a folded iPhone Duo. The session claude-core is open in Chat, with the message box along the bottom and the same column of buttons on the right edge.">
+          </div>
+          <p class="demo-status" aria-live="polite"></p>
+        </div>
+        <ul class="spec">
+          <li>iPhone Duo folded, 466 x 678 pt. One session fills the screen.</li>
+          <li>The rail keeps the same buttons in the same place as unfolded, so the thumb does not have to relearn them.</li>
+          <li>Tabs, or the menu button in the top bar, opens the session list as a drawer. Choosing a session closes it.</li>
+          <li>Next jumps to the next session that needs attention. Last returns to the previous session.</li>
+          <li>Choosing a plain shell opens it in Raw VT. An agent session keeps the view you were in.</li>
+        </ul>
       </div>
-      <p class="caption">
-        iPhone Duo folded, 466 x 678 pt. One session fills the screen and the rail stays in the same place. Tabs opens the session list as a drawer.
-      </p>
     </section>
 
     <section class="band" aria-labelledby="states-title">

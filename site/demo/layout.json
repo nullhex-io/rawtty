@@ -1,0 +1,320 @@
+{
+ "sessions": [
+  {
+   "id": "t1",
+   "name": "claude-core",
+   "agent": true
+  },
+  {
+   "id": "t2",
+   "name": "agy-vt",
+   "agent": true
+  },
+  {
+   "id": "t3",
+   "name": "codex-push",
+   "agent": true
+  },
+  {
+   "id": "t4",
+   "name": "relay-worker",
+   "agent": true
+  },
+  {
+   "id": "t5",
+   "name": "zsh",
+   "agent": false
+  }
+ ],
+ "unfolded": {
+  "w": 951.0,
+  "h": 669.0,
+  "layouts": {
+   "panel": [
+    {
+     "act": "session:t2",
+     "label": "Open session agy-vt",
+     "x": 0.0084,
+     "y": 0.2392,
+     "w": 0.2776,
+     "h": 0.0867
+    },
+    {
+     "act": "session:t3",
+     "label": "Open session codex-push",
+     "x": 0.0084,
+     "y": 0.3259,
+     "w": 0.2776,
+     "h": 0.0867
+    },
+    {
+     "act": "session:t1",
+     "label": "Open session claude-core",
+     "x": 0.0084,
+     "y": 0.4126,
+     "w": 0.2776,
+     "h": 0.0867
+    },
+    {
+     "act": "session:t4",
+     "label": "Open session relay-worker",
+     "x": 0.0084,
+     "y": 0.5471,
+     "w": 0.2776,
+     "h": 0.0867
+    },
+    {
+     "act": "session:t5",
+     "label": "Open session zsh",
+     "x": 0.0084,
+     "y": 0.6338,
+     "w": 0.2776,
+     "h": 0.0867
+    },
+    {
+     "act": "view:vt",
+     "label": "Raw VT view",
+     "x": 0.7839,
+     "y": 0.0019,
+     "w": 0.0342,
+     "h": 0.0493
+    },
+    {
+     "act": "view:chat",
+     "label": "Chat view",
+     "x": 0.8181,
+     "y": 0.0019,
+     "w": 0.0441,
+     "h": 0.0493
+    },
+    {
+     "act": "list",
+     "label": "Hide the session list",
+     "x": 0.9222,
+     "y": 0.5845,
+     "w": 0.0673,
+     "h": 0.0658
+    },
+    {
+     "act": "next",
+     "label": "Jump to the next session that needs attention",
+     "x": 0.9222,
+     "y": 0.6592,
+     "w": 0.0673,
+     "h": 0.0658
+    },
+    {
+     "act": "last",
+     "label": "Jump back to the previous session",
+     "x": 0.9222,
+     "y": 0.7339,
+     "w": 0.0673,
+     "h": 0.0658
+    },
+    {
+     "act": "list",
+     "label": "Show or hide the session list",
+     "x": 0.245,
+     "y": 0.0045,
+     "w": 0.04,
+     "h": 0.0568
+    },
+    {
+     "act": "list",
+     "label": "Show or hide the session list",
+     "x": 0.3028,
+     "y": 0.0,
+     "w": 0.04,
+     "h": 0.0549
+    }
+   ],
+   "full": [
+    {
+     "act": "view:vt",
+     "label": "Raw VT view",
+     "x": 0.7482,
+     "y": 0.0019,
+     "w": 0.0342,
+     "h": 0.0493
+    },
+    {
+     "act": "view:chat",
+     "label": "Chat view",
+     "x": 0.7824,
+     "y": 0.0019,
+     "w": 0.0441,
+     "h": 0.0493
+    },
+    {
+     "act": "list",
+     "label": "Show the session list",
+     "x": 0.9222,
+     "y": 0.5845,
+     "w": 0.0673,
+     "h": 0.0658
+    },
+    {
+     "act": "next",
+     "label": "Jump to the next session that needs attention",
+     "x": 0.9222,
+     "y": 0.6592,
+     "w": 0.0673,
+     "h": 0.0658
+    },
+    {
+     "act": "last",
+     "label": "Jump back to the previous session",
+     "x": 0.9222,
+     "y": 0.7339,
+     "w": 0.0673,
+     "h": 0.0658
+    },
+    {
+     "act": "list",
+     "label": "Show or hide the session list",
+     "x": 0.0,
+     "y": 0.0,
+     "w": 0.04,
+     "h": 0.0549
+    }
+   ]
+  }
+ },
+ "folded": {
+  "w": 466.0,
+  "h": 678.0,
+  "layouts": {
+   "pane": [
+    {
+     "act": "view:vt",
+     "label": "Raw VT view",
+     "x": 0.4861,
+     "y": 0.0018,
+     "w": 0.0697,
+     "h": 0.0487
+    },
+    {
+     "act": "view:chat",
+     "label": "Chat view",
+     "x": 0.5559,
+     "y": 0.0018,
+     "w": 0.0901,
+     "h": 0.0487
+    },
+    {
+     "act": "list",
+     "label": "Open or close the session list",
+     "x": 0.8412,
+     "y": 0.59,
+     "w": 0.1373,
+     "h": 0.0649
+    },
+    {
+     "act": "next",
+     "label": "Jump to the next session that needs attention",
+     "x": 0.8412,
+     "y": 0.6637,
+     "w": 0.1373,
+     "h": 0.0649
+    },
+    {
+     "act": "last",
+     "label": "Jump back to the previous session",
+     "x": 0.8412,
+     "y": 0.7375,
+     "w": 0.1373,
+     "h": 0.0649
+    },
+    {
+     "act": "list",
+     "label": "Show or hide the session list",
+     "x": 0.0,
+     "y": 0.0,
+     "w": 0.0815,
+     "h": 0.0542
+    }
+   ],
+   "drawer": [
+    {
+     "act": "session:t2",
+     "label": "Open session agy-vt",
+     "x": 0.0172,
+     "y": 0.236,
+     "w": 0.6542,
+     "h": 0.0855
+    },
+    {
+     "act": "session:t3",
+     "label": "Open session codex-push",
+     "x": 0.0172,
+     "y": 0.3215,
+     "w": 0.6542,
+     "h": 0.0855
+    },
+    {
+     "act": "session:t1",
+     "label": "Open session claude-core",
+     "x": 0.0172,
+     "y": 0.4071,
+     "w": 0.6542,
+     "h": 0.0855
+    },
+    {
+     "act": "session:t4",
+     "label": "Open session relay-worker",
+     "x": 0.0172,
+     "y": 0.5398,
+     "w": 0.6542,
+     "h": 0.0855
+    },
+    {
+     "act": "session:t5",
+     "label": "Open session zsh",
+     "x": 0.0172,
+     "y": 0.6254,
+     "w": 0.6542,
+     "h": 0.0855
+    },
+    {
+     "act": "list",
+     "label": "Open or close the session list",
+     "x": 0.8412,
+     "y": 0.59,
+     "w": 0.1373,
+     "h": 0.0649
+    },
+    {
+     "act": "next",
+     "label": "Jump to the next session that needs attention",
+     "x": 0.8412,
+     "y": 0.6637,
+     "w": 0.1373,
+     "h": 0.0649
+    },
+    {
+     "act": "last",
+     "label": "Jump back to the previous session",
+     "x": 0.8412,
+     "y": 0.7375,
+     "w": 0.1373,
+     "h": 0.0649
+    },
+    {
+     "act": "close",
+     "label": "Close the session list",
+     "x": 0.6972,
+     "y": 0.0,
+     "w": 0.1226,
+     "h": 1.0
+    }
+   ]
+  }
+ },
+ "next": {
+  "t1": "t2",
+  "t2": "t4",
+  "t3": "t2",
+  "t4": "t2",
+  "t5": "t2"
+ }
+}

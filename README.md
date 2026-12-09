@@ -31,18 +31,20 @@
 ## Screenshots
 
 <p align="center">
-  <img src="site/shots/duo-unfolded-vt.png" alt="rawtty on an unfolded iPhone Duo in Raw VT" width="100%">
+  <img src="site/demo/unfolded-panel-t1-vt.webp" alt="rawtty on an unfolded iPhone Duo in Raw VT" width="100%">
 </p>
 
 <p align="center">
-  <img src="site/shots/duo-unfolded-chat.png" alt="rawtty on an unfolded iPhone Duo in Chat View" width="100%">
+  <img src="site/demo/unfolded-panel-t1-chat.webp" alt="rawtty on an unfolded iPhone Duo in Chat View" width="100%">
 </p>
 
 <p align="center">
-  <img src="site/shots/duo-folded-sessions.png" alt="Session list on a folded iPhone Duo" width="31%">
-  <img src="site/shots/duo-folded-vt.png" alt="Raw VT on a folded iPhone Duo" width="31%">
-  <img src="site/shots/duo-folded-chat.png" alt="Chat View on a folded iPhone Duo" width="31%">
+  <img src="site/demo/folded-drawer-t1-vt.webp" alt="Session list on a folded iPhone Duo" width="31%">
+  <img src="site/demo/folded-pane-t1-vt.webp" alt="Raw VT on a folded iPhone Duo" width="31%">
+  <img src="site/demo/folded-pane-t1-chat.webp" alt="Chat View on a folded iPhone Duo" width="31%">
 </p>
+
+The [website](https://nullhex-io.github.io/rawtty/) has these as a demo you can press.
 
 ## Quick Start
 
