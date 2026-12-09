@@ -1,0 +1,96 @@
+name: iOS WebDriverAgent (test rig)
+
+# Builds and development-signs WebDriverAgent, the XCTest runner that lets a
+# tool tap and type on a real iPhone, for on-device checks of rawtty. It runs
+# only from this branch and is not part of the app or its release.
+#
+# The signed runner carries a development profile that lists the test device,
+# and this repository is public, so the artifact is encrypted and kept one day.
+on:
+  push:
+    branches: ["ci/wda-build"]
+
+jobs:
+  wda:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      APPLE_TEAM_ID: "6V5RB8BBLZ"
+      WDA_TAG: "v16.15.3"
+      WDA_BUNDLE_ID: "io.nullhex.wda"
+    steps:
+      - name: Select the newest stable Xcode
+        run: |
+          XCODE_APP="$(ls -d /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | grep -viE 'beta|rc' | sort -V | tail -n 1)"
+          sudo xcode-select -s "${XCODE_APP}/Contents/Developer"
+          xcodebuild -version
+
+      - name: Fetch WebDriverAgent
+        run: git clone --depth 1 --branch "$WDA_TAG" https://github.com/appium/WebDriverAgent.git wda
+
+      - name: Register the test device
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY_B64: ${{ secrets.ASC_PRIVATE_KEY_B64 }}
+          IOS_DEVICE_UDID: ${{ secrets.IOS_DEVICE_UDID }}
+        run: |
+          gem install fastlane --no-document
+          mkdir -p "$RUNNER_TEMP/asc"
+          KEY_B64_ONELINE="$(printf '%s' "$ASC_PRIVATE_KEY_B64" | tr -d '\r\n')"
+          cat > "$RUNNER_TEMP/asc/api_key.json" <<EOF
+          {
+            "key_id": "${ASC_KEY_ID}",
+            "issuer_id": "${ASC_ISSUER_ID}",
+            "key": "${KEY_B64_ONELINE}",
+            "is_key_content_base64": true,
+            "in_house": false
+          }
+          EOF
+          printf '%s' "$KEY_B64_ONELINE" | base64 -D > "$RUNNER_TEMP/asc/AuthKey.p8"
+          fastlane run register_device \
+            name:"rawtty test iPhone" \
+            udid:"$IOS_DEVICE_UDID" \
+            team_id:"$APPLE_TEAM_ID" \
+            api_key_path:"$RUNNER_TEMP/asc/api_key.json"
+
+      - name: Build and sign the runner for a device
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project wda/WebDriverAgent.xcodeproj \
+            -scheme WebDriverAgentRunner \
+            -destination generic/platform=iOS \
+            -derivedDataPath "$RUNNER_TEMP/wda_dd" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            PRODUCT_BUNDLE_IDENTIFIER="$WDA_BUNDLE_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            | tail -n 60
+
+      - name: Package and encrypt
+        env:
+          WDA_ARTIFACT_PASS: ${{ secrets.WDA_ARTIFACT_PASS }}
+        run: |
+          APP="$RUNNER_TEMP/wda_dd/Build/Products/Debug-iphoneos/WebDriverAgentRunner-Runner.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          codesign -dv "$APP" 2>&1 | grep -E 'Identifier|TeamIdentifier'
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          (cd out && zip -qry wda.ipa Payload)
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:WDA_ARTIFACT_PASS -in out/wda.ipa -out wda.ipa.enc
+          rm -rf out "$RUNNER_TEMP/asc"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wda-runner-encrypted
+          path: wda.ipa.enc
+          retention-days: 1
+          if-no-files-found: error
