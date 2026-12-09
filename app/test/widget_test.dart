@@ -462,6 +462,50 @@ void main() {
     expect(groups.first.attentionCount, equals(1)); // t4 blocked+unread
   });
 
+  test('LayoutTraits.sideKeyStrip is the cutout column of a tall landscape window only', () {
+    // Honor Magic V unfolded landscape: 784x724dp, 37.7dp cutout column on the left with the
+    // camera hole at y 534..554, keyboard 285dp tall.
+    const cutout = DisplayFeature(
+      bounds: Rect.fromLTRB(0, 534, 37.7, 554),
+      type: DisplayFeatureType.cutout,
+      state: DisplayFeatureState.unknown,
+    );
+    Rect? strip({
+      Size size = const Size(784, 724),
+      EdgeInsets padding = const EdgeInsets.only(left: 37.7, top: 33, bottom: 16),
+      double keyboard = 0,
+      List<DisplayFeature> features = const [cutout],
+    }) =>
+        LayoutTraits.compute(
+          windowSize: size,
+          viewPadding: padding,
+          viewInsets: EdgeInsets.only(bottom: keyboard),
+          displayFeatures: features,
+          wasWideSplit: false,
+        ).sideKeyStrip;
+
+    // Keyboard closed: the column stops above the camera hole. Open: above the keyboard.
+    expect(strip(), const Rect.fromLTRB(0, 37, 37.7, 530));
+    expect(strip(keyboard: 285), const Rect.fromLTRB(0, 37, 37.7, 435));
+    // No cutout reported (a side navigation bar, an iPhone Duo strip): no column.
+    expect(strip(features: const []), isNull);
+    // An ordinary phone in landscape is too short for a column of keys.
+    expect(
+      strip(
+        size: const Size(873, 393),
+        padding: const EdgeInsets.only(left: 37.7),
+        features: const [
+          DisplayFeature(
+            bounds: Rect.fromLTRB(0, 180, 37.7, 200),
+            type: DisplayFeatureType.cutout,
+            state: DisplayFeatureState.unknown,
+          ),
+        ],
+      ),
+      isNull,
+    );
+  });
+
   test('LayoutTraits enforces split hysteresis, hinge clearance, and iPhone Duo rail geometry', () {
     // Hysteresis around 620pt: stays compact if previously compact, stays wide if previously wide.
     final compact = LayoutTraits.compute(

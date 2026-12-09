@@ -225,6 +225,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
             store: widget.store,
             controller: widget.controller,
             isWideSplit: traits.isWideSplit,
+            sideKeyStrip: traits.sideKeyStrip,
             isSidebarCollapsed: _sidebarCollapsed,
             onToggleSidebar: traits.isWideSplit
                 ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)

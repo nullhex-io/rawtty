@@ -22,6 +22,7 @@ class SessionPane extends StatefulWidget {
     required this.store,
     required this.controller,
     required this.isWideSplit,
+    this.sideKeyStrip,
     required this.isSidebarCollapsed,
     required this.onToggleSidebar,
     required this.onShowSessions,
@@ -32,6 +33,9 @@ class SessionPane extends StatefulWidget {
   final AppStateStore store;
   final HostController controller;
   final bool isWideSplit;
+
+  /// [LayoutTraits.sideKeyStrip]: where the keybar goes instead of its row, when non-null.
+  final Rect? sideKeyStrip;
   final bool isSidebarCollapsed;
   final VoidCallback onToggleSidebar;
   final VoidCallback onShowSessions;
@@ -47,6 +51,7 @@ class _SessionPaneState extends State<SessionPane> {
   late final TerminalInputAdapter _input;
   bool _pickingImage = false;
   bool _showNavOverlay = false;
+  final OverlayPortalController _sideKeysPortal = OverlayPortalController();
   double _navRight = 10.0;
   double _navBottom = 10.0;
   String? _lastInputTerminalId;
@@ -230,6 +235,94 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
+  /// The keybar keys, shared by the row above the keyboard and the side-strip column
+  /// ([columnWidth] set).
+  List<Widget> _keyChips(
+    HostController ctrl,
+    RawttyThemePreset theme,
+    bool isBlocked, {
+    double? columnWidth,
+  }) {
+    return [
+      _KeyChip(
+        label: 'Esc',
+        theme: theme,
+        columnWidth: columnWidth,
+        onTap: () => _sendSpecialWithHaptic(
+          TerminalSpecialKey.escape,
+        ),
+      ),
+      _KeyChip(
+        label: 'Tab',
+        theme: theme,
+        columnWidth: columnWidth,
+        onTap: () => _sendSpecialWithHaptic(
+          TerminalSpecialKey.tab,
+        ),
+      ),
+      _KeyChip(
+        label: 'Ctrl',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: _input.ctrlActive,
+        onTap: _input.toggleStickyCtrl,
+      ),
+      _KeyChip(
+        label: '↵',
+        tooltip: 'Enter',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: isBlocked,
+        onTap: () => _sendSpecialWithHaptic(
+          TerminalSpecialKey.enter,
+        ),
+      ),
+      _KeyChip(
+        label: '✥',
+        tooltip: 'Arrows & Enter pad',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: _showNavOverlay,
+        onTap: () => setState(
+          () => _showNavOverlay = !_showNavOverlay,
+        ),
+      ),
+      _KeyChip(
+        label: '^C',
+        theme: theme,
+        columnWidth: columnWidth,
+        danger: true,
+        onTap: () => unawaited(ctrl.interruptActiveTerminal()),
+      ),
+      _KeyChip(
+        label: 'Paste',
+        theme: theme,
+        columnWidth: columnWidth,
+        onTap: _pasteFromClipboard,
+      ),
+      _KeyChip(
+        label: ctrl.uploadingImage ? 'Img…' : 'Img',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: ctrl.uploadingImage,
+        onTap: _pickAndPasteImage,
+      ),
+      _KeyChip(
+        label: _input.isAttached ? 'KB▼' : 'KB▲',
+        theme: theme,
+        columnWidth: columnWidth,
+        onTap: () {
+          if (_input.isAttached) {
+            _input.hideKeyboard();
+          } else {
+            _focusNode.requestFocus();
+            _input.showKeyboard();
+          }
+        },
+      ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -247,6 +340,16 @@ class _SessionPaneState extends State<SessionPane> {
         final isChat = prefs.viewMode == SessionViewMode.chat;
         final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
         final bottomSafe = MediaQuery.viewPaddingOf(context).bottom;
+        // Permanent disconnect / auth failure / host key mismatch / session ended.
+        final sessionDown = ctrl.terminalEndedReason != null ||
+            ctrl.connectionState == 'disconnected' ||
+            ctrl.connectionState == 'auth_failed' ||
+            ctrl.connectionState == 'host_key_mismatch';
+        // A dead session's keys stay in the row, under its overlay, not live beside it.
+        final sideStrip = sessionDown ? null : widget.sideKeyStrip;
+        // An OverlayPortal that unmounts (Chat view, fold, dead session) takes the
+        // controller's shown state with it, so set it again before the next one mounts.
+        if (!_sideKeysPortal.isShowing) _sideKeysPortal.show();
 
         if (ctrl.selectedTerminalId == null) {
           return _EmptySessionPlaceholder(
@@ -576,8 +679,33 @@ class _SessionPaneState extends State<SessionPane> {
                               },
                             ),
                           ),
-                          // Compact 1-row themed keybar (toggleable in Settings)
-                          if (prefs.showKeybar)
+                          // Compact themed keybar (toggleable in Settings): a column in the unused
+                          // side strip beside a camera cutout when the window has one, else 1 row here.
+                          if (prefs.showKeybar && sideStrip != null)
+                            OverlayPortal(
+                              controller: _sideKeysPortal,
+                              // The row no longer holds the terminal clear of the home
+                              // indicator, so keep that gap here.
+                              child: SizedBox(height: kbOpen ? 0 : bottomSafe),
+                              // The strip lies outside this pane, in the root view padding.
+                              overlayChildBuilder: (context) => Positioned.fromRect(
+                                rect: sideStrip,
+                                // Bottom-anchored: the first keys sit nearest the keyboard
+                                // and the thumb; the rest scroll if the strip is short.
+                                child: SingleChildScrollView(
+                                  reverse: true,
+                                  child: Column(
+                                    children: _keyChips(
+                                      ctrl,
+                                      theme,
+                                      isBlocked,
+                                      columnWidth: sideStrip.width,
+                                    ).reversed.toList(),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (prefs.showKeybar)
                           Container(
                             width: double.infinity,
                             decoration: BoxDecoration(
@@ -595,75 +723,7 @@ class _SessionPaneState extends State<SessionPane> {
                             child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: Row(
-                                children: [
-                                  _KeyChip(
-                                    label: 'Esc',
-                                    theme: theme,
-                                    onTap: () => _sendSpecialWithHaptic(
-                                      TerminalSpecialKey.escape,
-                                    ),
-                                  ),
-                                  _KeyChip(
-                                    label: 'Tab',
-                                    theme: theme,
-                                    onTap: () => _sendSpecialWithHaptic(
-                                      TerminalSpecialKey.tab,
-                                    ),
-                                  ),
-                                  _KeyChip(
-                                    label: 'Ctrl',
-                                    theme: theme,
-                                    active: _input.ctrlActive,
-                                    onTap: _input.toggleStickyCtrl,
-                                  ),
-                                  _KeyChip(
-                                    label: '↵',
-                                    tooltip: 'Enter',
-                                    theme: theme,
-                                    active: isBlocked,
-                                    onTap: () => _sendSpecialWithHaptic(
-                                      TerminalSpecialKey.enter,
-                                    ),
-                                  ),
-                                  _KeyChip(
-                                    label: '✥',
-                                    tooltip: 'Arrows & Enter pad',
-                                    theme: theme,
-                                    active: _showNavOverlay,
-                                    onTap: () => setState(
-                                      () => _showNavOverlay = !_showNavOverlay,
-                                    ),
-                                  ),
-                                  _KeyChip(
-                                    label: '^C',
-                                    theme: theme,
-                                    danger: true,
-                                    onTap: () => unawaited(ctrl.interruptActiveTerminal()),
-                                  ),
-                                  _KeyChip(
-                                    label: 'Paste',
-                                    theme: theme,
-                                    onTap: _pasteFromClipboard,
-                                  ),
-                                  _KeyChip(
-                                    label: ctrl.uploadingImage ? 'Img…' : 'Img',
-                                    theme: theme,
-                                    active: ctrl.uploadingImage,
-                                    onTap: _pickAndPasteImage,
-                                  ),
-                                  _KeyChip(
-                                    label: _input.isAttached ? 'KB▼' : 'KB▲',
-                                    theme: theme,
-                                    onTap: () {
-                                      if (_input.isAttached) {
-                                        _input.hideKeyboard();
-                                      } else {
-                                        _focusNode.requestFocus();
-                                        _input.showKeyboard();
-                                      }
-                                    },
-                                  ),
-                                ],
+                                children: _keyChips(ctrl, theme, isBlocked),
                               ),
                             ),
                           ),
@@ -671,11 +731,7 @@ class _SessionPaneState extends State<SessionPane> {
                       ),
                     ),
                   // Permanent disconnect / auth failure / host key mismatch / session ended overlay
-                  if (!isChat &&
-                      (ctrl.terminalEndedReason != null ||
-                          ctrl.connectionState == 'disconnected' ||
-                          ctrl.connectionState == 'auth_failed' ||
-                          ctrl.connectionState == 'host_key_mismatch'))
+                  if (!isChat && sessionDown)
                     _TerminalStateOverlay(
                       connectionState: ctrl.connectionState,
                       detail: ctrl.terminalEndedReason ??
@@ -743,6 +799,7 @@ class _KeyChip extends StatelessWidget {
     this.tooltip,
     this.active = false,
     this.danger = false,
+    this.columnWidth,
   });
 
   final String label;
@@ -752,6 +809,9 @@ class _KeyChip extends StatelessWidget {
   final bool active;
   final bool danger;
 
+  /// Set in the side strip: the chip fills this width at a taller, thumb-sized height.
+  final double? columnWidth;
+
   @override
   Widget build(BuildContext context) {
     final bg = active
@@ -760,8 +820,21 @@ class _KeyChip extends StatelessWidget {
             ? const Color(0xFF7F1D1D)
             : theme.surfaceAltBg;
     final fg = (active || danger) ? Colors.white : theme.textPrimary;
+    final column = columnWidth != null;
+    final text = Text(
+      label,
+      maxLines: 1,
+      style: TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: fg,
+      ),
+    );
     final chip = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2.5),
+      padding: column
+          ? const EdgeInsets.all(2)
+          : const EdgeInsets.symmetric(horizontal: 2.5),
       child: Focus(
         canRequestFocus: false,
         skipTraversal: true,
@@ -771,18 +844,25 @@ class _KeyChip extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(5),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              child: Text(
-                label,
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: fg,
-                ),
-              ),
-            ),
+            child: column
+                ? SizedBox(
+                    width: columnWidth! - 4,
+                    height: 34,
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: text,
+                        ),
+                      ),
+                    ),
+                  )
+                : Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    child: text,
+                  ),
           ),
         ),
       ),

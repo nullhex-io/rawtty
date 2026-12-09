@@ -31,6 +31,7 @@ class LayoutTraits {
     required this.hingeRight,
     required this.duoRailRect,
     required this.duoRailAxis,
+    required this.sideKeyStrip,
   });
 
   final Size windowSize;
@@ -45,6 +46,12 @@ class LayoutTraits {
   /// (vertical right/left strip `>= 60pt`, or unfolded vertical top strip `>= 68pt`).
   final Rect? duoRailRect;
   final DuoRailAxis? duoRailAxis;
+
+  /// The column (about 38dp on a Honor Magic V) that a side camera cutout reserves on a tall
+  /// landscape window and that the app otherwise leaves empty, in global logical coordinates,
+  /// clear of the status bar, the keyboard and the camera hole. The Raw VT keybar moves into it.
+  /// Null when the window has no such column or it is too short for three keys.
+  final Rect? sideKeyStrip;
 
   bool get hasDuoRail => duoRailRect != null && duoRailMaxSlots > 0;
 
@@ -178,6 +185,50 @@ class LayoutTraits {
       }
     }
 
+    // Anchored on the reported cutout itself, so a side navigation bar never qualifies and
+    // neither does an iPhone Duo strip (iOS reports no cutout); those carry the Quick Rail.
+    Rect? sideKeyStrip;
+    if (duoRailRect == null &&
+        isWideSplit &&
+        windowSize.width > windowSize.height &&
+        windowSize.height >= 500.0) {
+      for (final df in displayFeatures) {
+        // A hole inside the status bar does not make a side column.
+        if (df.type != DisplayFeatureType.cutout ||
+            df.bounds.bottom <= viewPadding.top) {
+          continue;
+        }
+        final onLeft = viewPadding.left >= 30.0 &&
+            df.bounds.right <= viewPadding.left + 0.5;
+        final onRight = viewPadding.right >= 30.0 &&
+            df.bounds.left >= windowSize.width - viewPadding.right - 0.5;
+        if (!onLeft && !onRight) continue;
+        var top = viewPadding.top + 4.0;
+        var bottom = windowSize.height -
+            math.max(viewInsets.bottom, viewPadding.bottom) -
+            4.0;
+        // Keep whichever side of the camera hole leaves the taller run of keys.
+        if (df.bounds.top - top >= bottom - df.bounds.bottom) {
+          bottom = math.min(bottom, df.bounds.top - 4.0);
+        } else {
+          top = math.max(top, df.bounds.bottom + 4.0);
+        }
+        // Each key is 38dp tall; with room for fewer than three the row above the
+        // keyboard serves better.
+        if (bottom - top >= 114.0) {
+          sideKeyStrip = onLeft
+              ? Rect.fromLTRB(0.0, top, viewPadding.left, bottom)
+              : Rect.fromLTRB(
+                  windowSize.width - viewPadding.right,
+                  top,
+                  windowSize.width,
+                  bottom,
+                );
+        }
+        break;
+      }
+    }
+
     return LayoutTraits(
       windowSize: windowSize,
       viewPadding: viewPadding,
@@ -188,6 +239,7 @@ class LayoutTraits {
       hingeRight: hingeRight,
       duoRailRect: duoRailRect,
       duoRailAxis: duoRailAxis,
+      sideKeyStrip: sideKeyStrip,
     );
   }
 
