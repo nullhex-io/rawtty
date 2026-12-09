@@ -314,4 +314,54 @@ mod tests {
         vt.write_bytes(b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1049l");
         assert_eq!(vt.encode_scroll_bytes(-2), None);
     }
+
+    #[test]
+    fn vt_cursor_only_updates_emit_snapshots() {
+        let mut vt = VtEngine::new(80, 24).expect("vt init");
+        vt.write_bytes(b"> hello\x1b[K");
+        let init = vt.take_snapshot(true).unwrap().expect("initial snapshot");
+        assert_eq!((init.cursor.x, init.cursor.y, init.cursor.visible), (7, 0, true));
+
+        // Diff-based TUIs (e.g. pressing Space over an already-blank cell) emit CUP/CUF
+        // with zero cell writes; libghostty-vt reports DIRTY_FALSE, yet cursor must still emit.
+        vt.write_bytes(b"\x1b[1;9H");
+        let cup = vt.take_snapshot(false).unwrap().expect("CUP cursor-only snapshot");
+        assert!(!cup.full_redraw);
+        assert!(cup.dirty_rows.is_empty());
+        assert_eq!((cup.cursor.x, cup.cursor.y), (8, 0));
+
+        // Horizontal cursor movement via CUF, CUB, and BS must each emit a cursor-only snapshot.
+        vt.write_bytes(b"\x1b[C");
+        let cuf = vt.take_snapshot(false).unwrap().expect("CUF cursor-only snapshot");
+        assert_eq!((cuf.cursor.x, cuf.cursor.y), (9, 0));
+        assert!(cuf.dirty_rows.is_empty());
+
+        vt.write_bytes(b"\x1b[3D");
+        let cub = vt.take_snapshot(false).unwrap().expect("CUB cursor-only snapshot");
+        assert_eq!((cub.cursor.x, cub.cursor.y), (6, 0));
+
+        vt.write_bytes(b"\x08");
+        let bs = vt.take_snapshot(false).unwrap().expect("BS cursor-only snapshot");
+        assert_eq!((bs.cursor.x, bs.cursor.y), (5, 0));
+
+        // Cursor visibility (DECTCEM) and style (DECSCUSR) changes must also emit.
+        vt.write_bytes(b"\x1b[?25l");
+        let hide = vt.take_snapshot(false).unwrap().expect("DECTCEM hide snapshot");
+        assert!(!hide.cursor.visible);
+
+        // Moving an already-hidden cursor without cell writes does not spam empty snapshots,
+        // and showing it again emits the updated position.
+        vt.write_bytes(b"\x1b[1;12H");
+        assert!(vt.take_snapshot(false).unwrap().is_none());
+
+        vt.write_bytes(b"\x1b[?25h\x1b[6 q");
+        let show_bar = vt.take_snapshot(false).unwrap().expect("DECSCUSR bar snapshot");
+        assert!(show_bar.cursor.visible);
+        assert_eq!((show_bar.cursor.x, show_bar.cursor.y), (11, 0));
+        assert_eq!(show_bar.cursor.style, 0);
+
+        // A true visual no-op (BEL) emits None.
+        vt.write_bytes(b"\x07");
+        assert!(vt.take_snapshot(false).unwrap().is_none());
+    }
 }

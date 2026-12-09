@@ -3306,6 +3306,74 @@ duplicate Telegram loop completely stopped.
       adapter.detach();
     },
   );
+
+  test(
+    'FlutterTextInputAdapter iOS Return does not duplicate Enter or re-paste the last buffered word',
+    () {
+      // Exact UIKit sequence on iOS when inputAction == TextInputAction.newline:
+      // shouldChangeTextInRange: fires performAction(newline) AND returns YES,
+      // so UIKit immediately calls insertText:@"\n" -> updateEditingValue(text + "\n").
+      final sent = <List<int>>[];
+      final ios = FlutterTextInputAdapter(isIOS: true);
+      ios.attach(
+        onBytes: sent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => true,
+        isAppCursorKeys: () => false,
+      );
+      ios.setAutocorrect(true);
+
+      ios.updateEditingValue(_acv('terminal', ios: true));
+      expect(sent, equals([utf8.encode('terminal')]));
+      sent.clear();
+
+      ios.performAction(TextInputAction.newline);
+      ios.updateEditingValue(_acv('terminal\n', ios: true));
+      // Must emit a single CR (0x0d) and NEVER bracketed-paste "terminal" back into the prompt.
+      expect(sent, equals([[0x0d]]));
+      expect(ios.currentTextEditingValue.text, equals(' ' * 16));
+
+      // iOS autocorrect on Return ("termnal" -> "terminal\n") emits minimal diff + CR.
+      sent.clear();
+      ios.updateEditingValue(_acv('termnal', ios: true));
+      sent.clear();
+      ios.performAction(TextInputAction.newline);
+      ios.updateEditingValue(_acv('terminal\n', ios: true));
+      expect(sent, equals([[0x7f, 0x7f, 0x7f, 0x69, 0x6e, 0x61, 0x6c, 0x0d]]));
+      expect(ios.currentTextEditingValue.text, equals(' ' * 16));
+
+      // iOS raw mode Return also emits a single CR (not double Enter).
+      sent.clear();
+      ios.setAutocorrect(false);
+      final pre = '\u200B' * 16;
+      ios.performAction(TextInputAction.newline);
+      ios.updateEditingValue(
+        TextEditingValue(
+          text: '$pre\n$pre',
+          selection: const TextSelection.collapsed(offset: 17),
+        ),
+      );
+      expect(sent, equals([[0x0d]]));
+      ios.detach();
+
+      // Android single-line IME fires performAction(newline) without insertText("\n").
+      final androidSent = <List<int>>[];
+      final android = FlutterTextInputAdapter(isIOS: false);
+      android.attach(
+        onBytes: androidSent.add,
+        onStateChanged: () {},
+        isBracketedPaste: () => true,
+        isAppCursorKeys: () => false,
+      );
+      android.setAutocorrect(true);
+      android.updateEditingValue(_acv('terminal'));
+      androidSent.clear();
+      android.performAction(TextInputAction.newline);
+      expect(androidSent, equals([[0x0d]]));
+      expect(android.currentTextEditingValue.text, equals(' ' * 32));
+      android.detach();
+    },
+  );
 }
 
 int _absSum(List<int> lines) => lines.fold(0, (a, b) => a + b.abs());

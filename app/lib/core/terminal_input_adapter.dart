@@ -754,12 +754,13 @@ class FlutterTextInputAdapter
     }
 
     // Commit & clear word buffer on word boundary (space, newline, tab) or overly long buffer.
-    if (!isComposing &&
-        (cleaned.isEmpty ||
-            cleaned.endsWith(' ') ||
-            cleaned.endsWith('\n') ||
-            cleaned.endsWith('\t') ||
-            cleaned.length >= 48)) {
+    // A trailing newline always submits and resets even if an IME kept composing flags set.
+    if (cleaned.endsWith('\n') ||
+        (!isComposing &&
+            (cleaned.isEmpty ||
+                cleaned.endsWith(' ') ||
+                cleaned.endsWith('\t') ||
+                cleaned.length >= 48))) {
       _resetSentinel(refreshGeometry: true);
       return true;
     }
@@ -779,6 +780,14 @@ class FlutterTextInputAdapter
 
   @override
   void performAction(TextInputAction action) {
+    // On iOS, TextInputAction.newline (UIReturnKeyDefault) returns YES from
+    // shouldChangeTextInRange:, so UIKit immediately follows performAction with
+    // insertText:@"\n" -> updateEditingValue. Handling newline here would emit Enter
+    // twice and wipe _committedWord before the trailing "\n" update arrives, causing
+    // the last buffered word to be re-pasted into the next prompt.
+    if (action == TextInputAction.newline && _isIOS) {
+      return;
+    }
     if (action == TextInputAction.newline || action == TextInputAction.done) {
       sendSpecialKey(TerminalSpecialKey.enter);
       _resetSentinel(refreshGeometry: true);

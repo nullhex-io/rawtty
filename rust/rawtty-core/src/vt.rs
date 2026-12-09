@@ -180,6 +180,7 @@ pub struct VtEngine {
     rows: u16,
     cached_title: String,
     last_modes: (bool, bool, bool),
+    last_cursor: Option<CursorSnapshot>,
     utf8_buf: Vec<u8>,
     /// Sub-tick remainder of finger-drag lines while the TUI owns mouse wheel input.
     wheel_accum: i32,
@@ -292,6 +293,7 @@ impl VtEngine {
             rows,
             cached_title: String::new(),
             last_modes: (false, false, false),
+            last_cursor: None,
             utf8_buf: vec![0u8; 64],
             wheel_accum: 0,
         })
@@ -559,14 +561,53 @@ impl VtEngine {
         let meta_changed = unsafe { (*self.cb_state).meta_dirty } || modes != self.last_modes;
 
         let mut dirty: i32 = GHOSTTY_RENDER_STATE_DIRTY_FALSE;
+        let mut cursor = GhosttyRenderStateCursor::default();
         unsafe {
             ghostty_render_state_get(
                 self.render_state,
                 GHOSTTY_RENDER_STATE_DATA_DIRTY,
                 (&mut dirty as *mut i32).cast(),
             );
+            let _ = ghostty_render_state_get(
+                self.render_state,
+                GHOSTTY_RENDER_STATE_DATA_CURSOR,
+                (&mut cursor as *mut GhosttyRenderStateCursor).cast(),
+            );
         }
-        if !force_full && dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE && !meta_changed {
+
+        let cursor_snap = CursorSnapshot {
+            x: if cursor.viewport_has_value {
+                cursor.viewport_x
+            } else {
+                0
+            },
+            y: if cursor.viewport_has_value {
+                cursor.viewport_y
+            } else {
+                0
+            },
+            visible: cursor.visible && cursor.viewport_has_value,
+            style: cursor.visual_style.clamp(0, 3) as u8,
+        };
+        let cursor_changed = match &self.last_cursor {
+            None => true,
+            Some(prev) => {
+                if !prev.visible && !cursor_snap.visible {
+                    false
+                } else {
+                    prev != &cursor_snap
+                }
+            }
+        };
+
+        // libghostty-vt leaves GHOSTTY_RENDER_STATE_DATA_DIRTY == FALSE for pure cursor
+        // moves/visibility/style changes (e.g. diff-based TUIs emitting CUP/CUF on Space
+        // or CUB/BS on Left/Right arrows).
+        if !force_full
+            && dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE
+            && !meta_changed
+            && !cursor_changed
+        {
             return Ok(None);
         }
 
@@ -575,7 +616,6 @@ impl VtEngine {
         let mut cols: u16 = 0;
         let mut rows: u16 = 0;
         let mut colors = GhosttyRenderStateColors::default();
-        let mut cursor = GhosttyRenderStateCursor::default();
         unsafe {
             let rc_cols = ghostty_render_state_get(
                 self.render_state,
@@ -594,11 +634,6 @@ impl VtEngine {
                 self.render_state,
                 GHOSTTY_RENDER_STATE_DATA_COLORS,
                 (&mut colors as *mut GhosttyRenderStateColors).cast(),
-            );
-            let _ = ghostty_render_state_get(
-                self.render_state,
-                GHOSTTY_RENDER_STATE_DATA_CURSOR,
-                (&mut cursor as *mut GhosttyRenderStateCursor).cast(),
             );
             let rc_iter = ghostty_render_state_get(
                 self.render_state,
@@ -802,21 +837,7 @@ impl VtEngine {
             (*self.cb_state).meta_dirty = false;
         }
         self.last_modes = modes;
-
-        let cursor_snap = CursorSnapshot {
-            x: if cursor.viewport_has_value {
-                cursor.viewport_x
-            } else {
-                0
-            },
-            y: if cursor.viewport_has_value {
-                cursor.viewport_y
-            } else {
-                0
-            },
-            visible: cursor.visible && cursor.viewport_has_value,
-            style: cursor.visual_style.clamp(0, 3) as u8,
-        };
+        self.last_cursor = Some(cursor_snap.clone());
 
         let program_status = unsafe { (*self.cb_state).program_status.clone() };
 
