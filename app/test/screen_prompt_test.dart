@@ -17,6 +17,11 @@ void main() {
       matchClaudeCodePrompt(_screen('cc-write')),
       const ScreenPrompt(optionCount: 3, denyOption: 3),
     );
+    // Claude Code 2.1.341 writes the footer in lower case.
+    expect(
+      matchClaudeCodePrompt(_screen('cc-write-v341')),
+      const ScreenPrompt(optionCount: 3, denyOption: 3),
+    );
     const three = ScreenPrompt(optionCount: 3);
     expect(matchClaudeCodePrompt(_screen('cc-ask')), three);
     expect(matchClaudeCodePrompt(_screen('cc-ask2-narrow')), three);

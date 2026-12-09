@@ -50,7 +50,8 @@ final RegExp _codexOption = RegExp(r'^( *)(› |  )(\d+)\. (\S.*)$');
   if (end < 0 || end - footerStart > 2) return null;
   final footer = lines.sublist(footerStart, end + 1);
   if (footer.any(optionLine.hasMatch) ||
-      !footer.map((l) => l.trim()).join(' ').contains(footerText)) {
+      // Claude Code has written "Esc to cancel" in both cases, so case is ignored.
+      !footer.map((l) => l.trim()).join(' ').toLowerCase().contains(footerText.toLowerCase())) {
     return null;
   }
 
