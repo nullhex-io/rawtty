@@ -752,6 +752,8 @@ class HostController extends ChangeNotifier {
         // 4 s liveness probe catches silent half-open sockets immediately after iOS/Android resume!
         unawaited(RawttyBridge.pingHost(h.id).catchError((_) {}));
       }
+      // Another device may have sized the terminal while this one was away.
+      _sendViewportGrid();
       _scheduleSeenMarkIfEligible();
       _syncLiveActivity();
     }
@@ -830,9 +832,16 @@ class HostController extends ChangeNotifier {
   }
 
   void updateViewportGrid(int cols, int rows) {
-    if (cols == _cols && rows == _rows) return;
+    // Sent even when unchanged: a terminal view that comes back takes the size for this device.
     _cols = cols;
     _rows = rows;
+    _sendViewportGrid();
+  }
+
+  /// The host sizes a terminal for the viewer that last sent its size or typed.
+  void _sendViewportGrid() {
+    final cols = _cols;
+    final rows = _rows;
     final host = _activeHost;
     final tid = _selectedTerminalId;
     if (host == null || tid == null || _activeAttachGen == BigInt.zero) return;

@@ -364,6 +364,8 @@ class TerminalPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    // The grid is wider than the view while another device owns the terminal's size.
+    canvas.clipRect(Offset.zero & size);
     if (!transparentDefaultBg) {
       final bgPaint = Paint()..color = theme.terminalBg;
       canvas.drawRect(Offset.zero & size, bgPaint);
@@ -596,8 +598,6 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
 
   int _lastCols = 0;
   int _lastRows = 0;
-  double _lastViewportHeight = 0;
-  bool _viewportShrunkByKeyboard = false;
   double _dragAccumPx = 0;
   double _lastFlingPx = 0;
   double _flingCellHeight = 16.0;
@@ -751,28 +751,20 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final rawInsetOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final resolvedTheme = widget.theme ?? RawttyThemePreset.all.first;
     final metrics = _resolveMetrics(dpr);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final h = constraints.maxHeight;
-        if (_lastViewportHeight > 0) {
-          if (h < _lastViewportHeight - metrics.cellHeight * 3) {
-            _viewportShrunkByKeyboard = true;
-          } else if (h > _lastViewportHeight + metrics.cellHeight * 3) {
-            _viewportShrunkByKeyboard = false;
-          }
-        }
-        _lastViewportHeight = h;
-        final kbOpen = rawInsetOpen || _viewportShrunkByKeyboard;
         final cols = (constraints.maxWidth / metrics.cellWidth)
             .floor()
             .clamp(20, 400);
         final rows = (constraints.maxHeight / metrics.cellHeight)
             .floor()
             .clamp(4, 200);
+        // The grid has more rows than fit while the keyboard opens, and for as long as another
+        // device owns the terminal's size: show the bottom rows then.
+        const anchorBottom = true;
 
         if (cols != _lastCols || rows != _lastRows) {
           _lastCols = cols;
@@ -812,7 +804,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                 details.localPosition,
                 metrics,
                 constraints.maxHeight,
-                kbOpen,
+                anchorBottom,
               );
               final urlMatch = widget.viewModel.urlAt(cell.row, cell.col);
               if (urlMatch != null) {
@@ -833,7 +825,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               details.localPosition,
               metrics,
               constraints.maxHeight,
-              kbOpen,
+              anchorBottom,
             );
             final bounds = widget.viewModel.wordBoundsAt(cell.row, cell.col);
             if (widget.hapticsEnabled) {
@@ -852,7 +844,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               details.localPosition,
               metrics,
               constraints.maxHeight,
-              kbOpen,
+              anchorBottom,
             );
             if (cell != _selection!.extent) {
               _setSelection(
@@ -929,7 +921,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                     selection: _selection,
                     cursorStyleOverride: widget.cursorStyleOverride,
                     transparentDefaultBg: widget.transparentDefaultBg,
-                    anchorBottomOnOverflow: kbOpen,
+                    anchorBottomOnOverflow: anchorBottom,
                   ),
                 ),
               );
@@ -944,7 +936,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
           viewModel: widget.viewModel,
           cellHeight: metrics.cellHeight,
           viewportHeight: constraints.maxHeight,
-          anchorBottomOnOverflow: kbOpen,
+          anchorBottomOnOverflow: anchorBottom,
         );
         final List<Widget> overlayWidgets;
         if (sel == null || sel.end.row < rowOffset) {
@@ -993,7 +985,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                   final box = context.findRenderObject() as RenderBox?;
                   if (box == null) return;
                   final local = box.globalToLocal(d.globalPosition);
-                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, kbOpen);
+                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, anchorBottom);
                   _setSelection(
                     TerminalSelection(
                       anchor: _handleDragAnchor ?? sel.end,
@@ -1034,7 +1026,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                   final box = context.findRenderObject() as RenderBox?;
                   if (box == null) return;
                   final local = box.globalToLocal(d.globalPosition);
-                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, kbOpen);
+                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, anchorBottom);
                   _setSelection(
                     TerminalSelection(
                       anchor: _handleDragAnchor ?? sel.start,

@@ -333,6 +333,10 @@ impl VtEngine {
         }
     }
 
+    pub fn size(&self) -> (u16, u16) {
+        (self.cols, self.rows)
+    }
+
     pub fn resize(
         &mut self,
         cols: u16,

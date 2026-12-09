@@ -1439,7 +1439,13 @@ where
             {
                 Ok(Ok(att_val)) => {
                     if let Ok(att) = serde_json::from_value::<AttachResultWire>(att_val) {
-                        match VtEngine::new(req.cols, req.rows) {
+                        // The terminal's size as the host reports it; another viewer may own it.
+                        let (vc, vr) = if att.terminal.cols > 0 && att.terminal.rows > 0 {
+                            (att.terminal.cols, att.terminal.rows)
+                        } else {
+                            (req.cols, req.rows)
+                        };
+                        match VtEngine::new(vc, vr) {
                             Ok(vt) => {
                                 let _ = high_tx.try_send(Frame::focus(att.channel, true));
                                 input_gate.mark_attach_ready(ep, gen);
@@ -1656,6 +1662,19 @@ where
                                     t.rows = r as u16;
                                 }
                                 state_dirty = true;
+                                // The host sizes a terminal for its last active viewer and does
+                                // not tell the others on the stream. Follow it, or this screen
+                                // wraps output the program drew for another width.
+                                if let Some(ref mut att) = active_attach {
+                                    if att.terminal_id == tid
+                                        && t.cols > 0
+                                        && t.rows > 0
+                                        && att.vt.size() != (t.cols, t.rows)
+                                    {
+                                        let _ = att.vt.resize(t.cols, t.rows, 8, 16);
+                                        att.dirty_pending = true;
+                                    }
+                                }
                             }
                         }
                         "finished" | "lost" => {
@@ -1890,7 +1909,13 @@ where
                     ).await {
                         Ok(Ok(att_val)) => {
                             if let Ok(att) = serde_json::from_value::<AttachResultWire>(att_val) {
-                                match VtEngine::new(cols, rows) {
+                                // The terminal's size as the host reports it; another viewer may own it.
+                                let (vc, vr) = if att.terminal.cols > 0 && att.terminal.rows > 0 {
+                                    (att.terminal.cols, att.terminal.rows)
+                                } else {
+                                    (cols, rows)
+                                };
+                                match VtEngine::new(vc, vr) {
                                     Ok(vt) => {
                                         let _ = high_tx.try_send(Frame::focus(att.channel, true));
                                         input_gate.mark_attach_ready(ep, gen);
