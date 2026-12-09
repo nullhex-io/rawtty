@@ -891,16 +891,17 @@ duplicate Telegram loop completely stopped.
       );
       expect(regBlocks[1].text, contains('app/lib/a.dart\napp/lib/b.dart'));
 
-      // 4) Pipe tables with +/─ separators (including short 2-col dividers) stay intact,
-      //    while ordinary single-pipe shell commands stay normal prose (no false fencing).
+      // 4) Pipe tables (Markdown, short 2-col, Unicode box, AND multi-line wrapped CLI tables)
+      //    parse into structured ChatBlockKind.table while wrapped dash rules and shell pipes stay clean.
       final tableBlocks = ChatTranscriptParser.parse([
         'Setting | Resolution | Notes',
         '--------+------------+------',
         'Current | 3456x1440  | Best',
       ], terminalCols: 60);
       expect(tableBlocks.length, equals(1));
-      expect(tableBlocks[0].text, contains('```\nSetting | Resolution | Notes'));
-      expect(tableBlocks[0].text, contains('Current | 3456x1440  | Best\n```'));
+      expect(tableBlocks[0].kind, equals(ChatBlockKind.table));
+      expect(tableBlocks[0].table!.headers, equals(['Setting', 'Resolution', 'Notes']));
+      expect(tableBlocks[0].table!.rows, equals([['Current', '3456x1440', 'Best']]));
 
       final shortTable = ChatTranscriptParser.parse([
         'a | b',
@@ -908,14 +909,89 @@ duplicate Telegram loop completely stopped.
         '1 | 2',
       ], terminalCols: 60);
       expect(shortTable.length, equals(1));
-      expect(shortTable[0].text, contains('```\na | b'));
+      expect(shortTable[0].kind, equals(ChatBlockKind.table));
+      expect(shortTable[0].table!.headers, equals(['a', 'b']));
+      expect(shortTable[0].table!.rows, equals([['1', '2']]));
+
+      // Multi-line wrapped CLI table (like agy / rich narrow-terminal output) merges wrapped headers & cells!
+      final wrappedCliTable = ChatTranscriptParser.parse([
+        'Here is the tradeoff:',
+        '',
+        'Setting    | Resolution | ~Size /  | Notes',
+        '           | (exact     | 1 hr     |',
+        '           | 2.4:1)     | (active) |',
+        '───────────┼────────────┼──────────┼─────────────────────',
+        '----------',
+        'Current    | 3456x1440  | ~9 to 14 | Best YouTube quality',
+        '           |            | GB       | (1440p HEVC)',
+        '1440p AV1  | 3456x1440  | ~6 to 9  | Same quality tier',
+        '(RTX       |            | GB       | ~30% smaller',
+        '5090)      |            |          | natively supported',
+        '',
+        '----------------------------------------------------------------------------------',
+        '----------',
+        'Which way do you want to go?',
+      ], terminalCols: 60);
+      expect(wrappedCliTable.length, equals(3));
+      expect(wrappedCliTable[0].kind, equals(ChatBlockKind.agent));
+      expect(wrappedCliTable[1].kind, equals(ChatBlockKind.table));
+      expect(
+        wrappedCliTable[1].table!.headers,
+        equals(['Setting', 'Resolution (exact 2.4:1)', '~Size / 1 hr (active)', 'Notes']),
+      );
+      expect(wrappedCliTable[1].table!.rows.length, equals(2));
+      expect(
+        wrappedCliTable[1].table!.rows[0],
+        equals(['Current', '3456x1440', '~9 to 14 GB', 'Best YouTube quality (1440p HEVC)']),
+      );
+      expect(
+        wrappedCliTable[1].table!.rows[1],
+        equals(['1440p AV1 (RTX 5090)', '3456x1440', '~6 to 9 GB', 'Same quality tier ~30% smaller natively supported']),
+      );
+      expect(wrappedCliTable[2].kind, equals(ChatBlockKind.agent));
+      expect(wrappedCliTable[2].text, equals('Which way do you want to go?'));
+      expect(wrappedCliTable[2].text, isNot(contains('---')));
+
+      final boxTable = ChatTranscriptParser.parse([
+        '┌────────┬─────────┐',
+        '│ Model  │ Latency │',
+        '├────────┼─────────┤',
+        '│ Neon   │ 120ms   │',
+        '└────────┴─────────┘',
+      ], terminalCols: 60);
+      expect(boxTable.length, equals(1));
+      expect(boxTable[0].kind, equals(ChatBlockKind.table));
+      expect(boxTable[0].table!.headers, equals(['Model', 'Latency']));
+      expect(boxTable[0].table!.rows, equals([['Neon', '120ms']]));
 
       final shellPipeBlocks = ChatTranscriptParser.parse([
         r'$ cat foo.log | grep error',
+        '---',
         r'$ echo ok | wc -l',
       ], terminalCols: 60);
-      expect(shellPipeBlocks.length, equals(1));
-      expect(shellPipeBlocks[0].text, isNot(contains('```')));
+      expect(shellPipeBlocks.every((b) => b.kind != ChatBlockKind.table), isTrue);
+
+      // Grouped Markdown table with blank first cell & single-dash n/a row keeps every row intact!
+      final mdGrouped = ChatTranscriptParser.parse([
+        '| Env | Key | Value |',
+        '|-----|-----|-------|',
+        '| prod | A | 1 |',
+        '|      | B | 2 |',
+        '| - | - | - |',
+      ], terminalCols: 60);
+      expect(mdGrouped.length, equals(1));
+      expect(mdGrouped[0].kind, equals(ChatBlockKind.table));
+      expect(mdGrouped[0].table!.rows.length, equals(3));
+      expect(mdGrouped[0].table!.rows[1], equals(['', 'B', '2']));
+      expect(mdGrouped[0].table!.rows[2], equals(['-', '-', '-']));
+
+      // Diff hunk line `+---` is never stripped as a horizontal rule.
+      final diffBlock = ChatTranscriptParser.parse([
+        '+---',
+        'kept line',
+      ], terminalCols: 60);
+      expect(diffBlock.length, equals(1));
+      expect(diffBlock[0].text, contains('+---'));
     },
   );
 

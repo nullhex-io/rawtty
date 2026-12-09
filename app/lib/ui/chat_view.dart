@@ -738,6 +738,14 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                       }
                                                     }),
                                                   );
+                                                case ChatBlockKind.table:
+                                                  return _ChatTableBlock(
+                                                    table: block.table!,
+                                                    theme: theme,
+                                                    fontFamily: fontFamily,
+                                                    bodyFontSize: bodyFontSize,
+                                                    codeFontSize: codeFontSize,
+                                                  );
                                                 case ChatBlockKind.agent:
                                                   return _AgentMessageBlock(
                                                     text: block.text,
@@ -1170,6 +1178,173 @@ class _AgentMessageBlock extends StatelessWidget {
     }
     flush();
     return out;
+  }
+}
+
+/// Native scrollable rounded Flutter table card for Markdown and multi-line CLI pipe tables.
+/// Keeps columns crisp and readable with bounded cell widths so Notes wrap cleanly instead of mangling.
+class _ChatTableBlock extends StatelessWidget {
+  const _ChatTableBlock({
+    required this.table,
+    required this.theme,
+    required this.fontFamily,
+    required this.bodyFontSize,
+    required this.codeFontSize,
+  });
+
+  static final RegExp _inlineTokenPattern = RegExp(r'(`[^`\n]+`|\*\*[^*\n]+\*\*)');
+
+  final ChatTableData table;
+  final RawttyThemePreset theme;
+  final String fontFamily;
+  final double bodyFontSize;
+  final double codeFontSize;
+
+  TextSpan _buildCellSpan(String raw, {bool isHeader = false}) {
+    final children = <InlineSpan>[];
+    var cursor = 0;
+    for (final m in _inlineTokenPattern.allMatches(raw)) {
+      if (m.start > cursor) {
+        children.add(TextSpan(text: raw.substring(cursor, m.start)));
+      }
+      final tok = m.group(0)!;
+      if (tok.startsWith('`') && tok.endsWith('`') && tok.length >= 2) {
+        children.add(
+          TextSpan(
+            text: tok.substring(1, tok.length - 1),
+            style: TextStyle(
+              fontFamily: fontFamily,
+              fontSize: (codeFontSize - 0.5).clamp(9.5, 14.0),
+              color: theme.accentColor,
+              backgroundColor: theme.surfaceAltBg.withValues(alpha: 0.7),
+            ),
+          ),
+        );
+      } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length >= 4) {
+        children.add(
+          TextSpan(
+            text: tok.substring(2, tok.length - 2),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        );
+      } else {
+        children.add(TextSpan(text: tok));
+      }
+      cursor = m.end;
+    }
+    if (cursor < raw.length) {
+      children.add(TextSpan(text: raw.substring(cursor)));
+    }
+    return TextSpan(
+      children: children,
+      style: TextStyle(
+        fontSize: (bodyFontSize - 1.0).clamp(10.5, 15.0),
+        height: 1.32,
+        fontWeight: isHeader ? FontWeight.w700 : FontWeight.w400,
+        color: isHeader ? theme.textPrimary : theme.terminalFg,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colCount = table.headers.length;
+    if (colCount == 0) return const SizedBox.shrink();
+
+    // Size each column proportionally to its longest content, bounded cleanly so short numeric
+    // columns stay compact while wide prose columns wrap comfortably inside 248dp.
+    final colWidths = <int, TableColumnWidth>{
+      for (var c = 0; c < colCount; c++) c: const IntrinsicColumnWidth(),
+    };
+    final maxColWidths = List<double>.generate(colCount, (c) {
+      var maxChars = table.headers[c].length;
+      for (final row in table.rows) {
+        if (c < row.length && row[c].length > maxChars) {
+          maxChars = row[c].length;
+        }
+      }
+      if (maxChars <= 14) return 128.0;
+      if (maxChars <= 26) return 176.0;
+      return 248.0;
+    });
+
+    final borderCol = theme.borderColor.withValues(alpha: 0.72);
+    final innerBorderCol = theme.borderColor.withValues(alpha: 0.42);
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.surfaceBg.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: borderCol),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Table(
+          defaultVerticalAlignment: TableCellVerticalAlignment.top,
+          columnWidths: colWidths,
+          border: TableBorder(
+            horizontalInside: BorderSide(color: innerBorderCol, width: 0.6),
+            verticalInside: BorderSide(color: innerBorderCol, width: 0.5),
+          ),
+          children: [
+            if (table.headers.any((h) => h.isNotEmpty))
+              TableRow(
+                decoration: BoxDecoration(
+                  color: theme.surfaceAltBg.withValues(alpha: 0.9),
+                ),
+                children: [
+                  for (var c = 0; c < colCount; c++)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: 56,
+                        maxWidth: maxColWidths[c],
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Text.rich(
+                          _buildCellSpan(table.headers[c], isHeader: true),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            for (var r = 0; r < table.rows.length; r++)
+              TableRow(
+                decoration: BoxDecoration(
+                  color: r.isOdd
+                      ? theme.surfaceAltBg.withValues(alpha: 0.28)
+                      : Colors.transparent,
+                ),
+                children: [
+                  for (var c = 0; c < colCount; c++)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: 56,
+                        maxWidth: maxColWidths[c],
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Text.rich(
+                          _buildCellSpan(
+                            c < table.rows[r].length ? table.rows[r][c] : '',
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

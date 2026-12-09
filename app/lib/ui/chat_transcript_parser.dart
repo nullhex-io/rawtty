@@ -8,7 +8,17 @@
 ///   (requiring strong multi-line or >= 12-char overlap and ignoring volatile partial tail lines).
 /// - Reflows hard-wrapped prose (including Claude Code's 2-space-indented `⏺` continuations)
 ///   while preserving bullet lists, headings, fenced code blocks, and 4-space indented code.
-enum ChatBlockKind { user, agent, tool }
+enum ChatBlockKind { user, agent, tool, table }
+
+class ChatTableData {
+  const ChatTableData({
+    required this.headers,
+    required this.rows,
+  });
+
+  final List<String> headers;
+  final List<List<String>> rows;
+}
 
 class ChatBlock {
   const ChatBlock({
@@ -17,6 +27,7 @@ class ChatBlock {
     required this.text,
     this.summary,
     this.deliveryHint,
+    this.table,
   });
 
   final String id;
@@ -28,12 +39,18 @@ class ChatBlock {
 
   /// Optional optimistic delivery state label for freshly sent user prompts.
   final String? deliveryHint;
+
+  /// Structured table payload when [kind] is [ChatBlockKind.table].
+  final ChatTableData? table;
 }
 
 class ChatTranscriptParser {
   ChatTranscriptParser._();
 
-  static final RegExp _ruleLine = RegExp(r'^[\s─━═\-_┄┅┈┉]{6,}$');
+  static final RegExp _pureRuleChars = RegExp(
+    r'^[\s─━═\-_=⎯┄┅┈┉╭╮╰╯┌┐└┘├┤┬┴┼]+$',
+  );
+  static final RegExp _doubleBarRun = RegExp(r'(?:--|──|━━|══|==|⎯⎯|┄┄|┅┅|┈┈|┉┉)');
   static final RegExp _emptyPromptLine = RegExp(r'^\s*[>❯›»]\s*$');
   static final RegExp _userPromptStart = RegExp(r'^\s*([>❯›])\s+(.+)$');
   static final RegExp _pickerOptionLine = RegExp(r'^\d+\.\s+');
@@ -66,43 +83,321 @@ class ChatTranscriptParser {
   static final RegExp _codeLikeLine = RegExp(
     r'^(?:\s{4,}\S|\s*(?:fn |def |class |import |export |const |let |var |pub |struct |enum |if |for |while |return |\$ ))',
   );
-  static final RegExp _tableDivider = RegExp(r'^[\s─━═\-_+┼┬┴│|]{3,}$');
+  static final RegExp _tableDivider = RegExp(
+    r'^[\s─━═\-_=⎯:+┼┬┴├┤│|]+$',
+  );
+  static final RegExp _tableBoxBorder = RegExp(
+    r'^[\s┌┐└┘╭╮╰╯─━═\-⎯┬┴+]+$',
+  );
   static final RegExp _sentenceEnd = RegExp(r'[.!?]$');
   static final RegExp _whitespaceRun = RegExp(r'\s+');
 
+  static bool _isHorizontalRule(String line) {
+    final t = line.trim();
+    if (t.length < 6) return false;
+    if (!_pureRuleChars.hasMatch(t)) return false;
+    var bars = 0;
+    for (var i = 0; i < t.length; i++) {
+      final ch = t[i];
+      if (ch == '-' ||
+          ch == '─' ||
+          ch == '━' ||
+          ch == '═' ||
+          ch == '=' ||
+          ch == '⎯' ||
+          ch == '_' ||
+          ch == '┄' ||
+          ch == '┅' ||
+          ch == '┈' ||
+          ch == '┉') {
+        bars++;
+        if (bars >= 6) return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _isRuleTailFragment(String line) {
+    final t = line.trim();
+    return t.isNotEmpty && t.length <= 16 && _pureRuleChars.hasMatch(t);
+  }
+
+  static bool _isTableBorder(String line) {
+    final t = line.trim();
+    if (t.length < 3 || !_tableBoxBorder.hasMatch(t)) return false;
+    return (t.contains('┌') ||
+            t.contains('└') ||
+            t.contains('╭') ||
+            t.contains('╰') ||
+            t.contains('┬') ||
+            t.contains('┴')) &&
+        _doubleBarRun.hasMatch(t);
+  }
+
   static bool _isTableDivider(String line) {
     final t = line.trim();
-    if (t.length < 3) return false;
-    final hasJunction = t.contains('┼') ||
-        (t.contains('+') && (t.contains('─') || t.contains('-'))) ||
-        ((t.contains('|') || t.contains('│')) &&
-            (t.contains('─') || t.contains('-')));
-    return hasJunction && _tableDivider.hasMatch(t);
+    if (t.length < 3 || !_tableDivider.hasMatch(t)) return false;
+    // Require a multi-char bar run (`--`, `──`, `══`) so data rows like `| - | - |` stay rows.
+    if (!_doubleBarRun.hasMatch(t)) return false;
+    return t.contains('┼') ||
+        t.contains('+') ||
+        t.contains('|') ||
+        t.contains('│') ||
+        t.contains('├') ||
+        t.contains('┤');
   }
 
   static int _pipeCount(String line) {
     var count = 0;
     for (var i = 0; i < line.length; i++) {
       final cu = line.codeUnitAt(i);
-      if (cu == 0x7c || cu == 0x2502) count++;
+      if ((cu == 0x7c || cu == 0x2502) && (i == 0 || line.codeUnitAt(i - 1) != 0x5c)) {
+        count++;
+      }
     }
     return count;
   }
 
-  static bool _isTableLine(String line) {
+  static bool _hasOuterPipes(String line) {
+    final t = line.trim();
+    return (t.startsWith('|') && t.endsWith('|')) ||
+        (t.startsWith('│') && t.endsWith('│'));
+  }
+
+  static bool _isTableRowCandidate(String line) {
     final t = line.trim();
     if (t.isEmpty) return false;
-    if (_isTableDivider(t)) return true;
-    final hasPipe = t.contains('|') || t.contains('│');
-    return hasPipe &&
-        (t.contains(' |') ||
-            t.contains('| ') ||
-            t.contains(' │') ||
-            t.contains('│ ') ||
-            t.startsWith('|') ||
-            t.endsWith('|') ||
-            t.startsWith('│') ||
-            t.endsWith('│'));
+    if (_isTableDivider(t) || _isTableBorder(t)) return true;
+    return _pipeCount(t) >= 1;
+  }
+
+  static List<String> _splitTableCells(
+    String line, {
+    required bool stripLeadingPipe,
+    required bool stripTrailingPipe,
+  }) {
+    var s = line.trim();
+    if (stripLeadingPipe && (s.startsWith('|') || s.startsWith('│'))) {
+      s = s.substring(1);
+    }
+    if (stripTrailingPipe && (s.endsWith('|') || s.endsWith('│'))) {
+      s = s.substring(0, s.length - 1);
+    }
+    final cells = <String>[];
+    final buf = StringBuffer();
+    for (var i = 0; i < s.length; i++) {
+      final ch = s[i];
+      if (ch == r'\' && i + 1 < s.length && (s[i + 1] == '|' || s[i + 1] == '│')) {
+        buf.write(s[i + 1]);
+        i++;
+        continue;
+      }
+      if (ch == '|' || ch == '│') {
+        cells.add(buf.toString().trim());
+        buf.clear();
+      } else {
+        buf.write(ch);
+      }
+    }
+    cells.add(buf.toString().trim());
+    return cells;
+  }
+
+  static bool _hasUnclosedParen(String s) {
+    var depth = 0;
+    for (var i = 0; i < s.length; i++) {
+      final cu = s.codeUnitAt(i);
+      if (cu == 0x28) depth++; // (
+      if (cu == 0x29 && depth > 0) depth--; // )
+    }
+    return depth > 0;
+  }
+
+  static String _joinCellText(String existing, String addition) {
+    final a = existing.trim();
+    final b = addition.trim();
+    if (a.isEmpty) return b;
+    if (b.isEmpty) return a;
+    if (a.endsWith('-') && !a.endsWith(' -')) return '$a$b';
+    return '$a $b';
+  }
+
+  /// Parses a contiguous candidate table slice into structured headers + rows,
+  /// reassembling multi-line wrapped CLI terminal table headers & cells cleanly.
+  static ChatTableData? _tryParseTable(List<String> slice) {
+    // Detect table-wide outer borders ONCE so empty leading/trailing cells in borderless CLI
+    // tables (`   | (exact | 1 hr |`) never have their column separator stripped as an outer pipe!
+    final candidateLines = slice
+        .map((l) => l.trim())
+        .where((t) =>
+            t.isNotEmpty &&
+            !_isTableBorder(t) &&
+            !_isTableDivider(t) &&
+            !_isHorizontalRule(t))
+        .toList();
+    if (candidateLines.length < 2) return null;
+
+    final firstLine = candidateLines.first;
+    final hasLeadingOuterPipe =
+        (firstLine.startsWith('|') || firstLine.startsWith('│')) &&
+            candidateLines.every((t) => t.startsWith('|') || t.startsWith('│'));
+    final hasTrailingOuterPipe =
+        (firstLine.endsWith('|') || firstLine.endsWith('│')) &&
+            candidateLines.every((t) => t.endsWith('|') || t.endsWith('│'));
+
+    final hasDivider = slice.any(_isTableDivider);
+    final rawRows = <({bool isDivider, List<String> cells})>[];
+
+    for (final line in slice) {
+      final t = line.trim();
+      if (t.isEmpty || _isTableBorder(t)) continue;
+      if (_isTableDivider(t)) {
+        if (rawRows.isEmpty || !rawRows.last.isDivider) {
+          rawRows.add((isDivider: true, cells: const []));
+        }
+        continue;
+      }
+      // Skip wrapped rule tails that spilled right after a divider line.
+      if (_isHorizontalRule(t) ||
+          (rawRows.isNotEmpty && rawRows.last.isDivider && _isRuleTailFragment(t))) {
+        continue;
+      }
+      final cells = _splitTableCells(
+        t,
+        stripLeadingPipe: hasLeadingOuterPipe,
+        stripTrailingPipe: hasTrailingOuterPipe,
+      );
+      if (cells.length >= 2) {
+        rawRows.add((isDivider: false, cells: cells));
+      }
+    }
+
+    final dataEntries = rawRows.where((r) => !r.isDivider).toList();
+    if (dataEntries.length < 2) return null;
+
+    if (!hasDivider) {
+      // Without a divider, require explicit outer pipes (`| a | b |` or `│ a │ b │`) on every row
+      // so shell pipelines (`$ cat a | grep b`) and status bars (`main | 83% | opus`) stay prose.
+      final nonEmpty = slice.where((l) => l.trim().isNotEmpty).toList();
+      if (!nonEmpty.every(_hasOuterPipes)) return null;
+    }
+
+    // Determine canonical column count (mode of cell counts, >= 2).
+    final counts = <int, int>{};
+    for (final r in dataEntries) {
+      counts[r.cells.length] = (counts[r.cells.length] ?? 0) + 1;
+    }
+    var colCount = dataEntries.first.cells.length;
+    var bestFreq = 0;
+    counts.forEach((cols, freq) {
+      if (cols >= 2 && freq > bestFreq) {
+        bestFreq = freq;
+        colCount = cols;
+      }
+    });
+    if (colCount < 2) return null;
+
+    List<String> normalizeRow(List<String> cells) {
+      if (cells.length == colCount) return List<String>.from(cells);
+      if (cells.length < colCount) {
+        return [...cells, ...List<String>.filled(colCount - cells.length, '')];
+      }
+      // Extra unescaped pipe in last column: fold overflow into final column cleanly.
+      return [
+        ...cells.sublist(0, colCount - 1),
+        cells.sublist(colCount - 1).join(' | '),
+      ];
+    }
+
+    // Locate header divider (first divider after at least 1 row).
+    final firstDivIdx = rawRows.indexWhere((r) => r.isDivider);
+    final List<String> headers;
+    final List<({bool isDivider, List<String> cells})> bodyEntries;
+    var hadWrappedHeader = false;
+
+    if (firstDivIdx > 0) {
+      final headerLines = rawRows
+          .sublist(0, firstDivIdx)
+          .where((r) => !r.isDivider)
+          .map((r) => normalizeRow(r.cells))
+          .toList();
+      hadWrappedHeader = headerLines.length > 1;
+      headers = List<String>.filled(colCount, '');
+      for (final h in headerLines) {
+        for (var c = 0; c < colCount; c++) {
+          headers[c] = _joinCellText(headers[c], h[c]);
+        }
+      }
+      bodyEntries = rawRows.sublist(firstDivIdx + 1);
+    } else {
+      headers = normalizeRow(dataEntries.first.cells);
+      bodyEntries = dataEntries.skip(1).toList();
+    }
+
+    final hasInternalRowDividers = bodyEntries.any((r) => r.isDivider);
+    final mergedRows = <List<String>>[];
+
+    if (hasInternalRowDividers) {
+      List<String>? current;
+      for (final entry in bodyEntries) {
+        if (entry.isDivider) {
+          if (current != null && current.any((c) => c.isNotEmpty)) {
+            mergedRows.add(current);
+          }
+          current = null;
+          continue;
+        }
+        final norm = normalizeRow(entry.cells);
+        if (current == null) {
+          current = norm;
+        } else {
+          for (var c = 0; c < colCount; c++) {
+            current[c] = _joinCellText(current[c], norm[c]);
+          }
+        }
+      }
+      if (current != null && current.any((c) => c.isNotEmpty)) {
+        mergedRows.add(current);
+      }
+    } else {
+      final normBody = bodyEntries
+          .where((r) => !r.isDivider)
+          .map((r) => normalizeRow(r.cells))
+          .toList();
+      final anyBlankCol0 = normBody.any(
+        (r) => r[0].isEmpty && r.skip(1).any((c) => c.isNotEmpty),
+      );
+      // Only reassemble multi-line wrapped CLI cells on borderless terminal tables (no outer pipes),
+      // so standard Markdown grouped/ditto tables (`|      | B | 2 |`) keep every row intact!
+      final isWrappedCliTable =
+          !hasLeadingOuterPipe && (hadWrappedHeader || anyBlankCol0);
+
+      for (final row in normBody) {
+        if (!row.any((c) => c.isNotEmpty)) continue;
+        if (isWrappedCliTable && mergedRows.isNotEmpty) {
+          final prev = mergedRows.last;
+          final blankCol0 = row[0].isEmpty;
+          final wrappedCol0Continuation = colCount >= 3 &&
+              row[1].isEmpty &&
+              prev[1].isNotEmpty &&
+              (_hasUnclosedParen(prev[0]) ||
+                  row[0].startsWith('(') ||
+                  row[0].endsWith(')') ||
+                  !row.skip(1).any((c) => c.isNotEmpty) ||
+                  RegExp(r'^[a-z]').hasMatch(row[0]));
+          if (blankCol0 || wrappedCol0Continuation) {
+            for (var c = 0; c < colCount; c++) {
+              prev[c] = _joinCellText(prev[c], row[c]);
+            }
+            continue;
+          }
+        }
+        mergedRows.add(row);
+      }
+    }
+
+    if (mergedRows.isEmpty && !headers.any((h) => h.isNotEmpty)) return null;
+    return ChatTableData(headers: headers, rows: mergedRows);
   }
 
   static String normalizeWhitespace(String s) =>
@@ -196,7 +491,7 @@ class ChatTranscriptParser {
     while (out.isNotEmpty && stripped < 14) {
       final last = out.last.trim();
       if (last.isEmpty ||
-          _ruleLine.hasMatch(last) ||
+          _isHorizontalRule(last) ||
           _emptyPromptLine.hasMatch(last) ||
           _trailingChromeFooter.hasMatch(last)) {
         out.removeLast();
@@ -219,24 +514,18 @@ class ChatTranscriptParser {
     final toolBuf = <String>[];
     var inFence = false;
     var prevWasBoundary = true;
+    var prevWasRule = false;
     final toolOccurrences = <String, int>{};
 
     void flushAgent() {
       if (agentBuf.isEmpty) return;
-      final reflowed = _reflowAgentParagraphs(
+      final emitted = _extractAgentAndTableBlocks(
         agentBuf,
         terminalCols: terminalCols,
+        baseIndex: blocks.length,
       );
       agentBuf.clear();
-      if (reflowed.trim().isNotEmpty) {
-        blocks.add(
-          ChatBlock(
-            id: 'agent:${blocks.length}',
-            kind: ChatBlockKind.agent,
-            text: reflowed,
-          ),
-        );
-      }
+      blocks.addAll(emitted);
     }
 
     void flushTool() {
@@ -270,6 +559,7 @@ class ChatTranscriptParser {
         inFence = !inFence;
         agentBuf.add(line.trimRight());
         prevWasBoundary = false;
+        prevWasRule = false;
         continue;
       }
 
@@ -285,14 +575,25 @@ class ChatTranscriptParser {
         }
       }
 
-      if (_ruleLine.hasMatch(trimmed) || _emptyPromptLine.hasMatch(trimmed)) {
+      // Preserve table dividers & box borders when adjacent to table rows so structured table parsing runs.
+      final isAdjacentTableRule =
+          (_isTableDivider(trimmed) || _isTableBorder(trimmed)) &&
+              ((i > 0 && _isTableRowCandidate(rawLines[i - 1])) ||
+                  (i + 1 < rawLines.length && _isTableRowCandidate(rawLines[i + 1])));
+
+      if (!isAdjacentTableRule &&
+          (_isHorizontalRule(trimmed) ||
+              (prevWasRule && _isRuleTailFragment(trimmed)) ||
+              _emptyPromptLine.hasMatch(trimmed))) {
         flushTool();
         prevWasBoundary = true;
+        prevWasRule = !_emptyPromptLine.hasMatch(trimmed);
         continue;
       }
       if (prevWasBoundary && _trailingChromeFooter.hasMatch(trimmed)) {
         flushTool();
         prevWasBoundary = true;
+        prevWasRule = false;
         continue;
       }
 
@@ -302,8 +603,11 @@ class ChatTranscriptParser {
           agentBuf.add('');
         }
         prevWasBoundary = true;
+        prevWasRule = false;
         continue;
       }
+
+      prevWasRule = false;
 
       // Detect User prompt turn (`> ...`, `❯ ...`, `› ...`) at turn boundaries.
       final userMatch = _userPromptStart.firstMatch(line);
@@ -323,7 +627,7 @@ class ChatTranscriptParser {
             final next = rawLines[i + 1];
             final nextTrim = next.trim();
             if (nextTrim.isEmpty ||
-                _ruleLine.hasMatch(nextTrim) ||
+                _isHorizontalRule(nextTrim) ||
                 _emptyPromptLine.hasMatch(nextTrim) ||
                 _userPromptStart.hasMatch(next) ||
                 _toolStart.hasMatch(next) ||
@@ -385,6 +689,102 @@ class ChatTranscriptParser {
     return blocks;
   }
 
+  /// Splits an agent turn buffer into alternating reflowed prose/code blocks and structured
+  /// native [ChatBlockKind.table] blocks, stripping any stray wrapped dash rules.
+  static List<ChatBlock> _extractAgentAndTableBlocks(
+    List<String> lines, {
+    required int terminalCols,
+    required int baseIndex,
+  }) {
+    final result = <ChatBlock>[];
+    final proseBuf = <String>[];
+    var inFence = false;
+
+    void flushProse() {
+      if (proseBuf.isEmpty) return;
+      final reflowed = _reflowAgentParagraphs(
+        proseBuf,
+        terminalCols: terminalCols,
+      );
+      proseBuf.clear();
+      if (reflowed.trim().isNotEmpty) {
+        result.add(
+          ChatBlock(
+            id: 'agent:${baseIndex + result.length}',
+            kind: ChatBlockKind.agent,
+            text: reflowed,
+          ),
+        );
+      }
+    }
+
+    for (var idx = 0; idx < lines.length; idx++) {
+      final raw = lines[idx];
+      final trimmed = raw.trim();
+      if (trimmed.startsWith('```')) {
+        inFence = !inFence;
+        proseBuf.add(raw.trimRight());
+        continue;
+      }
+      if (inFence) {
+        proseBuf.add(raw.trimRight());
+        continue;
+      }
+
+      if (_isTableRowCandidate(raw)) {
+        var end = idx;
+        var prevWasDiv = _isTableDivider(raw);
+        while (end + 1 < lines.length) {
+          final cand = lines[end + 1];
+          if (_isTableRowCandidate(cand)) {
+            end++;
+            prevWasDiv = _isTableDivider(cand);
+          } else if (prevWasDiv &&
+              (_isHorizontalRule(cand) || _isRuleTailFragment(cand))) {
+            // Absorb wrapped tail of a wide table divider (`──────────` / `------`).
+            end++;
+            prevWasDiv = true;
+          } else {
+            break;
+          }
+        }
+        if (end > idx) {
+          final parsedTable = _tryParseTable(lines.sublist(idx, end + 1));
+          if (parsedTable != null) {
+            flushProse();
+            final summary = [
+              parsedTable.headers.join(' | '),
+              ...parsedTable.rows.map((r) => r.join(' | ')),
+            ].join('\n');
+            result.add(
+              ChatBlock(
+                id: 'table:${baseIndex + result.length}',
+                kind: ChatBlockKind.table,
+                text: summary,
+                table: parsedTable,
+              ),
+            );
+            idx = end;
+            continue;
+          }
+        }
+      }
+
+      // Drop stray horizontal rules inside prose (never render 80-dash walls!).
+      if (_isHorizontalRule(trimmed)) {
+        if (proseBuf.isNotEmpty && proseBuf.last.isNotEmpty) {
+          proseBuf.add('');
+        }
+        continue;
+      }
+
+      proseBuf.add(raw);
+    }
+
+    flushProse();
+    return result;
+  }
+
   /// Reflows hard-wrapped terminal prose lines into clean full-width paragraphs while
   /// preserving blank lines, bullet lists, headings, code fences, and 4-space code blocks.
   static String _reflowAgentParagraphs(
@@ -408,36 +808,13 @@ class ChatTranscriptParser {
         out.add(raw.trimRight());
         continue;
       }
-      // Preserve contiguous ASCII/Markdown pipe tables as monospace fenced panels so columns stay aligned.
-      // Require either a real table divider line OR >=2 pipes per row so shell pipes (`cat a | grep b`) stay prose.
-      if (_isTableLine(raw)) {
-        var end = idx;
-        var hasDivider = _isTableDivider(raw);
-        var allMultiPipe = _pipeCount(raw) >= 2;
-        while (end + 1 < lines.length && _isTableLine(lines[end + 1])) {
-          end++;
-          final cand = lines[end];
-          if (_isTableDivider(cand)) {
-            hasDivider = true;
-          } else if (_pipeCount(cand) < 2) {
-            allMultiPipe = false;
-          }
-        }
-        if (end > idx && (hasDivider || allMultiPipe)) {
-          if (out.isNotEmpty && out.last.isNotEmpty) {
-            out.add('');
-          }
-          out.add('```');
-          for (var j = idx; j <= end; j++) {
-            out.add(lines[j].trimRight());
-          }
-          out.add('```');
-          out.add('');
-          idx = end;
-          continue;
-        }
-      }
       if (trimmed.isEmpty) {
+        if (out.isNotEmpty && out.last.isNotEmpty) {
+          out.add('');
+        }
+        continue;
+      }
+      if (_isHorizontalRule(trimmed)) {
         if (out.isNotEmpty && out.last.isNotEmpty) {
           out.add('');
         }
