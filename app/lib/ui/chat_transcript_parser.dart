@@ -56,6 +56,8 @@ class ChatTranscriptParser {
   static final RegExp _pickerOptionLine = RegExp(r'^\d+\.\s+');
   static final RegExp _toolStart = RegExp(
     r'^\s*(?:[●⏺▸▹✓✔✗✘]\s+(?:Ran|Read|Edit|Edited|Write|Wrote|Bash|Search|Grep|Glob|Thought|Thinking|Worked|Running|Calling|Fetch|Web|MCP)\b|'
+    // Any other Claude Code tool call, e.g. `⏺ Update(path)` or `⏺ Task(...)`.
+    r'[●⏺]\s+[A-Z][A-Za-z0-9_]*\(|'
     r'•\s+(?:Ran|Edited|Read|Bash|Search|Explored|Worked)\b|'
     r'▸\s+Thought\b|⎿\s+)',
   );
@@ -457,7 +459,10 @@ class ChatTranscriptParser {
 
     // Secondary anchor: look for the first 2 consecutive non-blank lines (or a >=16-char line)
     // of `cleanLive` inside the last 100 lines of `rawBackfill`.
-    final firstIdx = liveTrim.indexWhere((s) => s.length >= 12);
+    // A divider rule repeats through the transcript, so it can never identify a position.
+    final firstIdx = liveTrim.indexWhere(
+      (s) => s.length >= 12 && !_isHorizontalRule(s),
+    );
     if (firstIdx >= 0) {
       final anchor1 = liveTrim[firstIdx];
       final nextIdx = firstIdx + 1 < liveTrim.length ? firstIdx + 1 : -1;

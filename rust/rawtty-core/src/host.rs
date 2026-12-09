@@ -1070,6 +1070,13 @@ fn is_transport_error(msg: &str) -> bool {
         || msg.contains("RPC channel dropped")
 }
 
+/// Offset from the tick base of the next free-running frame-coalesce tick: the first
+/// multiple of `FRAME_COALESCE_INTERVAL` strictly after `elapsed`.
+pub(crate) fn next_frame_offset(elapsed: Duration) -> Duration {
+    let period = FRAME_COALESCE_INTERVAL.as_nanos();
+    Duration::from_nanos(((elapsed.as_nanos() / period + 1) * period) as u64)
+}
+
 pub(crate) fn try_flush_credit(
     high_tx: &mpsc::Sender<Frame>,
     channel: u32,
@@ -1391,8 +1398,12 @@ where
         resumed: true,
     });
 
+    // Armed only while there is something to flush (see the loop head), so an idle
+    // connection never wakes the CPU.
+    let frame_tick_base = Instant::now();
     let mut frame_tick = tokio::time::interval(FRAME_COALESCE_INTERVAL);
     frame_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut frame_tick_armed = false;
 
     let mut spaces_tick = tokio::time::interval(Duration::from_millis(600));
     spaces_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1464,6 +1475,18 @@ where
                 Err(_) => break ConnectedExit::TransientDrop("Reattach cancelled".into()),
             }
         }
+
+        // Arming restarts the timer on its free-running 8 ms phase, so bytes arriving
+        // after an idle gap coalesce exactly as they did under an always-on interval.
+        let frame_work = pending_resize.is_some()
+            || events_unacked_credit > 0
+            || active_attach
+                .as_ref()
+                .is_some_and(|a| a.dirty_pending || a.unacked_credit > 0);
+        if frame_work && !frame_tick_armed {
+            frame_tick.reset_at(frame_tick_base + next_frame_offset(frame_tick_base.elapsed()));
+        }
+        frame_tick_armed = frame_work;
 
         tokio::select! {
             Some(err) = io_err_rx.recv() => {
@@ -1749,7 +1772,7 @@ where
                     }
                 }
             }
-            _ = frame_tick.tick() => {
+            _ = frame_tick.tick(), if frame_tick_armed => {
                 // Flush debounced RESIZE once geometry settles (~120 ms).
                 if let Some((ep, _, _, _, _, deadline)) = pending_resize {
                     if Instant::now() >= deadline {
@@ -1768,15 +1791,19 @@ where
                     if att.unacked_credit > 0 {
                         let _ = try_flush_credit(&high_tx, att.channel, &mut att.unacked_credit);
                     }
-                    if att.dirty_pending {
-                        if let Ok(Some(snap)) = att.vt.take_snapshot(false) {
+                    // While DEC 2026 holds the render, keep the frame pending. Otherwise one
+                    // attempt settles it: `None` means the bytes changed nothing visible.
+                    if att.dirty_pending && !att.vt.is_render_held() {
+                        if let Ok(snap) = att.vt.take_snapshot(false) {
                             att.dirty_pending = false;
-                            if !emit(HostEvent::terminal_snapshot(
-                                att.terminal_id.clone(),
-                                att.attach_gen,
-                                snap,
-                            )) {
-                                break ConnectedExit::DisconnectedByUser;
+                            if let Some(snap) = snap {
+                                if !emit(HostEvent::terminal_snapshot(
+                                    att.terminal_id.clone(),
+                                    att.attach_gen,
+                                    snap,
+                                )) {
+                                    break ConnectedExit::DisconnectedByUser;
+                                }
                             }
                         }
                     }
@@ -1910,7 +1937,10 @@ where
                 Some(HostCmd::Input { conn_epoch: ep, attach_gen: gen, terminal_id, data }) => {
                     if let Some(ref mut att) = active_attach {
                         if ep == conn_epoch && att.attach_gen == gen && att.terminal_id == terminal_id {
+                            // Typing snaps a scrolled-back view to the live screen; repaint
+                            // even when the key itself echoes nothing.
                             att.vt.scroll_to_bottom();
+                            att.dirty_pending = true;
                             let _ = norm_tx.try_send(Frame::data(att.channel, data));
                         }
                     }

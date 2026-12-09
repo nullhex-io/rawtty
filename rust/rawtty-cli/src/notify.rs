@@ -263,6 +263,7 @@ pub async fn run_notify_daemon(relay_override: Option<String>) -> Result<(), Str
             backoff_secs = (backoff_secs * 2).min(30);
             continue;
         }
+        let session_started = std::time::Instant::now();
         match run_notify_session(
             &sock,
             relay_override.as_deref(),
@@ -275,6 +276,11 @@ pub async fn run_notify_daemon(relay_override: Option<String>) -> Result<(), Str
                 backoff_secs = 1;
             }
             Err(e) => {
+                // A session only ever ends in an error, so one that stayed up is what
+                // resets the backoff; otherwise every later drop would wait the 30 s cap.
+                if session_started.elapsed() >= Duration::from_secs(30) {
+                    backoff_secs = 1;
+                }
                 eprintln!("rawtty-notify: disconnected ({e}); reconnecting in {backoff_secs}s");
                 tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
                 backoff_secs = (backoff_secs * 2).min(30);

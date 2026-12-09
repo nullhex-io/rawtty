@@ -182,6 +182,36 @@ mod tests {
     }
 
     #[test]
+    fn vt_scroll_to_bottom_repaints_and_a_clean_screen_yields_no_snapshot() {
+        let mut vt = VtEngine::new(40, 6).expect("create vt");
+        for i in 0..30 {
+            vt.write_bytes(format!("line {i}\r\n").as_bytes());
+        }
+        assert!(vt.take_snapshot(false).unwrap().is_some());
+        // Nothing changed since the last snapshot: one attempt is enough.
+        assert!(vt.take_snapshot(false).unwrap().is_none());
+
+        vt.scroll_viewport(-10);
+        let back = vt.take_snapshot(false).unwrap().expect("scrolled-back repaint");
+        assert!(VtEngine::snapshot_visible_lines(&back).iter().any(|l| l == "line 15"));
+
+        vt.scroll_to_bottom();
+        let live = vt.take_snapshot(false).unwrap().expect("snap-to-bottom repaint");
+        assert!(VtEngine::snapshot_visible_lines(&live).iter().any(|l| l == "line 29"));
+    }
+
+    #[test]
+    fn frame_tick_keeps_the_free_running_8ms_phase() {
+        use crate::host::next_frame_offset;
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        assert_eq!(next_frame_offset(ms(0)), ms(8));
+        // Arming the timer after an idle gap lands on the next multiple, not immediately.
+        assert_eq!(next_frame_offset(ms(20)), ms(24));
+        assert_eq!(next_frame_offset(ms(24)), ms(32));
+    }
+
+    #[test]
     fn mux_credit_flow_control_and_utf8_split_event_lines() {
         let (tx, mut rx) = tokio::sync::mpsc::channel::<Frame>(1);
         let mut unacked: u32 = 4096;

@@ -412,6 +412,17 @@ class HostController extends ChangeNotifier {
   @visibleForTesting
   void Function(List<int> bytes)? sendRawBytesOverride;
 
+  @visibleForTesting
+  Future<void> Function(List<int> bytes)? hostSendInputOverride;
+
+  @visibleForTesting
+  Future<PromptSendOutcome> Function(String terminalId, String text)?
+      sendPromptOverride;
+
+  /// Tail of the in-flight input sends. Each bridge call runs on a Rust thread pool, so two
+  /// calls issued back to back can execute out of order; chaining keeps keystrokes in order.
+  Future<void> _inputSendChain = Future<void>.value();
+
   SavedHost? get activeHost => _activeHost;
   String get connectionState => _connectionState;
   String get connectionRoute => _connectionRoute;
@@ -805,14 +816,21 @@ class HostController extends ChangeNotifier {
         _terminalEndedReason != null) {
       return;
     }
-    unawaited(
-      RawttyBridge.hostSendInput(
-        hostId: host.id,
-        terminalId: tid,
-        attachGen: _activeAttachGen,
-        data: bytes,
-      ).catchError((_) {}),
-    );
+    final hostId = host.id;
+    final attachGen = _activeAttachGen;
+    final send = hostSendInputOverride;
+    _inputSendChain = _inputSendChain
+        .then(
+          (_) => send != null
+              ? send(bytes)
+              : RawttyBridge.hostSendInput(
+                  hostId: hostId,
+                  terminalId: tid,
+                  attachGen: attachGen,
+                  data: bytes,
+                ),
+        )
+        .catchError((_) {});
   }
 
   void scrollTerminal(int deltaLines) {
@@ -890,22 +908,25 @@ class HostController extends ChangeNotifier {
       });
     });
 
+    var accepted = true;
     try {
-      final res = await RawttyBridge.hostSendPrompt(
-        hostId: host.id,
-        terminalId: tid,
-        text: text,
-      );
+      final sendPrompt = sendPromptOverride;
+      final res = sendPrompt != null
+          ? await sendPrompt(tid, text)
+          : await RawttyBridge.hostSendPrompt(
+              hostId: host.id,
+              terminalId: tid,
+              text: text,
+            );
       _draftWaitTimer?.cancel();
-      _updateActivity(
-        tid,
-        entryId,
-        (e) => e.copyWith(
-          deliveryState: res.delivered
-              ? PromptDeliveryState.delivered
-              : PromptDeliveryState.unknown,
-        ),
-      );
+      // "blocked"/"rejected" mean the host refused the text; only a lost reply is unknown.
+      final state = res.delivered
+          ? PromptDeliveryState.delivered
+          : (res.status == 'delivery_unknown'
+              ? PromptDeliveryState.unknown
+              : PromptDeliveryState.failed);
+      _updateActivity(tid, entryId, (e) => e.copyWith(deliveryState: state));
+      accepted = state != PromptDeliveryState.failed;
     } catch (err) {
       _draftWaitTimer?.cancel();
       final msg = err.toString().toLowerCase();
@@ -913,11 +934,16 @@ class HostController extends ChangeNotifier {
           ? PromptDeliveryState.unknown
           : PromptDeliveryState.failed;
       _updateActivity(tid, entryId, (e) => e.copyWith(deliveryState: state));
+      accepted = state != PromptDeliveryState.failed;
     } finally {
+      // A refused send was not delivered: keep the text so the user can retry it.
+      if (!accepted && (_composerDrafts[tid] ?? '').isEmpty) {
+        _composerDrafts[tid] = rawText;
+      }
       _sendingPrompt = false;
       notifyListeners();
     }
-    return true;
+    return accepted;
   }
 
   Future<bool> refreshBackfill(String terminalId, {int lines = 300}) async {
@@ -1325,9 +1351,13 @@ class HostController extends ChangeNotifier {
     HostUsageSnapshot? usageSnapshot,
     String? terminalEndedReason,
     int? terminalEndedExitCode,
+    BigInt? activeAttachGen,
   }) {
     if (activeHost != null) {
       _activeHost = activeHost;
+    }
+    if (activeAttachGen != null) {
+      _activeAttachGen = activeAttachGen;
     }
     _connectionState = connectionState;
     _terminals = terminals;

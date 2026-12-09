@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
@@ -840,6 +841,118 @@ void main() {
       store.dispose();
     },
   );
+
+  test('HostController keeps input order and keeps a refused chat prompt', () async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_input_order_test_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    const host = SavedHost(
+      id: 'h1',
+      name: 'dex',
+      routes: ['192.0.2.10:22'],
+      username: 'matt',
+      hostKeyPins: ['SHA256:abc'],
+      remoteCommand: 'herdr-core connect',
+      sshKeyRef: 'k1',
+    );
+    await store.load();
+    final controller = HostController(
+      store: store,
+      pushService: PushService(deepLinkRouter: DeepLinkRouter()),
+    );
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: host,
+      selectedTerminalId: 't1',
+      activeAttachGen: BigInt.one,
+      terminals: [_term(address: 't1', name: 'claude', statusState: 'idle')],
+    );
+
+    // The second send must not reach the bridge until the first one has completed.
+    final started = <String>[];
+    final gates = <Completer<void>>[];
+    controller.hostSendInputOverride = (bytes) {
+      started.add(utf8.decode(bytes));
+      gates.add(Completer<void>());
+      return gates.last.future;
+    };
+    controller.sendRawBytes(utf8.encode('word'));
+    controller.sendRawBytes(const [0x0d]);
+    await Future<void>.delayed(Duration.zero);
+    expect(started, equals(['word']));
+    gates[0].complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(started, equals(['word', '\r']));
+    gates[1].complete();
+
+    // A send the host refuses leaves the prompt with the user instead of dropping it.
+    controller.sendPromptOverride = (tid, text) async => PromptSendOutcome(
+          delivered: false,
+          status: 'rejected',
+          turn: BigInt.zero,
+          detail: 'rejected',
+        );
+    expect(await controller.sendChatPrompt('run the tests'), isFalse);
+    expect(controller.draftFor('t1'), equals('run the tests'));
+
+    controller.sendPromptOverride = (tid, text) async => PromptSendOutcome(
+          delivered: true,
+          status: 'sent',
+          turn: BigInt.one,
+          detail: 'sent',
+        );
+    expect(await controller.sendChatPrompt('run the tests'), isTrue);
+    expect(controller.draftFor('t1'), isEmpty);
+
+    controller.dispose();
+    store.dispose();
+  });
+
+  test('ChatTranscriptParser never anchors the history merge on a divider rule', () {
+    const rule = '──────────────────────────────';
+    final merged = ChatTranscriptParser.mergeHistoryAndLive(
+      backfillText: [
+        'older output line one',
+        rule,
+        'section B first line',
+        'section B second line',
+        rule,
+        'section C first line',
+        'partial strea',
+      ].join('\n'),
+      liveLines: const [
+        rule,
+        'section B first line',
+        'section B second line',
+        rule,
+        'section C first line',
+        'partial streaming done',
+      ],
+    );
+    expect(merged.where((l) => l == 'section B first line').length, equals(1));
+    expect(merged.where((l) => l == 'section C first line').length, equals(1));
+    expect(merged.last, equals('partial streaming done'));
+  });
+
+  test('ChatTranscriptParser treats Claude Code Update(...) calls as tool chips', () {
+    final blocks = ChatTranscriptParser.parse([
+      '⏺ I will edit the file now.',
+      '',
+      '⏺ Update(lib/foo.dart)',
+      '  ⎿  Updated lib/foo.dart with 2 additions and 1 removal',
+      '',
+      '⏺ Done (all green).',
+    ]);
+    expect(blocks.map((b) => b.kind).toList(), [
+      ChatBlockKind.agent,
+      ChatBlockKind.tool,
+      ChatBlockKind.agent,
+    ]);
+    expect(blocks[1].summary, contains('Update(lib/foo.dart)'));
+    expect(blocks[2].text, contains('Done (all green).'));
+  });
 
   test(
     'ChatTranscriptParser strips TUI chrome, merges history + live output, and reflows agent prose',
