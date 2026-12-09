@@ -47,6 +47,8 @@
 	<string>rawtty uses the camera to scan QR codes when pairing a host machine.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>rawtty connects directly to your herdr-core hosts over your local network via SSH.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

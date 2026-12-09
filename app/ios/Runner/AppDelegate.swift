@@ -1,3 +1,6 @@
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 import AVFoundation
 import CryptoKit
 import Flutter
@@ -66,6 +69,13 @@ import UserNotifications
         let tid = self.pendingTerminalId
         self.pendingTerminalId = nil
         result(tid)
+      case "updateLiveActivity":
+        let args = call.arguments as? [String: Any] ?? [:]
+        self.handleUpdateLiveActivity(args: args, result: result)
+      case "endLiveActivity":
+        let args = call.arguments as? [String: Any] ?? [:]
+        let disabled = (args["disabled"] as? Bool) ?? false
+        self.handleEndLiveActivity(disabled: disabled, result: result)
       default:
         result(FlutterMethodNotImplemented)
       }
@@ -431,6 +441,98 @@ import UserNotifications
       vc = presented
     }
     return vc
+  }
+
+  // MARK: - Live Activities (Dynamic Island & Lock Screen)
+
+  private func handleUpdateLiveActivity(args: [String: Any], result: @escaping FlutterResult) {
+    #if canImport(ActivityKit)
+    if #available(iOS 16.2, *) {
+      RawttyActivityAttributes.setUserEnabled(true)
+      let showDetails = (args["show_details"] as? Bool) ?? true
+      RawttyActivityAttributes.setShowDetailsEnabled(showDetails)
+      guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+        result(false)
+        return
+      }
+      let hostId = (args["host_id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "default"
+      let hostName = (args["host_name"] as? String) ?? "rawtty"
+      let workingCount = (args["working_count"] as? NSNumber)?.intValue ?? 0
+      let blockedCount = (args["blocked_count"] as? NSNumber)?.intValue ?? 0
+      let unreadCount = (args["unread_count"] as? NSNumber)?.intValue ?? 0
+      let headlineTitle = (args["headline_title"] as? String) ?? hostName
+      let headlineStatus = (args["headline_status"] as? String) ?? "working"
+      let headlineDetail = (args["headline_detail"] as? String) ?? ""
+      let targetTerminalId = (args["target_terminal_id"] as? String) ?? ""
+      let shortChipText = (args["short_chip_text"] as? String) ?? "LIVE"
+
+      let state = RawttyActivityAttributes.ContentState(
+        hostName: hostName,
+        workingCount: workingCount,
+        blockedCount: blockedCount,
+        unreadCount: unreadCount,
+        headlineTitle: headlineTitle,
+        headlineStatus: headlineStatus,
+        headlineDetail: headlineDetail,
+        targetTerminalId: targetTerminalId,
+        shortChipText: shortChipText,
+        updatedAt: Date()
+      )
+      let content = ActivityContent(
+        state: state,
+        staleDate: Date().addingTimeInterval(3600)
+      )
+
+      Task {
+        let existing = Activity<RawttyActivityAttributes>.activities
+        var updatedMatching = false
+        for act in existing {
+          if act.attributes.hostId == hostId && !updatedMatching {
+            await act.update(content)
+            updatedMatching = true
+          } else {
+            await act.end(nil, dismissalPolicy: .immediate)
+          }
+        }
+        if !updatedMatching {
+          do {
+            _ = try Activity.request(
+              attributes: RawttyActivityAttributes(hostId: hostId),
+              content: content,
+              pushType: nil
+            )
+          } catch {
+            DispatchQueue.main.async { result(false) }
+            return
+          }
+        }
+        DispatchQueue.main.async { result(true) }
+      }
+      return
+    }
+    #endif
+    result(false)
+  }
+
+  private func handleEndLiveActivity(disabled: Bool, result: @escaping FlutterResult) {
+    #if canImport(ActivityKit)
+    if #available(iOS 16.2, *) {
+      RawttyActivityAttributes.setUserEnabled(!disabled)
+      let existing = Activity<RawttyActivityAttributes>.activities
+      guard !existing.isEmpty else {
+        result(true)
+        return
+      }
+      Task {
+        for act in existing {
+          await act.end(nil, dismissalPolicy: .immediate)
+        }
+        DispatchQueue.main.async { result(true) }
+      }
+      return
+    }
+    #endif
+    result(true)
   }
 
   // MARK: - APNs & Deep Links

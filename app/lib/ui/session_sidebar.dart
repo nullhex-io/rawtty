@@ -306,7 +306,9 @@ class SessionSidebar extends StatelessWidget {
           theme: theme,
           term: visible[i],
           selected: visible[i].address == controller.selectedTerminalId,
+          pinned: controller.isTerminalPinned(visible[i].address),
           onTap: () => onSelectTerminal(visible[i].address),
+          onTogglePin: () => controller.togglePinTerminal(visible[i].address),
           onInterrupt: () => unawaited(
             controller.interruptTerminal(visible[i].address).catchError((_) => ''),
           ),
@@ -322,6 +324,7 @@ class SessionSidebar extends StatelessWidget {
       itemCount: groups.length,
       itemBuilder: (context, gi) {
         final g = groups[gi];
+        final isPinnedGroup = g.id == '__pinned__';
         final collapsed = prefs.collapsedSpaces.contains(g.id);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -344,19 +347,31 @@ class SessionSidebar extends StatelessWidget {
                     Icon(
                       collapsed ? Icons.chevron_right : Icons.expand_more,
                       size: 15,
-                      color: const Color(0xFF64748B),
+                      color: isPinnedGroup
+                          ? theme.accentColor
+                          : const Color(0xFF64748B),
                     ),
                     const SizedBox(width: 4),
+                    if (isPinnedGroup) ...[
+                      Icon(
+                        Icons.push_pin,
+                        size: 11,
+                        color: theme.accentColor,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     Expanded(
                       child: Text(
                         g.name.toUpperCase(),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 0.8,
-                          color: Color(0xFF8B98AB),
+                          color: isPinnedGroup
+                              ? theme.accentColor
+                              : const Color(0xFF8B98AB),
                         ),
                       ),
                     ),
@@ -397,7 +412,9 @@ class SessionSidebar extends StatelessWidget {
                   theme: theme,
                   term: t,
                   selected: t.address == controller.selectedTerminalId,
+                  pinned: controller.isTerminalPinned(t.address),
                   onTap: () => onSelectTerminal(t.address),
+                  onTogglePin: () => controller.togglePinTerminal(t.address),
                   onInterrupt: () => unawaited(
                     controller.interruptTerminal(t.address).catchError((_) => ''),
                   ),
@@ -1470,7 +1487,9 @@ class _SessionTile extends StatelessWidget {
     required this.theme,
     required this.term,
     required this.selected,
+    required this.pinned,
     required this.onTap,
+    required this.onTogglePin,
     required this.onInterrupt,
     required this.onKill,
   });
@@ -1478,7 +1497,9 @@ class _SessionTile extends StatelessWidget {
   final RawttyThemePreset theme;
   final HostTerminalInfo term;
   final bool selected;
+  final bool pinned;
   final VoidCallback onTap;
+  final VoidCallback onTogglePin;
   final VoidCallback onInterrupt;
   final VoidCallback onKill;
 
@@ -1574,6 +1595,15 @@ class _SessionTile extends StatelessWidget {
                         ),
                       ),
                     ),
+                    if (pinned)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Icon(
+                          Icons.push_pin,
+                          size: 11.5,
+                          color: theme.accentColor,
+                        ),
+                      ),
                     if (unread)
                       Container(
                         width: 7,
@@ -1645,6 +1675,20 @@ class _SessionTile extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(
+              leading: Icon(
+                pinned ? Icons.push_pin_outlined : Icons.push_pin,
+                color: theme.accentColor,
+              ),
+              title: Text(
+                pinned ? 'Unpin Session' : 'Pin Session',
+                style: const TextStyle(color: Color(0xFFE6EAF0)),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                onTogglePin();
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.stop_circle_outlined, color: Color(0xFFF59E0B)),
               title: const Text('Interrupt (Esc / Ctrl-C)', style: TextStyle(color: Color(0xFFE6EAF0))),

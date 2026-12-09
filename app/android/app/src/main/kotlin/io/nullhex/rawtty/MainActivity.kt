@@ -50,6 +50,10 @@ class MainActivity : FlutterActivity() {
         @Volatile
         private var latestFcmToken: String? = null
 
+        @Volatile
+        var isAppForeground: Boolean = false
+            private set
+
         fun onFcmTokenUpdated(token: String) {
             latestFcmToken = token
             mainHandler.post {
@@ -65,6 +69,16 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         extractTerminalId(intent)?.let { pendingTerminalId = it }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isAppForeground = true
+    }
+
+    override fun onPause() {
+        isAppForeground = false
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -192,6 +206,38 @@ class MainActivity : FlutterActivity() {
                     val tid = pendingTerminalId
                     pendingTerminalId = null
                     result.success(tid)
+                }
+                "updateLiveActivity" -> {
+                    val hostName = call.argument<String>("host_name") ?: "rawtty"
+                    val workingCount = (call.argument<Number>("working_count")?.toInt()) ?: 0
+                    val blockedCount = (call.argument<Number>("blocked_count")?.toInt()) ?: 0
+                    val unreadCount = (call.argument<Number>("unread_count")?.toInt()) ?: 0
+                    val headlineTitle = call.argument<String>("headline_title") ?: hostName
+                    val headlineStatus = call.argument<String>("headline_status") ?: "working"
+                    val headlineDetail = call.argument<String>("headline_detail") ?: ""
+                    val targetTerminalId = call.argument<String>("target_terminal_id") ?: ""
+                    val shortChipText = call.argument<String>("short_chip_text") ?: ""
+                    val showDetails = call.argument<Boolean>("show_details") ?: true
+                    RawttyLiveActivityManager.update(
+                        context = applicationContext,
+                        hostName = hostName,
+                        workingCount = workingCount,
+                        blockedCount = blockedCount,
+                        unreadCount = unreadCount,
+                        headlineTitle = headlineTitle,
+                        headlineStatus = headlineStatus,
+                        headlineDetail = headlineDetail,
+                        targetTerminalId = targetTerminalId,
+                        shortChipText = shortChipText,
+                        showDetails = showDetails,
+                    )
+                    result.success(true)
+                }
+                "endLiveActivity" -> {
+                    val disabled = call.argument<Boolean>("disabled") ?: false
+                    RawttyLiveActivityManager.setEnabled(applicationContext, !disabled)
+                    RawttyLiveActivityManager.cancel(applicationContext)
+                    result.success(true)
                 }
                 else -> result.notImplemented()
             }

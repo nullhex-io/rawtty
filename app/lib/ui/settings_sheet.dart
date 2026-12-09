@@ -428,6 +428,63 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     (p) => p.copyWith(hapticsEnabled: v),
                                   ),
                                 ),
+                                Divider(height: 12, color: theme.borderColor),
+                                _SwitchRow(
+                                  title: 'Live Activity (Island / Capsule)',
+                                  subtitle: 'Show live agent status in Dynamic Island & Android status chip',
+                                  value: prefs.liveActivityEnabled,
+                                  theme: theme,
+                                  onChanged: (v) => widget.store.updatePrefs(
+                                    (p) => p.copyWith(liveActivityEnabled: v),
+                                  ),
+                                ),
+                                if (prefs.liveActivityEnabled) ...[
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'When to Show Live Activity',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: theme.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: const [
+                                      ('all', 'All Active'),
+                                      ('alerts', 'Alerts Only'),
+                                      ('pinned', 'Pinned Only'),
+                                    ].map((opt) {
+                                      final selected =
+                                          prefs.liveActivityScope == opt.$1;
+                                      return _ChoicePill(
+                                        label: opt.$2,
+                                        selected: selected,
+                                        theme: theme,
+                                        onTap: () => widget.store.updatePrefs(
+                                          (p) => p.copyWith(
+                                            liveActivityScope: opt.$1,
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  ),
+                                  Divider(height: 14, color: theme.borderColor),
+                                  _SwitchRow(
+                                    title: 'Show Session Details on Lock Screen',
+                                    subtitle:
+                                        'Off shows private status counts only',
+                                    value: prefs.liveActivityShowDetails,
+                                    theme: theme,
+                                    onChanged: (v) => widget.store.updatePrefs(
+                                      (p) => p.copyWith(
+                                        liveActivityShowDetails: v,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),

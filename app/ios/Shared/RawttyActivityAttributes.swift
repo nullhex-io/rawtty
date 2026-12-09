@@ -1,0 +1,91 @@
+import Foundation
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
+
+/// Shared ActivityKit attributes compiled into Runner, NotificationServiceExtension,
+/// and RawttyLiveActivityExtension so all three targets share identical type identity.
+@available(iOS 16.2, *)
+public struct RawttyActivityAttributes: ActivityAttributes {
+    public static let appGroupId = "group.io.nullhex.rawtty"
+    public static let enabledDefaultsKey = "rawtty_live_activity_enabled"
+    public static let showDetailsDefaultsKey = "rawtty_live_activity_show_details"
+
+    public struct ContentState: Codable, Hashable {
+        public var hostName: String
+        public var workingCount: Int
+        public var blockedCount: Int
+        public var unreadCount: Int
+        public var headlineTitle: String
+        public var headlineStatus: String
+        public var headlineDetail: String
+        public var targetTerminalId: String
+        public var shortChipText: String
+        public var updatedAt: Date
+
+        public init(
+            hostName: String,
+            workingCount: Int,
+            blockedCount: Int,
+            unreadCount: Int,
+            headlineTitle: String,
+            headlineStatus: String,
+            headlineDetail: String,
+            targetTerminalId: String,
+            shortChipText: String,
+            updatedAt: Date = Date()
+        ) {
+            self.hostName = hostName
+            self.workingCount = workingCount
+            self.blockedCount = blockedCount
+            self.unreadCount = unreadCount
+            self.headlineTitle = headlineTitle
+            self.headlineStatus = headlineStatus
+            self.headlineDetail = headlineDetail
+            self.targetTerminalId = targetTerminalId
+            self.shortChipText = shortChipText
+            self.updatedAt = updatedAt
+        }
+
+        public var deepLinkURL: URL? {
+            let trimmed = targetTerminalId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                return URL(string: "rawtty://terminal")
+            }
+            var allowed = CharacterSet.urlPathAllowed
+            allowed.remove(charactersIn: "/")
+            let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: allowed) ?? trimmed
+            return URL(string: "rawtty://terminal/\(encoded)")
+        }
+    }
+
+    public var hostId: String
+
+    public init(hostId: String) {
+        self.hostId = hostId
+    }
+
+    public static func isUserEnabled() -> Bool {
+        guard let defaults = UserDefaults(suiteName: appGroupId),
+              defaults.object(forKey: enabledDefaultsKey) != nil else {
+            return true
+        }
+        return defaults.bool(forKey: enabledDefaultsKey)
+    }
+
+    public static func setUserEnabled(_ enabled: Bool) {
+        UserDefaults(suiteName: appGroupId)?.set(enabled, forKey: enabledDefaultsKey)
+    }
+
+    public static func isShowDetailsEnabled() -> Bool {
+        guard let defaults = UserDefaults(suiteName: appGroupId),
+              defaults.object(forKey: showDetailsDefaultsKey) != nil else {
+            return true
+        }
+        return defaults.bool(forKey: showDetailsDefaultsKey)
+    }
+
+    public static func setShowDetailsEnabled(_ show: Bool) {
+        UserDefaults(suiteName: appGroupId)?.set(show, forKey: showDetailsDefaultsKey)
+    }
+}

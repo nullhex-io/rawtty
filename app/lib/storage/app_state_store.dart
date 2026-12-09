@@ -143,10 +143,14 @@ class AppPreferences {
     this.showKeybar = true,
     this.showDuoRail = true,
     this.hapticsEnabled = true,
+    this.liveActivityEnabled = true,
+    this.liveActivityScope = 'all',
+    this.liveActivityShowDetails = true,
     this.agentDefaultView = 'remember',
     this.lastHostId,
     this.lastTerminalId,
     this.collapsedSpaces = const {},
+    this.pinnedTerminals = const {},
     this.extra = const {},
   });
 
@@ -168,10 +172,14 @@ class AppPreferences {
   final bool showKeybar;
   final bool showDuoRail;
   final bool hapticsEnabled;
+  final bool liveActivityEnabled;
+  final String liveActivityScope;
+  final bool liveActivityShowDetails;
   final String agentDefaultView;
   final String? lastHostId;
   final String? lastTerminalId;
   final Set<String> collapsedSpaces;
+  final Set<String> pinnedTerminals;
   final Map<String, dynamic> extra;
 
   AppPreferences copyWith({
@@ -192,12 +200,16 @@ class AppPreferences {
     bool? showKeybar,
     bool? showDuoRail,
     bool? hapticsEnabled,
+    bool? liveActivityEnabled,
+    String? liveActivityScope,
+    bool? liveActivityShowDetails,
     String? agentDefaultView,
     String? lastHostId,
     bool clearLastHostId = false,
     String? lastTerminalId,
     bool clearLastTerminalId = false,
     Set<String>? collapsedSpaces,
+    Set<String>? pinnedTerminals,
   }) {
     return AppPreferences(
       filterMode: filterMode ?? this.filterMode,
@@ -218,12 +230,17 @@ class AppPreferences {
       showKeybar: showKeybar ?? this.showKeybar,
       showDuoRail: showDuoRail ?? this.showDuoRail,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
+      liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
+      liveActivityScope: liveActivityScope ?? this.liveActivityScope,
+      liveActivityShowDetails:
+          liveActivityShowDetails ?? this.liveActivityShowDetails,
       agentDefaultView: agentDefaultView ?? this.agentDefaultView,
       lastHostId: clearLastHostId ? null : (lastHostId ?? this.lastHostId),
       lastTerminalId: clearLastTerminalId
           ? null
           : (lastTerminalId ?? this.lastTerminalId),
       collapsedSpaces: collapsedSpaces ?? this.collapsedSpaces,
+      pinnedTerminals: pinnedTerminals ?? this.pinnedTerminals,
       extra: extra,
     );
   }
@@ -247,10 +264,14 @@ class AppPreferences {
     'show_keybar': showKeybar,
     'show_duo_rail': showDuoRail,
     'haptics_enabled': hapticsEnabled,
+    'live_activity_enabled': liveActivityEnabled,
+    'live_activity_scope': liveActivityScope,
+    'live_activity_show_details': liveActivityShowDetails,
     'agent_default_view': agentDefaultView,
     'last_host_id': lastHostId,
     'last_terminal_id': lastTerminalId,
     'collapsed_spaces': collapsedSpaces.toList()..sort(),
+    'pinned_terminals': pinnedTerminals.toList()..sort(),
   };
 
   static String? _sanitizeBgFile(Object? raw) {
@@ -279,10 +300,14 @@ class AppPreferences {
       'show_keybar',
       'show_duo_rail',
       'haptics_enabled',
+      'live_activity_enabled',
+      'live_activity_scope',
+      'live_activity_show_details',
       'agent_default_view',
       'last_host_id',
       'last_terminal_id',
       'collapsed_spaces',
+      'pinned_terminals',
     };
     final extra = <String, dynamic>{};
     for (final e in json.entries) {
@@ -349,6 +374,14 @@ class AppPreferences {
       showKeybar: (json['show_keybar'] as bool?) ?? true,
       showDuoRail: (json['show_duo_rail'] as bool?) ?? true,
       hapticsEnabled: (json['haptics_enabled'] as bool?) ?? true,
+      liveActivityEnabled: (json['live_activity_enabled'] as bool?) ?? true,
+      liveActivityScope: parseChoice(
+        json['live_activity_scope'],
+        const {'all', 'alerts', 'pinned'},
+        'all',
+      ),
+      liveActivityShowDetails:
+          (json['live_activity_show_details'] as bool?) ?? true,
       agentDefaultView: parseChoice(
         json['agent_default_view'],
         const {'remember', 'vt', 'chat'},
@@ -357,6 +390,9 @@ class AppPreferences {
       lastHostId: json['last_host_id'] as String?,
       lastTerminalId: json['last_terminal_id'] as String?,
       collapsedSpaces: ((json['collapsed_spaces'] as List?) ?? const [])
+          .whereType<String>()
+          .toSet(),
+      pinnedTerminals: ((json['pinned_terminals'] as List?) ?? const [])
           .whereType<String>()
           .toSet(),
       extra: extra,
@@ -512,8 +548,16 @@ class AppStateStore extends ChangeNotifier {
       await _vault.deleteSecret(existing.sshKeyRef);
     }
     _hosts = _hosts.where((h) => h.id != hostId).toList();
-    if (_prefs.lastHostId == hostId) {
-      _prefs = _prefs.copyWith(clearLastHostId: true, clearLastTerminalId: true);
+    final prefix = '$hostId::';
+    final prunedPins =
+        _prefs.pinnedTerminals.where((k) => !k.startsWith(prefix)).toSet();
+    final pinsChanged = prunedPins.length != _prefs.pinnedTerminals.length;
+    if (_prefs.lastHostId == hostId || pinsChanged) {
+      _prefs = _prefs.copyWith(
+        clearLastHostId: _prefs.lastHostId == hostId,
+        clearLastTerminalId: _prefs.lastHostId == hostId,
+        pinnedTerminals: prunedPins,
+      );
       _schedulePrefsSave();
     }
     notifyListeners();
@@ -630,6 +674,9 @@ class AppStateStore extends ChangeNotifier {
         showKeybar: true,
         showDuoRail: true,
         hapticsEnabled: true,
+        liveActivityEnabled: true,
+        liveActivityScope: 'all',
+        liveActivityShowDetails: true,
         agentDefaultView: 'remember',
       ),
     );

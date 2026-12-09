@@ -39,7 +39,7 @@ jobs:
           mkdir -p "$HOME/.ssh"
           ssh-keyscan -H github.com >> "$HOME/.ssh/known_hosts"
           fastlane run setup_ci
-          MATCH_APP_IDENTIFIER="io.nullhex.rawtty,io.nullhex.rawtty.nse" fastlane match appstore \
+          MATCH_APP_IDENTIFIER="io.nullhex.rawtty,io.nullhex.rawtty.nse,io.nullhex.rawtty.liveactivity" fastlane match appstore \
             --readonly false \
             --keychain_name fastlane_tmp_keychain \
             --keychain_password "" \

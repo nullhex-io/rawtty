@@ -46,6 +46,9 @@ class _SessionPaneState extends State<SessionPane> {
   final FocusNode _focusNode = FocusNode();
   late final TerminalInputAdapter _input;
   bool _pickingImage = false;
+  bool _showNavOverlay = false;
+  double _navRight = 10.0;
+  double _navBottom = 10.0;
 
   @override
   void initState() {
@@ -147,6 +150,13 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
+  void _sendSpecialWithHaptic(TerminalSpecialKey key) {
+    if (widget.store.prefs.hapticsEnabled) {
+      HapticFeedback.selectionClick();
+    }
+    _input.sendSpecialKey(key);
+  }
+
   void _adjustFontSize(double delta) {
     widget.store.updatePrefs(
       (p) => p.copyWith(fontSize: (p.fontSize + delta).clamp(8.0, 22.0)),
@@ -203,6 +213,10 @@ class _SessionPaneState extends State<SessionPane> {
         final title = term != null
             ? SessionClassifier.displayTitle(term)
             : ctrl.selectedTerminalId!;
+        final isPinned = ctrl.isTerminalPinned(ctrl.selectedTerminalId!);
+        final isBlocked = term != null &&
+            (term.statusState == 'blocked' ||
+                const {'permission', 'question', 'auth'}.contains(term.statusKind));
 
         final hasCustomBackdrop = TerminalBackdropLayer.isCustomBackdropActive(
           backdropId: prefs.backdropId,
@@ -291,6 +305,21 @@ class _SessionPaneState extends State<SessionPane> {
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
                         color: theme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message: isPinned ? 'Unpin session' : 'Pin session',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => ctrl.togglePinTerminal(ctrl.selectedTerminalId!),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+                        child: Icon(
+                          isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+                          size: 14,
+                          color: isPinned ? theme.accentColor : theme.textMuted,
+                        ),
                       ),
                     ),
                   ),
@@ -443,28 +472,73 @@ class _SessionPaneState extends State<SessionPane> {
                       child: Column(
                         children: [
                           Expanded(
-                            child: TerminalBackdropLayer(
-                              theme: theme,
-                              backdropId: prefs.backdropId,
-                              backgroundDim: prefs.backgroundDim,
-                              customImagePath: bgPath,
-                              hasCustomImage: widget.store.hasCustomBackground,
-                              child: TerminalCanvasWidget(
-                                viewModel: ctrl.terminalViewModel,
-                                fontSize: prefs.fontSize,
-                                fontFamily: fontFamily,
-                                lineHeight: prefs.lineHeight,
-                                theme: theme,
-                                cursorStyleOverride: prefs.cursorStyle,
-                                transparentDefaultBg: hasCustomBackdrop,
-                                onGridSizeChanged: (c, r) =>
-                                    ctrl.updateViewportGrid(c, r),
-                                onTap: () {
-                                  _focusNode.requestFocus();
-                                  _input.showKeyboard();
-                                },
-                                onScrollLines: ctrl.scrollTerminal,
-                              ),
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                const padW = 156.0;
+                                const padH = 144.0;
+                                final maxRight =
+                                    (constraints.maxWidth - padW - 6.0)
+                                        .clamp(6.0, double.infinity);
+                                final maxBottom =
+                                    (constraints.maxHeight - padH - 6.0)
+                                        .clamp(6.0, double.infinity);
+                                final clampedRight =
+                                    _navRight.clamp(6.0, maxRight);
+                                final clampedBottom =
+                                    _navBottom.clamp(6.0, maxBottom);
+
+                                return Stack(
+                                  children: [
+                                    TerminalBackdropLayer(
+                                      theme: theme,
+                                      backdropId: prefs.backdropId,
+                                      backgroundDim: prefs.backgroundDim,
+                                      customImagePath: bgPath,
+                                      hasCustomImage:
+                                          widget.store.hasCustomBackground,
+                                      child: TerminalCanvasWidget(
+                                        viewModel: ctrl.terminalViewModel,
+                                        fontSize: prefs.fontSize,
+                                        fontFamily: fontFamily,
+                                        lineHeight: prefs.lineHeight,
+                                        theme: theme,
+                                        cursorStyleOverride: prefs.cursorStyle,
+                                        transparentDefaultBg: hasCustomBackdrop,
+                                        onGridSizeChanged: (c, r) =>
+                                            ctrl.updateViewportGrid(c, r),
+                                        onTap: () {
+                                          _focusNode.requestFocus();
+                                          _input.showKeyboard();
+                                        },
+                                        onScrollLines: ctrl.scrollTerminal,
+                                      ),
+                                    ),
+                                    if (_showNavOverlay)
+                                      Positioned(
+                                        right: clampedRight,
+                                        bottom: clampedBottom,
+                                        child: GestureDetector(
+                                          onPanUpdate: (d) {
+                                            setState(() {
+                                              _navRight = (clampedRight - d.delta.dx)
+                                                  .clamp(6.0, maxRight);
+                                              _navBottom = (clampedBottom - d.delta.dy)
+                                                  .clamp(6.0, maxBottom);
+                                            });
+                                          },
+                                          child: _TerminalNavOverlay(
+                                            theme: theme,
+                                            highlightEnter: isBlocked,
+                                            onSpecialKey: _sendSpecialWithHaptic,
+                                            onClose: () => setState(
+                                              () => _showNavOverlay = false,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                           // Compact 1-row themed keybar (toggleable in Settings)
@@ -490,14 +564,14 @@ class _SessionPaneState extends State<SessionPane> {
                                   _KeyChip(
                                     label: 'Esc',
                                     theme: theme,
-                                    onTap: () => _input.sendSpecialKey(
+                                    onTap: () => _sendSpecialWithHaptic(
                                       TerminalSpecialKey.escape,
                                     ),
                                   ),
                                   _KeyChip(
                                     label: 'Tab',
                                     theme: theme,
-                                    onTap: () => _input.sendSpecialKey(
+                                    onTap: () => _sendSpecialWithHaptic(
                                       TerminalSpecialKey.tab,
                                     ),
                                   ),
@@ -508,31 +582,21 @@ class _SessionPaneState extends State<SessionPane> {
                                     onTap: _input.toggleStickyCtrl,
                                   ),
                                   _KeyChip(
-                                    label: '←',
+                                    label: '↵',
+                                    tooltip: 'Enter',
                                     theme: theme,
-                                    onTap: () => _input.sendSpecialKey(
-                                      TerminalSpecialKey.left,
+                                    active: isBlocked,
+                                    onTap: () => _sendSpecialWithHaptic(
+                                      TerminalSpecialKey.enter,
                                     ),
                                   ),
                                   _KeyChip(
-                                    label: '↓',
+                                    label: '✥',
+                                    tooltip: 'Arrows & Enter pad',
                                     theme: theme,
-                                    onTap: () => _input.sendSpecialKey(
-                                      TerminalSpecialKey.down,
-                                    ),
-                                  ),
-                                  _KeyChip(
-                                    label: '↑',
-                                    theme: theme,
-                                    onTap: () => _input.sendSpecialKey(
-                                      TerminalSpecialKey.up,
-                                    ),
-                                  ),
-                                  _KeyChip(
-                                    label: '→',
-                                    theme: theme,
-                                    onTap: () => _input.sendSpecialKey(
-                                      TerminalSpecialKey.right,
+                                    active: _showNavOverlay,
+                                    onTap: () => setState(
+                                      () => _showNavOverlay = !_showNavOverlay,
                                     ),
                                   ),
                                   _KeyChip(
@@ -639,6 +703,7 @@ class _KeyChip extends StatelessWidget {
     required this.label,
     required this.theme,
     required this.onTap,
+    this.tooltip,
     this.active = false,
     this.danger = false,
   });
@@ -646,6 +711,7 @@ class _KeyChip extends StatelessWidget {
   final String label;
   final RawttyThemePreset theme;
   final VoidCallback onTap;
+  final String? tooltip;
   final bool active;
   final bool danger;
 
@@ -657,7 +723,7 @@ class _KeyChip extends StatelessWidget {
             ? const Color(0xFF7F1D1D)
             : theme.surfaceAltBg;
     final fg = (active || danger) ? Colors.white : theme.textPrimary;
-    return Padding(
+    final chip = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2.5),
       child: Focus(
         canRequestFocus: false,
@@ -684,6 +750,189 @@ class _KeyChip extends StatelessWidget {
         ),
       ),
     );
+    if (tooltip != null && tooltip!.isNotEmpty) {
+      return Tooltip(message: tooltip!, child: chip);
+    }
+    return chip;
+  }
+}
+
+/// Floating Herdr-style 3x3 D-pad + center Enter overlay so users can navigate
+/// TUI menus and confirm prompts without ever opening the soft keyboard.
+class _TerminalNavOverlay extends StatelessWidget {
+  const _TerminalNavOverlay({
+    required this.theme,
+    required this.highlightEnter,
+    required this.onSpecialKey,
+    required this.onClose,
+  });
+
+  final RawttyThemePreset theme;
+  final bool highlightEnter;
+  final ValueChanged<TerminalSpecialKey> onSpecialKey;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: Material(
+        color: theme.surfaceBg.withValues(alpha: 0.94),
+        elevation: 6,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: theme.borderColor),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _NavPadBtn(
+                    label: 'Esc',
+                    theme: theme,
+                    subtle: true,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.escape),
+                  ),
+                  const SizedBox(width: 4),
+                  _NavPadBtn(
+                    label: '↑',
+                    theme: theme,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.up),
+                  ),
+                  const SizedBox(width: 4),
+                  _NavPadBtn(
+                    label: '×',
+                    tooltip: 'Close nav pad',
+                    theme: theme,
+                    subtle: true,
+                    onTap: onClose,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _NavPadBtn(
+                    label: '←',
+                    theme: theme,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.left),
+                  ),
+                  const SizedBox(width: 4),
+                  _NavPadBtn(
+                    label: '↵',
+                    tooltip: 'Enter',
+                    theme: theme,
+                    primary: true,
+                    highlight: highlightEnter,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.enter),
+                  ),
+                  const SizedBox(width: 4),
+                  _NavPadBtn(
+                    label: '→',
+                    theme: theme,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.right),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _NavPadBtn(
+                    label: 'Tab',
+                    theme: theme,
+                    subtle: true,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.tab),
+                  ),
+                  const SizedBox(width: 4),
+                  _NavPadBtn(
+                    label: '↓',
+                    theme: theme,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.down),
+                  ),
+                  const SizedBox(width: 4),
+                  _NavPadBtn(
+                    label: '␣',
+                    tooltip: 'Space',
+                    theme: theme,
+                    subtle: true,
+                    onTap: () => onSpecialKey(TerminalSpecialKey.space),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavPadBtn extends StatelessWidget {
+  const _NavPadBtn({
+    required this.label,
+    required this.theme,
+    required this.onTap,
+    this.tooltip,
+    this.primary = false,
+    this.highlight = false,
+    this.subtle = false,
+  });
+
+  final String label;
+  final RawttyThemePreset theme;
+  final VoidCallback onTap;
+  final String? tooltip;
+  final bool primary;
+  final bool highlight;
+  final bool subtle;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = primary
+        ? (highlight ? const Color(0xFFD97706) : const Color(0xFF2563EB))
+        : (subtle ? theme.scaffoldBg : theme.surfaceAltBg);
+    final fg = primary
+        ? Colors.white
+        : (subtle ? theme.textMuted : theme.textPrimary);
+    final btn = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(9),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(9),
+          child: SizedBox(
+            width: 44,
+            height: 40,
+            child: Center(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: subtle ? 11 : 16,
+                  fontWeight: FontWeight.w700,
+                  color: fg,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (tooltip != null && tooltip!.isNotEmpty) {
+      return Tooltip(message: tooltip!, child: btn);
+    }
+    return btn;
   }
 }
 

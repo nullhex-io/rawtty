@@ -151,7 +151,7 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN_PATH"
           security default-keychain -s "$KEYCHAIN_PATH"
 
-          MATCH_APP_IDENTIFIER="io.nullhex.rawtty,io.nullhex.rawtty.nse" fastlane match appstore \
+          MATCH_APP_IDENTIFIER="io.nullhex.rawtty,io.nullhex.rawtty.nse,io.nullhex.rawtty.liveactivity" fastlane match appstore \
             --readonly true \
             --keychain_name "$KEYCHAIN_PATH" \
             --keychain_password "$KEYCHAIN_PASS" \
@@ -189,6 +189,8 @@ jobs:
               <string>match AppStore io.nullhex.rawtty</string>
               <key>io.nullhex.rawtty.nse</key>
               <string>match AppStore io.nullhex.rawtty.nse</string>
+              <key>io.nullhex.rawtty.liveactivity</key>
+              <string>match AppStore io.nullhex.rawtty.liveactivity</string>
             </dict>
           </dict>
           </plist>
@@ -230,6 +232,23 @@ jobs:
             exit 1
           fi
           echo "PASS: NSE binary is pure Swift (<5 MB, zero Flutter/Dart/Rust/ghostty linkage)."
+
+          LA_BIN="$(find build -path '*RawttyLiveActivityExtension.appex/RawttyLiveActivityExtension' -type f | head -n 1)"
+          if [ -z "$LA_BIN" ]; then
+            echo "ERROR: RawttyLiveActivityExtension binary not found under app/ios/build" >&2
+            exit 1
+          fi
+          LA_SIZE="$(stat -f%z "$LA_BIN")"
+          echo "Inspecting LiveActivity binary: $LA_BIN ($LA_SIZE bytes)"
+          if [ "$LA_SIZE" -ge 5242880 ]; then
+            echo "FAIL: LiveActivity extension exceeds 5 MB cap ($LA_SIZE bytes)" >&2
+            exit 1
+          fi
+          if otool -L "$LA_BIN" | grep -iE 'Flutter|Dart|rawtty_core|ghostty'; then
+            echo "FAIL: LiveActivity extension links forbidden Flutter/Dart/Rust/ghostty dependency!" >&2
+            exit 1
+          fi
+          echo "PASS: RawttyLiveActivityExtension is pure Swift (<5 MB, zero Flutter/Dart/Rust/ghostty linkage)."
 
       - name: Runner FFI export gate (verify FRB symbols survive archive + IPA export)
         working-directory: app/ios

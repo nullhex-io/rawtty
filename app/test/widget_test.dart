@@ -1,8 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,6 +11,7 @@ import 'package:rawtty/core/rust_bridge.dart';
 import 'package:rawtty/core/terminal_input_adapter.dart';
 import 'package:rawtty/main.dart';
 import 'package:rawtty/pairing/qr_pairing_payload.dart';
+import 'package:rawtty/push/live_activity_service.dart';
 import 'package:rawtty/push/push_service.dart';
 import 'package:rawtty/state/host_controller.dart';
 import 'package:rawtty/storage/app_state_store.dart';
@@ -1030,6 +1031,400 @@ duplicate Telegram loop completely stopped.
       push.dispose();
       router.dispose();
       store.dispose();
+    },
+  );
+
+  testWidgets(
+    'Session pinning persists per host, sorts pinned first into PINNED group, and toggles live from header',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_pin_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final vault = InMemoryNativeVault(tmp.path);
+      final store = AppStateStore(vault: vault);
+      const host = SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'matt',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      );
+      await tester.runAsync(() async {
+        await store.load();
+        await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+      });
+
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        activeHost: host,
+        selectedTerminalId: 't2',
+        spaces: const [
+          HostSpaceInfo(id: 'sp-1', name: 'rawtty', folder: '/dev/rawtty'),
+        ],
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'blocked-agent',
+            reported: true,
+            statusState: 'blocked',
+            spaceId: 'sp-1',
+            statusMs: 5000,
+          ),
+          _term(
+            address: 't2',
+            name: 'quiet-shell',
+            foregroundName: 'bash',
+            spaceId: 'sp-1',
+            createdMs: 1000,
+          ),
+        ],
+      );
+
+      // Before pinning: t1 (blocked) sorts before t2 (quiet-shell).
+      expect(controller.visibleTerminals.map((t) => t.address).toList(), equals(['t1', 't2']));
+
+      tester.view.physicalSize = const Size(951, 669);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(951, 669)),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap Pin button in SessionPane header to pin t2.
+      expect(find.text('PINNED'), findsNothing);
+      await tester.tap(find.byTooltip('Pin session'));
+      await tester.pumpAndSettle();
+
+      expect(controller.isTerminalPinned('t2'), isTrue);
+      expect(controller.visibleTerminals.map((t) => t.address).toList(), equals(['t2', 't1']));
+      expect(controller.visibleSpaceGroups.first.id, equals('__pinned__'));
+      expect(controller.visibleSpaceGroups.first.terminals.map((t) => t.address).toList(), equals(['t2']));
+      // t2 must not be duplicated in its original Space group.
+      expect(controller.visibleSpaceGroups[1].terminals.map((t) => t.address).toList(), equals(['t1']));
+      expect(find.text('PINNED'), findsOneWidget);
+
+      // Flush and reload from disk -> pin persists cleanly!
+      await tester.runAsync(() => store.flushNow());
+      final reloaded = AppStateStore(vault: vault);
+      await tester.runAsync(() => reloaded.load());
+      expect(reloaded.prefs.pinnedTerminals, contains('h1::t2'));
+
+      // Deleting the host prunes its pins.
+      await tester.runAsync(() => reloaded.deleteHost('h1'));
+      expect(reloaded.prefs.pinnedTerminals, isEmpty);
+
+      reloaded.dispose();
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  testWidgets(
+    'Raw VT keybar Enter and floating D-pad overlay emit arrows, Enter, and Space without opening keyboard',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_nav_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      const host = SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'matt',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      );
+      await tester.runAsync(() async {
+        await store.load();
+        await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+      });
+
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      final sent = <List<int>>[];
+      controller.sendRawBytesOverride = sent.add;
+
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        activeHost: host,
+        selectedTerminalId: 't1',
+        terminals: [
+          _term(
+            address: 't1',
+            name: 'claude',
+            reported: true,
+            statusState: 'blocked',
+            statusKind: 'permission',
+          ),
+        ],
+      );
+
+      tester.view.physicalSize = const Size(951, 669);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(size: Size(951, 669)),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1-tap Enter right on the keybar emits CR (0x0d).
+      await tester.tap(find.byTooltip('Enter'));
+      await tester.pumpAndSettle();
+      expect(sent.last, equals(const [0x0d]));
+
+      // Toggle floating D-pad overlay via ✥ chip.
+      expect(find.byTooltip('Close nav pad'), findsNothing);
+      await tester.tap(find.byTooltip('Arrows & Enter pad'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Close nav pad'), findsOneWidget);
+
+      // Tap Down arrow, Space, and center Enter on the overlay.
+      await tester.tap(find.text('↓'));
+      await tester.tap(find.text('␣'));
+      await tester.tap(find.byTooltip('Enter').first);
+      await tester.pumpAndSettle();
+      expect(sent[sent.length - 3], equals(utf8.encode('\x1b[B')));
+      expect(sent[sent.length - 2], equals(const [0x20]));
+      expect(sent.last, equals(const [0x0d]));
+
+      // Close overlay cleanly via ×.
+      await tester.tap(find.byTooltip('Close nav pad'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Close nav pad'), findsNothing);
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  test(
+    'LiveActivitySummary prioritizes blocked > working > unread > pinned, caps chip <= 7 chars, and deactivates when idle or disabled',
+    () {
+      final tBlocked = _term(
+        address: 't1',
+        name: 'claude-auth',
+        reported: true,
+        statusState: 'blocked',
+        statusKind: 'permission',
+        statusMsg: 'Allow Bash command?',
+        turn: 4,
+        seenTurn: 3,
+        statusMs: 4000,
+      );
+      final tWorking = _term(
+        address: 't2',
+        name: 'codex-build',
+        reported: true,
+        statusState: 'working',
+        statusMsg: 'Running cargo test',
+        turn: 3,
+        seenTurn: 3,
+        statusMs: 5000,
+      );
+      final tIdle = _term(
+        address: 't3',
+        name: 'bash',
+        foregroundName: 'bash',
+        createdMs: 1000,
+      );
+
+      // Blocked beats working even with older statusMs, and chip shows both counts (<= 7 chars).
+      final blockedSummary = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tBlocked, tWorking, tIdle],
+        pinnedIds: const {},
+      );
+      expect(blockedSummary.active, isTrue);
+      expect(blockedSummary.headlineTitle, equals('claude-auth'));
+      expect(blockedSummary.headlineStatus, equals('blocked'));
+      expect(blockedSummary.targetTerminalId, equals('t1'));
+      expect(blockedSummary.blockedCount, equals(1));
+      expect(blockedSummary.workingCount, equals(1));
+      expect(blockedSummary.shortChipText, equals('1! 1▶'));
+      expect(blockedSummary.shortChipText.length, lessThanOrEqualTo(7));
+
+      // Disabled toggle always returns inactive.
+      final disabledSummary = LiveActivitySummary.fromHost(
+        enabled: false,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tBlocked],
+        pinnedIds: const {'t1'},
+      );
+      expect(disabledSummary.active, isFalse);
+
+      // Only idle unpinned sessions -> inactive (no zombie island/capsule).
+      final idleSummary = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tIdle],
+        pinnedIds: const {},
+      );
+      expect(idleSummary.active, isFalse);
+
+      // Pinned idle session keeps Live Activity active with PIN chip.
+      final pinnedSummary = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tIdle],
+        pinnedIds: const {'t3'},
+      );
+      expect(pinnedSummary.active, isTrue);
+      expect(pinnedSummary.targetTerminalId, equals('t3'));
+      expect(pinnedSummary.shortChipText, equals('PIN'));
+
+      // Scope = 'alerts' ignores working-only agents and activates on blocked/unread.
+      final alertsWorking = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tWorking],
+        pinnedIds: const {},
+        scope: 'alerts',
+      );
+      expect(alertsWorking.active, isFalse);
+
+      final alertsBlocked = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tBlocked, tWorking],
+        pinnedIds: const {},
+        scope: 'alerts',
+      );
+      expect(alertsBlocked.active, isTrue);
+      expect(alertsBlocked.workingCount, equals(0));
+      expect(alertsBlocked.shortChipText, equals('1!'));
+
+      // Scope = 'pinned' ignores unpinned blocked agents.
+      final pinnedOnly = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [tBlocked, tIdle],
+        pinnedIds: const {'t3'},
+        scope: 'pinned',
+      );
+      expect(pinnedOnly.active, isTrue);
+      expect(pinnedOnly.targetTerminalId, equals('t3'));
+
+      // Privacy toggle (`showDetails: false`) redacts host name, session title, and prompt text.
+      final privateSummary = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'secret-host',
+        terminals: [tBlocked],
+        pinnedIds: const {},
+        showDetails: false,
+      );
+      expect(privateSummary.active, isTrue);
+      expect(privateSummary.hostName, equals('rawtty'));
+      expect(privateSummary.headlineTitle, equals('Active Agents'));
+      expect(privateSummary.headlineDetail, isNot(contains('Bash')));
+    },
+  );
+
+  testWidgets(
+    'LiveActivityService clears stale native activity on first inactive sync and retries after false return',
+    (tester) async {
+      const ch = MethodChannel('io.nullhex.rawtty/test_live_activity');
+      final calls = <String>[];
+      var updateShouldSucceed = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (call) async {
+        calls.add(call.method);
+        if (call.method == 'updateLiveActivity') return updateShouldSucceed;
+        return true;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
+      });
+
+      final svc = LiveActivityService(channel: ch);
+
+      // First inactive sync in a fresh process still calls endLiveActivity once (clears orphan push).
+      await svc.sync(LiveActivitySummary.inactive);
+      expect(calls, equals(['endLiveActivity']));
+      // Second identical inactive sync is deduplicated.
+      await svc.sync(LiveActivitySummary.inactive);
+      expect(calls.length, equals(1));
+
+      const active = LiveActivitySummary(
+        active: true,
+        hostId: 'h1',
+        hostName: 'dex',
+        workingCount: 1,
+        blockedCount: 0,
+        unreadCount: 0,
+        headlineTitle: 'claude',
+        headlineStatus: 'working',
+        headlineDetail: 'Running tests',
+        targetTerminalId: 't1',
+        shortChipText: '1▶',
+      );
+
+      // Failed native start (returns false) must NOT be cached -> next sync retries cleanly.
+      await svc.sync(active);
+      expect(calls, equals(['endLiveActivity', 'updateLiveActivity']));
+      updateShouldSucceed = true;
+      await svc.sync(active);
+      expect(calls, equals(['endLiveActivity', 'updateLiveActivity', 'updateLiveActivity']));
+      // Now cached -> identical sync is deduplicated.
+      await svc.sync(active);
+      expect(calls.length, equals(3));
     },
   );
 }

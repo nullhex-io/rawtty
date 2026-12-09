@@ -30,7 +30,9 @@ class RawttyMessagingService : FirebaseMessagingService() {
         val ct = message.data["ct"]
         var title = FALLBACK_TITLE
         var body = FALLBACK_BODY
+        var status = "blocked"
         var terminalId: String? = null
+        var decrypted = false
 
         if (!ct.isNullOrBlank()) {
             try {
@@ -43,7 +45,9 @@ class RawttyMessagingService : FirebaseMessagingService() {
                     )
                     title = alert.title.ifBlank { FALLBACK_TITLE }
                     body = alert.body.ifBlank { FALLBACK_BODY }
+                    status = alert.status.ifBlank { "blocked" }
                     terminalId = alert.terminalId.ifBlank { null }
+                    decrypted = true
                 }
             } catch (_: GeneralSecurityException) {
                 // Fail-safe fallback when Keystore or AEAD decryption fails.
@@ -53,6 +57,15 @@ class RawttyMessagingService : FirebaseMessagingService() {
         }
 
         showNotification(title = title, body = body, terminalId = terminalId)
+        if (decrypted) {
+            RawttyLiveActivityManager.updateFromPushAlert(
+                context = applicationContext,
+                title = title,
+                body = body,
+                status = status,
+                terminalId = terminalId,
+            )
+        }
     }
 
     private fun showNotification(title: String, body: String, terminalId: String?) {
@@ -85,7 +98,7 @@ class RawttyMessagingService : FirebaseMessagingService() {
         )
 
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_rawtty)
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

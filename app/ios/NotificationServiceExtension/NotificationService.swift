@@ -1,3 +1,6 @@
+#if canImport(ActivityKit)
+import ActivityKit
+#endif
 import Foundation
 import RawttyPushCrypto
 import Security
@@ -12,8 +15,21 @@ final class NotificationService: UNNotificationServiceExtension {
     private static let privKeyAccount = "device_x25519_privkey"
     private static let deviceIdAccount = "device_id"
 
+    private let deliveryLock = NSLock()
+    private var hasDelivered = false
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var bestAttemptContent: UNMutableNotificationContent?
+
+    private func deliverOnce(_ content: UNNotificationContent) {
+        deliveryLock.lock()
+        let already = hasDelivered
+        hasDelivered = true
+        let handler = contentHandler
+        deliveryLock.unlock()
+        if !already {
+            handler?(content)
+        }
+    }
 
     override func didReceive(
         _ request: UNNotificationRequest,
@@ -27,7 +43,7 @@ final class NotificationService: UNNotificationServiceExtension {
         let fallback: () -> Void = {
             mutable.title = Self.fallbackTitle
             mutable.body = Self.fallbackBody
-            contentHandler(mutable)
+            self.deliverOnce(mutable)
         }
 
         guard let ct = request.content.userInfo["ct"] as? String, !ct.isEmpty else {
@@ -57,17 +73,79 @@ final class NotificationService: UNNotificationServiceExtension {
             userInfo["terminal_id"] = alert.terminal_id
             userInfo["status"] = alert.status
             mutable.userInfo = userInfo
-            contentHandler(mutable)
+
+            #if canImport(ActivityKit)
+            if #available(iOS 16.2, *), RawttyActivityAttributes.isUserEnabled() {
+                let activities = Activity<RawttyActivityAttributes>.activities
+                if !activities.isEmpty {
+                    let showDetails = RawttyActivityAttributes.isShowDetailsEnabled()
+                    let normStatus = alert.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+                    let isBlocked = normStatus == "blocked" || normStatus == "error"
+                    Task {
+                        for act in activities {
+                            let prev = act.content.state
+                            let nextBlocked = isBlocked ? (prev.blockedCount + 1) : prev.blockedCount
+                            let nextWorking = (normStatus == "done")
+                                ? max(0, prev.workingCount - 1)
+                                : prev.workingCount
+                            let nextUnread = prev.unreadCount + 1
+                            let chip: String
+                            if isBlocked && nextWorking > 0 {
+                                chip = "\(nextBlocked)! \(nextWorking)▶"
+                            } else if isBlocked {
+                                chip = "\(nextBlocked)!"
+                            } else if nextWorking > 0 {
+                                chip = "\(nextWorking)▶"
+                            } else {
+                                chip = "\(nextUnread)✓"
+                            }
+                            let safeTitle = showDetails
+                                ? (alert.title.isEmpty ? prev.headlineTitle : alert.title)
+                                : "Active Agents"
+                            let safeDetail = showDetails
+                                ? (alert.body.isEmpty ? prev.headlineDetail : alert.body)
+                                : (isBlocked ? "Waiting for your confirmation" : "Turn finished")
+                            let updated = RawttyActivityAttributes.ContentState(
+                                hostName: showDetails ? prev.hostName : "rawtty",
+                                workingCount: nextWorking,
+                                blockedCount: nextBlocked,
+                                unreadCount: nextUnread,
+                                headlineTitle: safeTitle,
+                                headlineStatus: normStatus.isEmpty ? "done" : normStatus,
+                                headlineDetail: safeDetail,
+                                targetTerminalId: alert.terminal_id.isEmpty ? prev.targetTerminalId : alert.terminal_id,
+                                shortChipText: String(chip.prefix(7)),
+                                updatedAt: Date()
+                            )
+                            await act.update(
+                                ActivityContent(
+                                    state: updated,
+                                    staleDate: Date().addingTimeInterval(3600)
+                                )
+                            )
+                        }
+                        self.deliverOnce(mutable)
+                    }
+                    return
+                }
+            }
+            #endif
+
+            deliverOnce(mutable)
         } catch {
             fallback()
         }
     }
 
     override func serviceExtensionTimeWillExpire() {
-        if let contentHandler, let bestAttemptContent {
-            bestAttemptContent.title = Self.fallbackTitle
-            bestAttemptContent.body = Self.fallbackBody
-            contentHandler(bestAttemptContent)
+        if let bestAttemptContent {
+            if bestAttemptContent.title.isEmpty {
+                bestAttemptContent.title = Self.fallbackTitle
+            }
+            if bestAttemptContent.body.isEmpty {
+                bestAttemptContent.body = Self.fallbackBody
+            }
+            deliverOnce(bestAttemptContent)
         }
     }
 

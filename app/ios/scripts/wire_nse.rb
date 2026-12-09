@@ -15,7 +15,10 @@ TEAM_ID = ENV.fetch('APPLE_TEAM_ID', '6V5RB8BBLZ')
 RUNNER_BUNDLE_ID = 'io.nullhex.rawtty'
 NSE_TARGET_NAME = 'NotificationServiceExtension'
 NSE_BUNDLE_ID = 'io.nullhex.rawtty.nse'
+LA_TARGET_NAME = 'RawttyLiveActivityExtension'
+LA_BUNDLE_ID = 'io.nullhex.rawtty.liveactivity'
 DEPLOYMENT_TARGET = '15.0'
+LA_DEPLOYMENT_TARGET = '16.2'
 
 project = Xcodeproj::Project.open(PROJ_PATH)
 
@@ -64,6 +67,7 @@ runner_ldflags = [
   '-framework', 'AVFoundation',
   '-framework', 'Security',
   '-framework', 'UserNotifications',
+  '-weak_framework', 'ActivityKit',
 ]
 
 runner_target.build_configurations.each do |config|
@@ -83,6 +87,15 @@ runner_target.build_configurations.each do |config|
     bs['CODE_SIGN_IDENTITY[sdk=iphoneos*]'] = 'Apple Distribution'
     bs['PROVISIONING_PROFILE_SPECIFIER'] = "match AppStore #{RUNNER_BUNDLE_ID}"
   end
+end
+
+# 1b. Ensure Shared group + RawttyActivityAttributes.swift exist and compile into Runner.
+shared_group = project.main_group.children.find { |g| g.display_name == 'Shared' } ||
+               project.main_group.new_group('Shared', 'Shared')
+shared_attr_ref = shared_group.files.find { |f| f.path == 'RawttyActivityAttributes.swift' } ||
+                  shared_group.new_file('RawttyActivityAttributes.swift')
+unless runner_target.source_build_phase.files_references.include?(shared_attr_ref)
+  runner_target.source_build_phase.add_file_reference(shared_attr_ref)
 end
 
 # 2. Ensure NotificationServiceExtension group + files exist.
@@ -109,6 +122,9 @@ end
 unless nse_target.source_build_phase.files_references.include?(swift_ref)
   nse_target.source_build_phase.add_file_reference(swift_ref)
 end
+unless nse_target.source_build_phase.files_references.include?(shared_attr_ref)
+  nse_target.source_build_phase.add_file_reference(shared_attr_ref)
+end
 
 generated_xcconfig = project.files.find { |f| f.path == 'Flutter/Generated.xcconfig' }
 raise 'Flutter/Generated.xcconfig not found in Runner.xcodeproj' unless generated_xcconfig
@@ -131,7 +147,12 @@ nse_target.build_configurations.each do |config|
   bs['GENERATE_INFOPLIST_FILE'] = 'NO'
   bs['LD_RUNPATH_SEARCH_PATHS'] = ['$(inherited)', '@executable_path/Frameworks', '@executable_path/../../Frameworks']
   # Ensure pure-Swift NSE has zero inherited Flutter/Rust linker flags.
-  bs['OTHER_LDFLAGS'] = ['$(inherited)', '-framework', 'UserNotifications', '-framework', 'Security']
+  bs['OTHER_LDFLAGS'] = [
+    '$(inherited)',
+    '-framework', 'UserNotifications',
+    '-framework', 'Security',
+    '-weak_framework', 'ActivityKit',
+  ]
   if ENV['IOS_SIGNING_STYLE'] == 'Manual'
     bs['CODE_SIGN_STYLE'] = 'Manual'
     bs['CODE_SIGN_IDENTITY[sdk=iphoneos*]'] = 'Apple Distribution'
@@ -167,9 +188,68 @@ unless has_pkg_build_file
   nse_target.frameworks_build_phase.files << bf
 end
 
-# 5. Embed NotificationServiceExtension.appex into Runner target.
+# 5. Ensure RawttyLiveActivityExtension (Dynamic Island & Lock Screen WidgetKit extension) exists.
+la_group = project.main_group.children.find { |g| g.display_name == LA_TARGET_NAME } ||
+           project.main_group.new_group(LA_TARGET_NAME, LA_TARGET_NAME)
+
+la_swift_ref = la_group.files.find { |f| f.path == 'RawttyLiveActivityWidget.swift' } ||
+               la_group.new_file('RawttyLiveActivityWidget.swift')
+la_group.files.find { |f| f.path == 'Info.plist' } || la_group.new_file('Info.plist')
+la_group.files.find { |f| f.path == "#{LA_TARGET_NAME}.entitlements" } ||
+  la_group.new_file("#{LA_TARGET_NAME}.entitlements")
+
+la_target = project.targets.find { |t| t.name == LA_TARGET_NAME }
+unless la_target
+  la_target = project.new_target(
+    :app_extension,
+    LA_TARGET_NAME,
+    :ios,
+    LA_DEPLOYMENT_TARGET
+  )
+end
+
+unless la_target.source_build_phase.files_references.include?(la_swift_ref)
+  la_target.source_build_phase.add_file_reference(la_swift_ref)
+end
+unless la_target.source_build_phase.files_references.include?(shared_attr_ref)
+  la_target.source_build_phase.add_file_reference(shared_attr_ref)
+end
+
+la_target.build_configurations.each do |config|
+  config.base_configuration_reference = generated_xcconfig
+  bs = config.build_settings
+  bs['DEVELOPMENT_TEAM'] = TEAM_ID
+  bs['PRODUCT_NAME'] = '$(TARGET_NAME)'
+  bs['PRODUCT_BUNDLE_IDENTIFIER'] = LA_BUNDLE_ID
+  bs['INFOPLIST_FILE'] = "#{LA_TARGET_NAME}/Info.plist"
+  bs['CODE_SIGN_ENTITLEMENTS'] = "#{LA_TARGET_NAME}/#{LA_TARGET_NAME}.entitlements"
+  bs['IPHONEOS_DEPLOYMENT_TARGET'] = LA_DEPLOYMENT_TARGET
+  bs['SWIFT_VERSION'] = '5.0'
+  bs['SKIP_INSTALL'] = 'YES'
+  bs['TARGETED_DEVICE_FAMILY'] = '1,2'
+  bs['MARKETING_VERSION'] = '$(FLUTTER_BUILD_NAME)'
+  bs['CURRENT_PROJECT_VERSION'] = '$(FLUTTER_BUILD_NUMBER)'
+  bs['GENERATE_INFOPLIST_FILE'] = 'NO'
+  bs['LD_RUNPATH_SEARCH_PATHS'] = ['$(inherited)', '@executable_path/Frameworks', '@executable_path/../../Frameworks']
+  bs['OTHER_LDFLAGS'] = [
+    '$(inherited)',
+    '-framework', 'WidgetKit',
+    '-framework', 'SwiftUI',
+    '-framework', 'ActivityKit',
+  ]
+  if ENV['IOS_SIGNING_STYLE'] == 'Manual'
+    bs['CODE_SIGN_STYLE'] = 'Manual'
+    bs['CODE_SIGN_IDENTITY[sdk=iphoneos*]'] = 'Apple Distribution'
+    bs['PROVISIONING_PROFILE_SPECIFIER'] = "match AppStore #{LA_BUNDLE_ID}"
+  end
+end
+
+# 6. Embed NotificationServiceExtension.appex and RawttyLiveActivityExtension.appex into Runner target.
 unless runner_target.dependencies.any? { |d| d.target == nse_target }
   runner_target.add_dependency(nse_target)
+end
+unless runner_target.dependencies.any? { |d| d.target == la_target }
+  runner_target.add_dependency(la_target)
 end
 
 embed_phase = runner_target.copy_files_build_phases.find { |p| p.name == 'Embed Foundation Extensions' }
@@ -179,9 +259,11 @@ unless embed_phase
   embed_phase.dst_path = ''
 end
 
-unless embed_phase.files_references.include?(nse_target.product_reference)
-  build_file = embed_phase.add_file_reference(nse_target.product_reference)
-  build_file.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
+[nse_target, la_target].each do |ext_target|
+  unless embed_phase.files_references.include?(ext_target.product_reference)
+    build_file = embed_phase.add_file_reference(ext_target.product_reference)
+    build_file.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
+  end
 end
 
 # Place Embed Foundation Extensions BEFORE Flutter's "Thin Binary" script phase
@@ -194,4 +276,4 @@ if thin_idx && embed_idx && embed_idx > thin_idx
 end
 
 project.save
-puts "Wired Runner + isolated #{NSE_TARGET_NAME} (RawttyPushCrypto SwiftPM) in #{PROJ_PATH}"
+puts "Wired Runner + #{NSE_TARGET_NAME} + #{LA_TARGET_NAME} in #{PROJ_PATH}"

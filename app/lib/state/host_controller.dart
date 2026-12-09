@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../core/rust_bridge.dart';
+import '../push/live_activity_service.dart';
 import '../push/push_service.dart';
 import '../storage/app_state_store.dart';
 import '../terminal/terminal_view_model.dart';
@@ -217,6 +218,7 @@ class SessionClassifier {
     required SessionFilterMode filter,
     required SessionSortMode sort,
     bool includeFinished = false,
+    Set<String> pinnedIds = const {},
   }) {
     final filtered = all.where((t) {
       if (!includeFinished && !isLive(t)) return false;
@@ -251,6 +253,11 @@ class SessionClassifier {
     BigInt recency(HostTerminalInfo t) => t.statusMs ?? t.createdMs;
 
     filtered.sort((a, b) {
+      if (pinnedIds.isNotEmpty) {
+        final pa = pinnedIds.contains(a.address);
+        final pb = pinnedIds.contains(b.address);
+        if (pa != pb) return pa ? -1 : 1;
+      }
       int cmp = 0;
       switch (sort) {
         case SessionSortMode.attention:
@@ -273,10 +280,16 @@ class SessionClassifier {
 
   static List<SessionSpaceGroup> groupBySpaces(
     List<HostTerminalInfo> sorted,
-    List<HostSpaceInfo> spaces,
-  ) {
+    List<HostSpaceInfo> spaces, {
+    Set<String> pinnedIds = const {},
+  }) {
+    final pinnedList = <HostTerminalInfo>[];
     final bySpace = <String, List<HostTerminalInfo>>{};
     for (final t in sorted) {
+      if (pinnedIds.contains(t.address)) {
+        pinnedList.add(t);
+        continue;
+      }
       final sid = (t.spaceId != null && t.spaceId!.isNotEmpty)
           ? t.spaceId!
           : '__other__';
@@ -284,6 +297,18 @@ class SessionClassifier {
     }
 
     final groups = <SessionSpaceGroup>[];
+    if (pinnedList.isNotEmpty) {
+      groups.add(
+        SessionSpaceGroup(
+          id: '__pinned__',
+          name: 'Pinned',
+          terminals: pinnedList,
+          attentionCount: pinnedList
+              .where((t) => needsAttention(t) || isUnread(t))
+              .length,
+        ),
+      );
+    }
     final seenIds = <String>{};
     for (final sp in spaces) {
       final list = bySpace[sp.id];
@@ -328,10 +353,14 @@ class HostController extends ChangeNotifier {
   HostController({
     required this.store,
     required this.pushService,
-  });
+    LiveActivityService? liveActivityService,
+  }) : _liveActivity = liveActivityService ?? LiveActivityService() {
+    store.addListener(_onStoreChanged);
+  }
 
   final AppStateStore store;
   final PushService pushService;
+  final LiveActivityService _liveActivity;
 
   final TerminalViewModel terminalViewModel = TerminalViewModel();
 
@@ -379,6 +408,9 @@ class HostController extends ChangeNotifier {
     String name,
     Uint8List bytes,
   )? putFileOverride;
+
+  @visibleForTesting
+  void Function(List<int> bytes)? sendRawBytesOverride;
 
   SavedHost? get activeHost => _activeHost;
   String get connectionState => _connectionState;
@@ -477,14 +509,66 @@ class HostController extends ChangeNotifier {
   int get blockedCount =>
       _terminals.where((t) => SessionClassifier.needsAttention(t)).length;
 
+  static String pinKey(String hostId, String terminalId) => '$hostId::$terminalId';
+
+  Set<String> get activeHostPinnedIds {
+    final hostId = _activeHost?.id;
+    if (hostId == null || hostId.isEmpty) return const {};
+    final prefix = '$hostId::';
+    final out = <String>{};
+    for (final key in store.prefs.pinnedTerminals) {
+      if (key.startsWith(prefix)) {
+        out.add(key.substring(prefix.length));
+      }
+    }
+    return out;
+  }
+
+  bool isTerminalPinned(String terminalId) {
+    final hostId = _activeHost?.id;
+    if (hostId == null || hostId.isEmpty) return false;
+    return store.prefs.pinnedTerminals.contains(pinKey(hostId, terminalId));
+  }
+
+  void togglePinTerminal(String terminalId) {
+    final hostId = _activeHost?.id;
+    if (hostId == null || hostId.isEmpty || terminalId.isEmpty) return;
+    final key = pinKey(hostId, terminalId);
+    final next = Set<String>.from(store.prefs.pinnedTerminals);
+    if (!next.remove(key)) {
+      next.add(key);
+    }
+    store.updatePrefs((p) => p.copyWith(pinnedTerminals: next));
+  }
+
+  void _pruneDeadPinsForActiveHost() {
+    final hostId = _activeHost?.id;
+    if (hostId == null || hostId.isEmpty || _terminals.isEmpty) return;
+    final prefix = '$hostId::';
+    final known = _terminals.map((t) => t.address).toSet();
+    final current = store.prefs.pinnedTerminals;
+    final pruned = current.where((k) {
+      if (!k.startsWith(prefix)) return true;
+      return known.contains(k.substring(prefix.length));
+    }).toSet();
+    if (pruned.length != current.length) {
+      store.updatePrefs((p) => p.copyWith(pinnedTerminals: pruned));
+    }
+  }
+
   List<HostTerminalInfo> get visibleTerminals => SessionClassifier.filterAndSort(
     _terminals,
     filter: store.prefs.filterMode,
     sort: store.prefs.sortMode,
+    pinnedIds: activeHostPinnedIds,
   );
 
   List<SessionSpaceGroup> get visibleSpaceGroups =>
-      SessionClassifier.groupBySpaces(visibleTerminals, _spaces);
+      SessionClassifier.groupBySpaces(
+        visibleTerminals,
+        _spaces,
+        pinnedIds: activeHostPinnedIds,
+      );
 
   String draftFor(String terminalId) => _composerDrafts[terminalId] ?? '';
 
@@ -582,6 +666,7 @@ class HostController extends ChangeNotifier {
     _usageSnapshot = null;
     _refreshingUsage = false;
     terminalViewModel.reset();
+    unawaited(_liveActivity.end());
     notifyListeners();
   }
 
@@ -609,6 +694,7 @@ class HostController extends ChangeNotifier {
         unawaited(RawttyBridge.pingHost(h.id).catchError((_) {}));
       }
       _scheduleSeenMarkIfEligible();
+      _syncLiveActivity();
     }
   }
 
@@ -680,6 +766,7 @@ class HostController extends ChangeNotifier {
         rethrow;
       }
       _scheduleSeenMarkIfEligible();
+      _syncLiveActivity();
     }
   }
 
@@ -704,6 +791,11 @@ class HostController extends ChangeNotifier {
   }
 
   void sendRawBytes(List<int> bytes) {
+    final override = sendRawBytesOverride;
+    if (override != null) {
+      override(bytes);
+      return;
+    }
     final host = _activeHost;
     final tid = _selectedTerminalId;
     if (host == null ||
@@ -905,6 +997,9 @@ class HostController extends ChangeNotifier {
     final host = _activeHost;
     if (host == null || _connectionState != 'connected') return;
     await RawttyBridge.hostKillTerminal(hostId: host.id, terminalId: terminalId);
+    if (isTerminalPinned(terminalId)) {
+      togglePinTerminal(terminalId);
+    }
   }
 
   /// Formats a remote file path so shells and coding-agent CLIs receive a valid single token.
@@ -1012,6 +1107,7 @@ class HostController extends ChangeNotifier {
         if (_connectionState == 'connected') {
           _lastSyncAt = DateTime.now();
         }
+        _syncLiveActivity();
         notifyListeners();
 
       case 'state_sync':
@@ -1021,6 +1117,7 @@ class HostController extends ChangeNotifier {
         }
         _terminals = ev.terminals;
         _spaces = ev.spaces;
+        _pruneDeadPinsForActiveHost();
 
         // If user hasn't picked a terminal yet, select preferred saved live terminal or top attention live terminal.
         if (_selectedTerminalId == null && _terminals.isNotEmpty) {
@@ -1075,6 +1172,7 @@ class HostController extends ChangeNotifier {
           }
         }
         _scheduleSeenMarkIfEligible();
+        _syncLiveActivity();
         notifyListeners();
 
       case 'attach_ready':
@@ -1247,8 +1345,37 @@ class HostController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _onStoreChanged() {
+    _syncLiveActivity();
+  }
+
+  void _syncLiveActivity() {
+    if (!store.prefs.liveActivityEnabled) {
+      unawaited(_liveActivity.end(disabled: true));
+      return;
+    }
+    // Preserve active Dynamic Island / Capsule when OS suspends background SSH sockets;
+    // background E2E pushes (iOS NSE / Android FCM) will continue updating it on-device.
+    if (!_isForeground && _connectionState != 'connected') {
+      return;
+    }
+    final summary = LiveActivitySummary.fromHost(
+      enabled: store.prefs.liveActivityEnabled,
+      connectionState: _connectionState,
+      hostId: _activeHost?.id,
+      hostName: coreName,
+      terminals: _terminals,
+      pinnedIds: activeHostPinnedIds,
+      selectedTerminalId: _selectedTerminalId,
+      scope: store.prefs.liveActivityScope,
+      showDetails: store.prefs.liveActivityShowDetails,
+    );
+    unawaited(_liveActivity.sync(summary));
+  }
+
   @override
   void dispose() {
+    store.removeListener(_onStoreChanged);
     _seenDwellTimer?.cancel();
     _draftWaitTimer?.cancel();
     _hostSub?.cancel();
