@@ -123,4 +123,7 @@ docs/              Device-specific notes
 
 ## License
 
-Apache License 2.0. See [LICENSE](https://www.apache.org/licenses/LICENSE-2.0). Maintained by `nullhex`.
+Apache License 2.0. See [LICENSE](LICENSE). Copyright 2026 nullhex. Maintained by `nullhex`.
+
+Forks and redistributions must keep the copyright notices and the [NOTICE](NOTICE) file (section 4 of the
+licence), so the credit to nullhex stays with the code.
