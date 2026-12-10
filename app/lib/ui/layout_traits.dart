@@ -69,9 +69,9 @@ class LayoutTraits {
       if (w >= 72.0) return 1;
       return 0;
     }
-    // A button is 44pt with a 6pt gap and shrinks to 30pt before one is dropped. Above the
-    // open keyboard of the folded Duo there are 166pt: four buttons, without Last.
-    return (rect.height / duoRailMinPitch).floor().clamp(0, 5);
+    // A button is 44pt with a 6pt gap and shrinks to 30pt before one is dropped. With the
+    // keyboard open there are four at most, so Last, which needs five, is left out.
+    return (rect.height / duoRailMinPitch).floor().clamp(0, viewInsets.bottom > 0 ? 4 : 5);
   }
 
   /// Least height of one vertical rail button plus its gap.

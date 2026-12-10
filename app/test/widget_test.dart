@@ -569,6 +569,17 @@ void main() {
     );
     expect(duoOpenKb.duoRailRect!.height, equals(166.0));
     expect(duoOpenKb.duoRailMaxSlots, equals(4));
+    // No rail when not even one button fits.
+    expect(
+      LayoutTraits.compute(
+        windowSize: const Size(466, 678),
+        viewPadding: const EdgeInsets.only(right: 84, bottom: 20),
+        viewInsets: const EdgeInsets.only(bottom: 440),
+        displayFeatures: const [],
+        wasWideSplit: false,
+      ).hasDuoRail,
+      isFalse,
+    );
 
     // Unfolded horizontal Duo (2853x2007 = 951x669pt): wide split + vertical right rail!
     final duoUnfoldedH = LayoutTraits.compute(
@@ -582,8 +593,8 @@ void main() {
     expect(duoUnfoldedH.hasDuoRail, isTrue);
     expect(duoUnfoldedH.duoRailAxis, equals(DuoRailAxis.verticalRight));
     expect(duoUnfoldedH.duoRailMaxSlots, equals(5));
-    // Unfolded, the status cluster is shorter, so the rail starts higher and still holds
-    // five buttons above a 330pt keyboard.
+    // Unfolded, the status cluster is shorter, so the rail starts higher. Five buttons would
+    // fit above a 330pt keyboard, but Last is left out while the keyboard is open.
     final duoUnfoldedKb = LayoutTraits.compute(
       windowSize: const Size(951, 669),
       viewPadding: const EdgeInsets.only(right: 84, bottom: 20),
@@ -592,7 +603,7 @@ void main() {
       wasWideSplit: false,
     );
     expect(duoUnfoldedKb.duoRailRect!.top, equals(147.0));
-    expect(duoUnfoldedKb.duoRailMaxSlots, equals(5));
+    expect(duoUnfoldedKb.duoRailMaxSlots, equals(4));
 
     // Unfolded vertical Duo (2007x2853 = 669x951pt): wide split EVEN when opened straight into vertical,
     // plus horizontal top-left rail beside top-right clock/Island!
