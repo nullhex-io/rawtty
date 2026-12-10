@@ -2226,6 +2226,28 @@ duplicate Telegram loop completely stopped.
     expect(sent.expand((b) => b).toList(), [...utf8.encode('on '), 0x7f, 0x7f, ...utf8.encode('f')]);
   });
 
+  test('FlutterTextInputAdapter keeps the buffer while iOS dictation streams a long sentence', () {
+    final sent = <List<int>>[];
+    final adapter = FlutterTextInputAdapter(isIOS: true);
+    adapter.attach(
+      onBytes: sent.add,
+      onStateChanged: () {},
+      isBracketedPaste: () => false,
+      isAppCursorKeys: () => false,
+    );
+    adapter.setAutocorrect(true);
+    // As traced on an iPhone: the sentence grows in one buffer, with no composing range.
+    const phrase = 'now I do need you for about two minutes, and the keyboard';
+    adapter.updateEditingValue(_acv('Now', ios: true));
+    adapter.updateEditingValue(_acv(phrase, ios: true));
+    // A reset here would end dictation, and the next update would send the sentence again.
+    adapter.updateEditingValue(_acv('$phrase stays', ios: true));
+    expect(
+      utf8.decode(sent.expand((b) => b).toList()),
+      'Now\x7f\x7f\x7f$phrase stays',
+    );
+  });
+
   test('FlutterTextInputAdapter shows iOS the finished word again after Backspace over its space', () {
     final sent = <List<int>>[];
     final adapter = FlutterTextInputAdapter(isIOS: true);

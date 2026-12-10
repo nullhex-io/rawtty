@@ -99,6 +99,8 @@ class FlutterTextInputAdapter
 
   bool _ctrlActive = false;
   bool _autocorrect = false;
+  static const int _maxWordLen = 48;
+  static const int _maxPhraseLen = 2000;
   // Autocorrect mode: the words typed and committed since the last key that was not text,
   // so a Backspace over them can show the keyboard the word it is going back into.
   String _typedTail = '';
@@ -824,12 +826,15 @@ class FlutterTextInputAdapter
 
     // Commit & clear word buffer on word boundary (space, newline, tab) or overly long buffer.
     // A trailing newline always submits and resets even if an IME kept composing flags set.
+    // A buffer with spaces inside is a phrase the keyboard is still writing: iOS dictation
+    // streams the whole sentence this way, and resetting the buffer under it ends dictation.
+    final maxBuffered = cleaned.contains(' ') ? _maxPhraseLen : _maxWordLen;
     if (cleaned.endsWith('\n') ||
         (!isComposing &&
             (cleaned.isEmpty ||
                 cleaned.endsWith(' ') ||
                 cleaned.endsWith('\t') ||
-                cleaned.length >= 48))) {
+                cleaned.length >= maxBuffered))) {
       // A finished word joins the tail; a deleted word leaves it; anything else ends it.
       if (cleaned.isEmpty) {
         _resetSentinel(refreshGeometry: true, keepTail: true);
