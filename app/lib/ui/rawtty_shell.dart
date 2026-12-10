@@ -23,7 +23,7 @@ import 'settings_sheet.dart';
 /// - Hoists [SessionPane] under a stable [GlobalKey] across folded <-> unfolded transitions so
 ///   active session, scrollback, IME focus, and composer drafts survive fold/unfold intact.
 /// - Renders the non-focusable [DuoQuickRail] strictly inside the unused right-edge column
-///   below Wi-Fi/battery (`top >= 236pt`) and above `viewInsets.bottom` on folded iPhone Duo.
+///   below Wi-Fi/battery (`top >= 200pt`) and above `viewInsets.bottom` on folded iPhone Duo.
 class RawttyShell extends StatefulWidget {
   const RawttyShell({
     super.key,
@@ -500,7 +500,8 @@ class _DuoQuickRail extends StatelessWidget {
           compactHorizontal: isHorizontal,
           onTap: hasNextTarget ? onJumpNext : null,
         ),
-      if (maxSlots >= 3)
+      // The vertical rail gives up Last first: above an open keyboard there is room for four.
+      if (isHorizontal ? maxSlots >= 3 : maxSlots >= 5)
         _DuoRailButton(
           theme: theme,
           icon: Icons.swap_horiz,
@@ -509,7 +510,7 @@ class _DuoQuickRail extends StatelessWidget {
           compactHorizontal: isHorizontal,
           onTap: hasPreviousTarget ? onJumpPrevious : null,
         ),
-      if (maxSlots >= 4)
+      if (isHorizontal ? maxSlots >= 4 : maxSlots >= 3)
         _DuoRailButton(
           theme: theme,
           icon: Icons.speed,
@@ -521,7 +522,7 @@ class _DuoQuickRail extends StatelessWidget {
           compactHorizontal: isHorizontal,
           onTap: (isConnected || peakUsagePercent != null) ? onOpenUsage : null,
         ),
-      if (maxSlots >= 5)
+      if (isHorizontal ? maxSlots >= 5 : maxSlots >= 4)
         _DuoRailButton(
           theme: theme,
           icon: Icons.add_box_outlined,
@@ -550,14 +551,21 @@ class _DuoQuickRail extends StatelessWidget {
                   ],
                 ),
               )
-            : Column(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  for (final w in items) ...[
-                    w,
-                    const SizedBox(height: 6),
+            // Bottom-anchored; above an open keyboard the buttons share what height there is.
+            : LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    for (final w in items) ...[
+                      SizedBox(
+                        height: (constraints.maxHeight / items.length - 6.0)
+                            .clamp(0.0, 44.0),
+                        child: w,
+                      ),
+                      const SizedBox(height: 6),
+                    ],
                   ],
-                ],
+                ),
               ),
       ),
     );
@@ -613,7 +621,8 @@ class _DuoRailButton extends StatelessWidget {
           onTap: enabled ? onTap : null,
           child: Container(
             width: compactHorizontal ? 68 : 64,
-            height: compactHorizontal ? 46 : 44,
+            // The vertical rail sets the height (44pt, less above an open keyboard).
+            height: compactHorizontal ? 46 : null,
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(11),
@@ -622,22 +631,25 @@ class _DuoRailButton extends StatelessWidget {
             child: Stack(
               alignment: Alignment.center,
               children: [
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(icon, size: 17, color: iconColor),
-                    const SizedBox(height: 1),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: FontWeight.w700,
-                        color: labelColor,
+                // Scales down when the rail gives the button less than its full height.
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 17, color: iconColor),
+                      const SizedBox(height: 1),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w700,
+                          color: labelColor,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 if (badgeCount > 0)
                   Positioned(

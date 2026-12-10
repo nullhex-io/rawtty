@@ -16,7 +16,7 @@ enum DuoRailAxis { verticalRight, verticalLeft, horizontalTop }
 ///   while folded cover screens (`~390-440pt`) stay compact.
 /// - Unfolded resizable sidebar snaps clear of physical hinge `displayFeatures`.
 /// - iPhone Duo Quick Rail populates the otherwise-empty system status strip cleanly:
-///   - Folded cover & unfolded horizontal: vertical rail strictly below Wi-Fi/battery (`top >= 236pt`)
+///   - Folded cover & unfolded horizontal: vertical rail strictly below Wi-Fi/battery (`top >= 200pt` folded, `147pt` unfolded)
 ///     and above `viewInsets.bottom`.
 ///   - Unfolded vertical: horizontal rail strictly in the empty top-left strip (`x = 10..width-224pt`)
 ///     beside the top-right clock/Wi-Fi/Dynamic Island cluster.
@@ -69,14 +69,13 @@ class LayoutTraits {
       if (w >= 72.0) return 1;
       return 0;
     }
-    final h = rect.height;
-    if (h >= 250.0) return 5;
-    if (h >= 200.0) return 4;
-    if (h >= 150.0) return 3;
-    if (h >= 100.0) return 2;
-    if (h >= 52.0) return 1;
-    return 0;
+    // A button is 44pt with a 6pt gap and shrinks to 30pt before one is dropped. Above the
+    // open keyboard of the folded Duo there are 166pt: four buttons, without Last.
+    return (rect.height / duoRailMinPitch).floor().clamp(0, 5);
   }
+
+  /// Least height of one vertical rail button plus its gap.
+  static const double duoRailMinPitch = 36.0;
 
   /// Clamps a persisted or dragged sidebar width so it stays usable and never sits on a hinge.
   double clampSidebarWidth(double desired) {
@@ -128,7 +127,11 @@ class LayoutTraits {
 
     Rect? duoRailRect;
     DuoRailAxis? duoRailAxis;
-    const statusClusterClearance = 236.0;
+    // Measured on the device: the clock, Focus and battery cluster ends at 157pt on the folded
+    // cover and at 104pt unfolded, and the system draws a dark backdrop 10pt past it. While
+    // the microphone records, a pill above pushes the cluster 25pt further down; the app is
+    // not told, so that room is always kept.
+    final statusClusterClearance = isWideSplit ? 147.0 : 200.0;
     const topRightClusterClearance = 224.0;
 
     if (viewPadding.right >= 60.0 &&

@@ -545,7 +545,8 @@ void main() {
     expect(unfolded.isWideSplit, isTrue);
     expect(unfolded.clampSidebarWidth(305), lessThanOrEqualTo(288.0));
 
-    // iPhone Duo cover screen: right padding 68pt, top 0pt -> rail starts at y=236pt and shrinks with keyboard.
+    // iPhone Duo cover screen: right padding 68pt, top 0pt -> rail starts at y=200pt, below the
+    // status cluster and its recording pill, and keeps four buttons above the keyboard.
     final duoClosedKb = LayoutTraits.compute(
       windowSize: const Size(466, 678),
       viewPadding: const EdgeInsets.only(right: 68, bottom: 20),
@@ -555,17 +556,19 @@ void main() {
     );
     expect(duoClosedKb.hasDuoRail, isTrue);
     expect(duoClosedKb.duoRailAxis, equals(DuoRailAxis.verticalRight));
-    expect(duoClosedKb.duoRailRect!.top, equals(236.0));
+    expect(duoClosedKb.duoRailRect!.top, equals(200.0));
     expect(duoClosedKb.duoRailMaxSlots, equals(5));
 
+    // Keyboard open on the cover screen (304pt, measured on the device).
     final duoOpenKb = LayoutTraits.compute(
-      windowSize: const Size(430, 560),
-      viewPadding: const EdgeInsets.only(right: 68, bottom: 20),
-      viewInsets: const EdgeInsets.only(bottom: 300),
+      windowSize: const Size(466, 678),
+      viewPadding: const EdgeInsets.only(right: 84, bottom: 20),
+      viewInsets: const EdgeInsets.only(bottom: 304),
       displayFeatures: const [],
       wasWideSplit: false,
     );
-    expect(duoOpenKb.hasDuoRail, isFalse);
+    expect(duoOpenKb.duoRailRect!.height, equals(166.0));
+    expect(duoOpenKb.duoRailMaxSlots, equals(4));
 
     // Unfolded horizontal Duo (2853x2007 = 951x669pt): wide split + vertical right rail!
     final duoUnfoldedH = LayoutTraits.compute(
@@ -579,6 +582,17 @@ void main() {
     expect(duoUnfoldedH.hasDuoRail, isTrue);
     expect(duoUnfoldedH.duoRailAxis, equals(DuoRailAxis.verticalRight));
     expect(duoUnfoldedH.duoRailMaxSlots, equals(5));
+    // Unfolded, the status cluster is shorter, so the rail starts higher and still holds
+    // five buttons above a 330pt keyboard.
+    final duoUnfoldedKb = LayoutTraits.compute(
+      windowSize: const Size(951, 669),
+      viewPadding: const EdgeInsets.only(right: 84, bottom: 20),
+      viewInsets: const EdgeInsets.only(bottom: 330),
+      displayFeatures: const [],
+      wasWideSplit: false,
+    );
+    expect(duoUnfoldedKb.duoRailRect!.top, equals(147.0));
+    expect(duoUnfoldedKb.duoRailMaxSlots, equals(5));
 
     // Unfolded vertical Duo (2007x2853 = 669x951pt): wide split EVEN when opened straight into vertical,
     // plus horizontal top-left rail beside top-right clock/Island!
@@ -1359,6 +1373,33 @@ duplicate Telegram loop completely stopped.
       expect(find.text('Hold ^C'), findsNothing);
       expect(find.text('A-'), findsNothing);
       expect(find.text('A+'), findsNothing);
+
+      // Keyboard open on the cover screen (304pt): the rail moves up, gives up Last and keeps
+      // the other four buttons above the keyboard, below the status cluster.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(466, 678),
+              viewPadding: EdgeInsets.only(right: 84, bottom: 20),
+              viewInsets: EdgeInsets.only(bottom: 304),
+            ),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Last'), findsNothing);
+      for (final label in ['Tabs', 'Next !', '83%', 'New +']) {
+        final box = tester.getRect(find.text(label).last);
+        expect(box.top, greaterThanOrEqualTo(200.0), reason: label);
+        expect(box.bottom, lessThanOrEqualTo(678.0 - 304.0), reason: label);
+      }
 
       controller.dispose();
       push.dispose();
