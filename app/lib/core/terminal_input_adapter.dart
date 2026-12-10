@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -107,6 +108,10 @@ class FlutterTextInputAdapter
   int _wordStart = _sentinelHalf;
   int _lastSelectionOffset = _sentinelHalf;
   bool _floatingCursorActive = false;
+
+  /// Runs when iOS emptied a buffered word and did not put it back within [_swapHold].
+  Timer? _heldClear;
+  static const Duration _swapHold = Duration(milliseconds: 50);
   Offset? _floatingCursorLastOffset;
   double _floatingCursorAccumX = 0.0;
   double _floatingCursorAccumY = 0.0;
@@ -217,6 +222,8 @@ class FlutterTextInputAdapter
 
   @override
   void resetInputState() {
+    _heldClear?.cancel();
+    _heldClear = null;
     _floatingCursorActive = false;
     _resetSentinel();
   }
@@ -248,6 +255,7 @@ class FlutterTextInputAdapter
   }
 
   void _flushComposingIfAny() {
+    _settleHeldClear();
     final v = _currentValue;
     if (v.composing.isValid && !v.composing.isCollapsed) {
       if (_autocorrect) {
@@ -264,6 +272,7 @@ class FlutterTextInputAdapter
 
   @override
   void toggleStickyCtrl() {
+    _settleHeldClear();
     _typedTail = '';
     if (_autocorrect && _committedWord.isNotEmpty) {
       _resetSentinel();
@@ -275,6 +284,7 @@ class FlutterTextInputAdapter
   @override
   void sendRawBytes(List<int> bytes) {
     if (bytes.isEmpty) return;
+    _settleHeldClear();
     _onBytes?.call(bytes);
   }
 
@@ -428,6 +438,7 @@ class FlutterTextInputAdapter
     // Any other key press changes the line in a way the remembered words do not follow.
     if (key != LogicalKeyboardKey.backspace) _typedTail = '';
     if (key == LogicalKeyboardKey.backspace) {
+      _settleHeldClear();
       if (!_shortenBufferedWord()) sendSpecialKey(TerminalSpecialKey.backspace);
       return true;
     }
@@ -514,6 +525,8 @@ class FlutterTextInputAdapter
 
   @override
   void detach() {
+    _heldClear?.cancel();
+    _heldClear = null;
     _typedTail = '';
     _floatingCursorActive = false;
     _lastSelectionOffset = _sentinelHalf;
@@ -645,6 +658,9 @@ class FlutterTextInputAdapter
       _currentValue = value;
       return;
     }
+    // The keyboard spoke again: what it holds now is diffed against the word as it was.
+    _heldClear?.cancel();
+    _heldClear = null;
     final resetRan = _handleEditingValue(value);
     if (!resetRan) _syncEditableGeometry();
   }
@@ -816,6 +832,17 @@ class FlutterTextInputAdapter
       return true;
     }
 
+    final holdsBase = text == _baseValue.text &&
+        value.selection.baseOffset == _sentinelHalf &&
+        value.selection.extentOffset == _sentinelHalf;
+    if (_isIOS && holdsBase && !isComposing && _committedWord.runes.length > 1) {
+      // iOS dictation takes the phrase out and puts its final form back a millisecond later.
+      // Wait for that before deleting it from the terminal, so an unchanged phrase sends
+      // nothing and a revised one only its difference. One character is deleted at once.
+      _heldClear = Timer(_swapHold, _settleHeldClear);
+      return false;
+    }
+
     _emitWordDiff(_committedWord, cleaned);
     _committedWord = cleaned;
     if (value.selection.isValid) {
@@ -840,9 +867,6 @@ class FlutterTextInputAdapter
         // A state sent in between arrives after the phrase is back and removes it from the
         // keyboard only, so the next Return or dictated word deleted the whole phrase from
         // the terminal.
-        final holdsBase = text == _baseValue.text &&
-            value.selection.baseOffset == _sentinelHalf &&
-            value.selection.extentOffset == _sentinelHalf;
         _resetSentinel(refreshGeometry: true, keepTail: true, push: !holdsBase);
       } else if (cleaned.endsWith(' ') && !cleaned.contains('\n')) {
         final tail = _typedTail + cleaned;
@@ -854,6 +878,16 @@ class FlutterTextInputAdapter
       return true;
     }
     return false;
+  }
+
+  /// Deletes a word whose removal was held back, before anything else is sent or reset.
+  void _settleHeldClear() {
+    final held = _heldClear;
+    if (held == null) return;
+    held.cancel();
+    _heldClear = null;
+    _emitWordDiff(_committedWord, '');
+    _resetSentinel(refreshGeometry: true, keepTail: true, push: false);
   }
 
   void _resetSentinel({
@@ -890,6 +924,7 @@ class FlutterTextInputAdapter
 
   @override
   void updateFloatingCursor(RawFloatingCursorPoint point) {
+    _settleHeldClear();
     switch (point.state) {
       case FloatingCursorDragState.Start:
         _floatingCursorActive = true;
@@ -938,6 +973,7 @@ class FlutterTextInputAdapter
 
   @override
   void connectionClosed() {
+    _settleHeldClear();
     _typedTail = '';
     _floatingCursorActive = false;
     _committedWord = '';

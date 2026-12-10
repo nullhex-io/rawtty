@@ -3449,15 +3449,26 @@ duplicate Telegram loop completely stopped.
       // A state sent now would reach iOS after the phrase is back and wipe it there.
       expect(calls.where((c) => c.method == 'TextInput.setEditingState'), isEmpty);
       adapter.updateEditingValue(_acv(phrase, ios: true));
+      // The unchanged phrase is not deleted and typed again in the terminal.
+      expect(utf8.decode(sent), equals(phrase));
       adapter.performAction(TextInputAction.newline);
       adapter.updateEditingValue(_acv('$phrase\n', ios: true));
+      expect(utf8.decode(sent), equals('$phrase\r'));
 
-      // What the terminal's line holds once each DEL has removed a character.
-      final line = <int>[];
-      for (final b in sent) {
-        b == 0x7f ? line.removeLast() : line.add(b);
-      }
-      expect(utf8.decode(line), equals('$phrase\r'));
+      // A word that stays deleted leaves the terminal after the 50 ms hold...
+      sent.clear();
+      adapter.updateEditingValue(_acv('hello', ios: true));
+      adapter.updateEditingValue(_acv('', ios: true));
+      expect(utf8.decode(sent), equals('hello'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(sent.sublist(5), equals(List.filled(5, 0x7f)));
+
+      // ...or at once, ahead of any other key.
+      sent.clear();
+      adapter.updateEditingValue(_acv('hello', ios: true));
+      adapter.updateEditingValue(_acv('', ios: true));
+      adapter.sendSpecialKey(TerminalSpecialKey.tab);
+      expect(sent.sublist(5), equals([...List.filled(5, 0x7f), 0x09]));
       adapter.detach();
     },
   );
