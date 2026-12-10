@@ -2226,6 +2226,31 @@ duplicate Telegram loop completely stopped.
     expect(sent.expand((b) => b).toList(), [...utf8.encode('on '), 0x7f, 0x7f, ...utf8.encode('f')]);
   });
 
+  test('FlutterTextInputAdapter shows iOS the finished word again after Backspace over its space', () {
+    final sent = <List<int>>[];
+    final adapter = FlutterTextInputAdapter(isIOS: true);
+    adapter.attach(
+      onBytes: sent.add,
+      onStateChanged: () {},
+      isBracketedPaste: () => false,
+      isAppCursorKeys: () => false,
+    );
+    adapter.setAutocorrect(true);
+    adapter.updateEditingValue(_acv('somethimf', ios: true));
+    adapter.updateEditingValue(_acv('somethimf ', ios: true));
+    // iOS sends Backspace as a text update: here it eats one pad space of the empty buffer.
+    adapter.updateEditingValue(
+      TextEditingValue(text: ' ' * 15, selection: const TextSelection.collapsed(offset: 15)),
+    );
+    // The keyboard was shown "somethimf" again, so the next updates edit that word.
+    adapter.updateEditingValue(_acv('somethi', ios: true));
+    adapter.updateEditingValue(_acv('something', ios: true));
+    expect(
+      sent.expand((b) => b).toList(),
+      [...utf8.encode('somethimf '), 0x7f, 0x7f, 0x7f, ...utf8.encode('ng')],
+    );
+  });
+
   test(
     'FlutterTextInputAdapter autocorrect mode echoes live chars and emits minimal backspace diff on iOS autocorrect',
     () {

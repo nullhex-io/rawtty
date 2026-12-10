@@ -370,8 +370,9 @@ class FlutterTextInputAdapter
   /// and leaves the word the cursor is now in, or at the end of, in the keyboard's buffer.
   /// Clearing the buffer instead made the keyboard take the letters typed next for a word of
   /// their own and correct them ("nothin" + "g" became "nothinto"). Returns false when the
-  /// buffer holds no such text, so the caller sends a plain Backspace.
-  bool _shortenBufferedWord() {
+  /// buffer holds no such text, so the caller sends a plain Backspace. [padEaten]: the Backspace
+  /// came as a text update that removed one pad space of the empty buffer (iOS sends it so).
+  bool _shortenBufferedWord({bool padEaten = false}) {
     final sel = _currentValue.selection;
     if (!_autocorrect || _ctrlActive || !sel.isValid || !sel.isCollapsed) return false;
     var word = _committedWord;
@@ -384,7 +385,7 @@ class FlutterTextInputAdapter
       }
     } else {
       // On an empty buffer: go back into the words typed before it.
-      if (tail.isEmpty || _currentValue != _baseValue) return false;
+      if (tail.isEmpty || (!padEaten && _currentValue != _baseValue)) return false;
       final cut = tail.length < 2 ? 0 : tail.lastIndexOf(' ', tail.length - 2) + 1;
       word = tail.substring(cut);
       tail = tail.substring(0, cut);
@@ -736,6 +737,14 @@ class FlutterTextInputAdapter
             value.selection.baseOffset >= _lastSelectionOffset;
         final deleted =
             text.isEmpty ? 1 : (_baseLen - text.length).clamp(1, _sentinelHalf);
+        // One Backspace over the space of a finished word: show the keyboard that word again,
+        // as for a Backspace key press.
+        if (deleted == 1 &&
+            text.isNotEmpty &&
+            !isForwardDelete &&
+            _shortenBufferedWord(padEaten: true)) {
+          return true;
+        }
         _emitDeleteKeys(deleted, forward: isForwardDelete);
       }
       _resetSentinel(refreshGeometry: true);
