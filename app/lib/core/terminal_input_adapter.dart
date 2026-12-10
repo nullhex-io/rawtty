@@ -835,7 +835,15 @@ class FlutterTextInputAdapter
                 (cleaned.length >= 48 && !cleaned.contains(' '))))) {
       // A finished word joins the tail; a deleted word leaves it; anything else ends it.
       if (cleaned.isEmpty) {
-        _resetSentinel(refreshGeometry: true, keepTail: true);
+        // The keyboard just reported the empty buffer, so it is not sent back. When dictation
+        // ends, iOS takes the phrase out and puts its final form back within a millisecond.
+        // A state sent in between arrives after the phrase is back and removes it from the
+        // keyboard only, so the next Return or dictated word deleted the whole phrase from
+        // the terminal.
+        final holdsBase = text == _baseValue.text &&
+            value.selection.baseOffset == _sentinelHalf &&
+            value.selection.extentOffset == _sentinelHalf;
+        _resetSentinel(refreshGeometry: true, keepTail: true, push: !holdsBase);
       } else if (cleaned.endsWith(' ') && !cleaned.contains('\n')) {
         final tail = _typedTail + cleaned;
         _resetSentinel(refreshGeometry: true);
@@ -848,14 +856,18 @@ class FlutterTextInputAdapter
     return false;
   }
 
-  void _resetSentinel({bool refreshGeometry = false, bool keepTail = false}) {
+  void _resetSentinel({
+    bool refreshGeometry = false,
+    bool keepTail = false,
+    bool push = true,
+  }) {
     if (!keepTail) _typedTail = '';
     _committedWord = '';
     _wordStart = _sentinelHalf;
     _currentValue = _baseValue;
     _lastSelectionOffset = _sentinelHalf;
     if (isAttached && !_floatingCursorActive) {
-      _connection!.setEditingState(_baseValue);
+      if (push) _connection!.setEditingState(_baseValue);
       _syncEditableGeometry(forceRefresh: refreshGeometry);
     }
   }

@@ -3404,6 +3404,54 @@ duplicate Telegram loop completely stopped.
   );
 
   testWidgets(
+    'FlutterTextInputAdapter keeps a dictated phrase when iOS swaps in its final form before Return',
+    (tester) async {
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.textInput,
+        (call) async {
+          calls.add(call);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.textInput, null),
+      );
+      final sent = <int>[];
+      final adapter = FlutterTextInputAdapter(isIOS: true);
+      adapter.attach(
+        onBytes: sent.addAll,
+        onStateChanged: () {},
+        isBracketedPaste: () => false,
+        isAppCursorKeys: () => false,
+      );
+      adapter.setAutocorrect(true);
+      adapter.showKeyboard();
+
+      // As traced on an iPhone when Return ends dictation: the phrase is taken out, put back
+      // 1 ms later, and the newline follows.
+      const phrase = "okay, so I am here just dictating. I don't know if that's";
+      adapter.updateEditingValue(_acv(phrase, ios: true));
+      calls.clear();
+      adapter.updateEditingValue(_acv('', ios: true));
+      // A state sent now would reach iOS after the phrase is back and wipe it there.
+      expect(calls.where((c) => c.method == 'TextInput.setEditingState'), isEmpty);
+      adapter.updateEditingValue(_acv(phrase, ios: true));
+      adapter.performAction(TextInputAction.newline);
+      adapter.updateEditingValue(_acv('$phrase\n', ios: true));
+
+      // What the terminal's line holds once each DEL has removed a character.
+      final line = <int>[];
+      for (final b in sent) {
+        b == 0x7f ? line.removeLast() : line.add(b);
+      }
+      expect(utf8.decode(line), equals('$phrase\r'));
+      adapter.detach();
+    },
+  );
+
+  testWidgets(
     'FlutterTextInputAdapter publishes in-screen iOS selection rects, refreshes raw-mode rects, and safely toggles autocorrect',
     (tester) async {
       final calls = <MethodCall>[];
