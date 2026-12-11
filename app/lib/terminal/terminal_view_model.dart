@@ -467,9 +467,9 @@ class TerminalViewModel extends ChangeNotifier {
       r = endR + 1;
     }
 
-    // Links attached to other text. One whose cells already read as that same address is left
-    // to the match above and opens directly; any other goes first, so a label that looks like
-    // a different address cannot stand in for the real one.
+    // Links attached to other text. One whose cells all read as that same address is left to
+    // the match above and opens directly. Any other replaces the text matches it overlaps, so
+    // a label that looks like a different address cannot stand in for the real one.
     for (final entry in _rowLinks.entries) {
       if (entry.key >= rowCount) continue;
       for (final link in entry.value) {
@@ -477,11 +477,16 @@ class TerminalViewModel extends ChangeNotifier {
         if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) {
           continue;
         }
-        final shown = byRow[entry.key];
-        if (shown != null && shown.any((m) => m.containsCol(link.startCol) && m.url == link.uri)) {
+        final shown = byRow.putIfAbsent(entry.key, () => <TerminalUrlMatch>[]);
+        if (shown.any(
+          (m) => m.url == link.uri && m.startCol <= link.startCol && m.endCol >= link.endCol,
+        )) {
           continue;
         }
-        byRow.putIfAbsent(entry.key, () => <TerminalUrlMatch>[]).insert(
+        shown.removeWhere(
+          (m) => !m.showAddress && m.startCol <= link.endCol && m.endCol >= link.startCol,
+        );
+        shown.insert(
           0,
           TerminalUrlMatch(
             row: entry.key,

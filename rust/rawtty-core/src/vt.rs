@@ -495,9 +495,8 @@ impl VtEngine {
     }
 
     /// The OSC 8 hyperlink URI of the viewport cell at (`col`, `row`), if it has one.
+    /// Addresses longer than the buffer are dropped; real links are far shorter.
     fn hyperlink_uri_at(&self, col: u16, row: u16) -> Option<String> {
-        // Longer addresses are not worth carrying to the screen; real links are far shorter.
-        const MAX_URI_BYTES: usize = 4096;
         let point = GhosttyPoint {
             tag: GHOSTTY_POINT_TAG_VIEWPORT,
             value: GhosttyPointValue {
@@ -505,17 +504,12 @@ impl VtEngine {
             },
         };
         let mut grid_ref = GhosttyGridRef { node: ptr::null_mut(), x: 0, y: 0 };
-        let mut len: usize = 0;
+        let mut buf = [0u8; 4096];
+        let mut written: usize = 0;
         unsafe {
             if ghostty_terminal_grid_ref(self.terminal, point, &mut grid_ref) != GHOSTTY_SUCCESS {
                 return None;
             }
-            let rc = ghostty_grid_ref_hyperlink_uri(&grid_ref, ptr::null_mut(), 0, &mut len);
-            if rc != GHOSTTY_OUT_OF_SPACE || len == 0 || len > MAX_URI_BYTES {
-                return None;
-            }
-            let mut buf = vec![0u8; len];
-            let mut written: usize = 0;
             if ghostty_grid_ref_hyperlink_uri(&grid_ref, buf.as_mut_ptr(), buf.len(), &mut written)
                 != GHOSTTY_SUCCESS
                 || written == 0
@@ -523,9 +517,8 @@ impl VtEngine {
             {
                 return None;
             }
-            buf.truncate(written);
-            String::from_utf8(buf).ok()
         }
+        std::str::from_utf8(&buf[..written]).ok().map(str::to_owned)
     }
 
     pub fn is_alt_screen(&self) -> bool {

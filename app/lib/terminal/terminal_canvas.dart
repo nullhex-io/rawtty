@@ -846,7 +846,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               _setSelection(null);
               return;
             }
-            if (widget.onOpenUrl != null) {
+            if (widget.onOpenUrl != null || widget.onOpenLabelLink != null) {
               final cell = _cellFromLocal(
                 details.localPosition,
                 metrics,
