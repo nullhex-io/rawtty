@@ -591,9 +591,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     'off' =>
                                       'Raw keystrokes everywhere (no autocorrect or predictive bar).',
                                     'all' =>
-                                      'Autocorrect & suggestions active in both Chat View and Raw VT.',
+                                      'Autocorrect active in both Chat View and Raw VT.',
                                     _ =>
-                                      'Autocorrect & suggestions in Chat View; raw keys in Raw VT.',
+                                      'Autocorrect in Chat View; raw keys in Raw VT.',
                                   },
                                   style: TextStyle(
                                     fontSize: 11,

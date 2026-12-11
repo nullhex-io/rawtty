@@ -583,7 +583,7 @@ class TerminalCanvasWidget extends StatefulWidget {
   final void Function(int deltaLines) onScrollLines;
   final void Function(String url)? onOpenUrl;
 
-  /// The cursor cell's rect in global logical pixels, or null while it is off screen.
+  /// The cursor cell's rect in global logical pixels, or null while it is hidden or off screen.
   final ValueChanged<Rect?>? onCursorRect;
 
   @override
@@ -636,7 +636,10 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
     );
     final cur = vm.cursor;
     final top = (cur.y - rowOffset) * metrics.cellHeight;
-    if (cur.y < rowOffset || top + metrics.cellHeight > box.size.height + 0.5) {
+    // A hidden cursor is parked wherever the program left it, not where the user types.
+    if (!cur.visible ||
+        cur.y < rowOffset ||
+        top + metrics.cellHeight > box.size.height + 0.5) {
       report(null);
       return;
     }

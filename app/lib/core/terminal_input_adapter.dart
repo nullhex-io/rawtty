@@ -202,8 +202,10 @@ class FlutterTextInputAdapter
 
   // iOS draws its autocorrect highlight (and anchors dictation) at the reported rects, offset by
   // this translation. Moving the virtual caret onto the terminal cursor puts the highlight on the
-  // word being typed instead of a fixed spot near the top left. The rects themselves stay put,
-  // so floating-cursor drags, which work in the view's own coordinates, are unchanged.
+  // word being typed instead of a fixed spot near the top left. With no known cursor (hidden or
+  // off screen) the shift is zero, the old fixed spot. The rects themselves stay put, and the
+  // engine reports floating-cursor drags as deltas in the view's own coordinates; whether UIKit
+  // also clamps a drag against the screen edges from the new position was not measured.
   Offset _cursorShift = Offset.zero;
 
   Matrix4 _editableTransform() =>
@@ -232,14 +234,9 @@ class FlutterTextInputAdapter
   @override
   void setAutocorrect(bool enabled, {bool suggestions = true}) {
     if (_autocorrect == enabled) {
-      if (_suggestions == suggestions) return;
+      // Read at the next attach: the switch lives in Settings, which closes this keyboard first,
+      // and Android cannot change an attached field's type.
       _suggestions = suggestions;
-      // iOS has no separate suggestions flag, and raw mode never shows suggestions.
-      if (enabled && !_isIOS && isAttached) {
-        _flushComposingIfAny();
-        _connection!.updateConfig(_buildConfig());
-        _resetSentinel(refreshGeometry: true);
-      }
       return;
     }
     _suggestions = suggestions;

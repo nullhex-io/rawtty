@@ -313,6 +313,7 @@ class AppPreferences {
       'show_duo_rail',
       'haptics_enabled',
       'keyboard_autocorrect',
+      'keyboard_suggestions',
       'live_activity_enabled',
       'live_activity_scope',
       'live_activity_show_details',
