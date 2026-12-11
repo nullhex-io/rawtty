@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../storage/app_state_store.dart';
@@ -536,6 +537,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     color: theme.textMuted,
                                   ),
                                 ),
+                                // iOS ties its suggestion bar to autocorrect, so the switch is Android only.
+                                if (defaultTargetPlatform == TargetPlatform.android &&
+                                    prefs.keyboardAutocorrect != 'off') ...[
+                                  Divider(height: 18, color: theme.borderColor),
+                                  _SwitchRow(
+                                    title: 'Keyboard Suggestion Bar',
+                                    subtitle:
+                                        'Word suggestions above the keyboard where autocorrect is on',
+                                    value: prefs.keyboardSuggestions,
+                                    theme: theme,
+                                    onChanged: (v) => widget.store.updatePrefs(
+                                      (p) => p.copyWith(keyboardSuggestions: v),
+                                    ),
+                                  ),
+                                ],
                                 Divider(height: 18, color: theme.borderColor),
                                 _SwitchRow(
                                   title: 'Bottom Terminal Keybar',
