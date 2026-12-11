@@ -558,6 +558,7 @@ class TerminalCanvasWidget extends StatefulWidget {
     required this.onGridSizeChanged,
     required this.onTap,
     required this.onScrollLines,
+    this.onCursorRect,
     this.onOpenUrl,
     this.fontFamily,
     this.lineHeight = 1.15,
@@ -581,6 +582,9 @@ class TerminalCanvasWidget extends StatefulWidget {
   final VoidCallback onTap;
   final void Function(int deltaLines) onScrollLines;
   final void Function(String url)? onOpenUrl;
+
+  /// The cursor cell's rect in global logical pixels, or null while it is off screen.
+  final ValueChanged<Rect?>? onCursorRect;
 
   @override
   State<TerminalCanvasWidget> createState() => _TerminalCanvasWidgetState();
@@ -614,7 +618,36 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
     widget.viewModel.addListener(_onViewModelChanged);
   }
 
+  TerminalCellMetrics? _layoutMetrics;
+  double _layoutHeight = 0;
+
+  void _reportCursorRect() {
+    final report = widget.onCursorRect;
+    final metrics = _layoutMetrics;
+    if (report == null || metrics == null || !mounted) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final vm = widget.viewModel;
+    final rowOffset = TerminalPainter.computeVisibleRowOffset(
+      viewModel: vm,
+      cellHeight: metrics.cellHeight,
+      viewportHeight: _layoutHeight,
+      anchorBottomOnOverflow: true,
+    );
+    final cur = vm.cursor;
+    final top = (cur.y - rowOffset) * metrics.cellHeight;
+    if (cur.y < rowOffset || top + metrics.cellHeight > box.size.height + 0.5) {
+      report(null);
+      return;
+    }
+    report(
+      box.localToGlobal(Offset(cur.x * metrics.cellWidth, top)) &
+          Size(metrics.cellWidth, metrics.cellHeight),
+    );
+  }
+
   void _onViewModelChanged() {
+    _reportCursorRect();
     final sel = _selection;
     if (sel == null || !mounted) return;
     final currentText = widget.viewModel.extractText(sel);
@@ -765,6 +798,13 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
         // The grid has more rows than fit while the keyboard opens, and for as long as another
         // device owns the terminal's size: show the bottom rows then.
         const anchorBottom = true;
+
+        if (widget.onCursorRect != null) {
+          _layoutMetrics = metrics;
+          _layoutHeight = constraints.maxHeight;
+          // After layout: the canvas moves when the keyboard opens or the pane resizes.
+          WidgetsBinding.instance.addPostFrameCallback((_) => _reportCursorRect());
+        }
 
         if (cols != _lastCols || rows != _lastRows) {
           _lastCols = cols;

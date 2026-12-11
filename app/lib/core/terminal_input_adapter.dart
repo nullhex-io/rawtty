@@ -24,6 +24,9 @@ abstract class TerminalInputAdapter {
   void showKeyboard();
   void hideKeyboard();
   void setAutocorrect(bool enabled, {bool suggestions = true});
+
+  /// Where the terminal cursor's cell is on screen (global logical pixels), or null if unknown.
+  void setCursorRect(Rect? globalRect);
   void resetInputState();
   void toggleStickyCtrl();
   void sendRawBytes(List<int> bytes);
@@ -164,7 +167,7 @@ class FlutterTextInputAdapter
     final topY = _geoCaretY + (_geoRefreshBit ? 0.01 : 0.0);
     conn.setEditableSizeAndTransform(
       const Size(_geoBoxW, _geoBoxH),
-      Matrix4.identity(),
+      _editableTransform(),
     );
     final text = _currentValue.text;
     final sel = _currentValue.selection;
@@ -195,6 +198,35 @@ class FlutterTextInputAdapter
     );
     conn.setCaretRect(caret);
     conn.setComposingRect(caret);
+  }
+
+  // iOS draws its autocorrect highlight (and anchors dictation) at the reported rects, offset by
+  // this translation. Moving the virtual caret onto the terminal cursor puts the highlight on the
+  // word being typed instead of a fixed spot near the top left. The rects themselves stay put,
+  // so floating-cursor drags, which work in the view's own coordinates, are unchanged.
+  Offset _cursorShift = Offset.zero;
+
+  Matrix4 _editableTransform() =>
+      Matrix4.translationValues(_cursorShift.dx, _cursorShift.dy, 0);
+
+  @override
+  void setCursorRect(Rect? globalRect) {
+    if (!_isIOS) return;
+    final shift = globalRect == null
+        ? Offset.zero
+        : Offset(
+            (globalRect.left - _geoCenterX).roundToDouble(),
+            (globalRect.center.dy - (_geoCaretY + _geoCharH / 2)).roundToDouble(),
+          );
+    if (shift == _cursorShift) return;
+    _cursorShift = shift;
+    final conn = _connection;
+    if (conn != null && conn.attached) {
+      conn.setEditableSizeAndTransform(
+        const Size(_geoBoxW, _geoBoxH),
+        _editableTransform(),
+      );
+    }
   }
 
   @override

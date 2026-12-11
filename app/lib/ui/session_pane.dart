@@ -658,6 +658,7 @@ class _SessionPaneState extends State<SessionPane> {
                                         cursorStyleOverride: prefs.cursorStyle,
                                         transparentDefaultBg: hasCustomBackdrop,
                                         hapticsEnabled: prefs.hapticsEnabled,
+                                        onCursorRect: _input.setCursorRect,
                                         onGridSizeChanged: (c, r) =>
                                             ctrl.updateViewportGrid(c, r),
                                         onTap: () {

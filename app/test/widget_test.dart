@@ -3972,6 +3972,31 @@ duplicate Telegram loop completely stopped.
   );
 
   testWidgets(
+    'iOS input view follows the terminal cursor so the autocorrect highlight sits on the word',
+    (tester) async {
+      final ios = FlutterTextInputAdapter(isIOS: true);
+      ios.attach(
+        onBytes: (_) {},
+        onStateChanged: () {},
+        isBracketedPaste: () => false,
+        isAppCursorKeys: () => false,
+      );
+      ios.setAutocorrect(true);
+      ios.showKeyboard();
+      tester.testTextInput.log.clear();
+      // Cursor cell at (100, 500), 7 x 13: the virtual caret (180, 160..180) moves onto it.
+      ios.setCursorRect(const Rect.fromLTWH(100, 500, 7, 13));
+      final call = tester.testTextInput.log.singleWhere(
+        (c) => c.method == 'TextInput.setEditableSizeAndTransform',
+      );
+      final m = ((call.arguments as Map)['transform'] as List).cast<double>();
+      expect(m[12], -80.0);
+      expect(m[13], 337.0);
+      ios.detach();
+    },
+  );
+
+  testWidgets(
     'Android keeps autocorrect and drops suggestions when the suggestion bar is off',
     (tester) async {
       final android = FlutterTextInputAdapter(isIOS: false);
