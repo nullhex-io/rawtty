@@ -460,6 +460,8 @@ fn collect_claude() -> Vec<UsageProvider> {
     let mut cmd = Command::new(bin);
     cmd.args([
         "--safe-mode",
+        "--setting-sources",
+        "user",
         "--no-session-persistence",
         "--tools",
         "",
@@ -468,6 +470,11 @@ fn collect_claude() -> Vec<UsageProvider> {
         "-p",
         "/usage",
     ]);
+    // Run from the home directory with user settings only, so a project's own settings in
+    // whatever directory this was started from are never loaded.
+    if let Some(home) = std::env::var_os("HOME").filter(|h| Path::new(h).is_dir()) {
+        cmd.current_dir(home);
+    }
     match run_command_with_timeout(cmd, Duration::from_secs(10)) {
         Some(raw) => parse_claude_usage_json(&raw),
         None => Vec::new(),
