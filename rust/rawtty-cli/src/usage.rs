@@ -4,7 +4,9 @@
 //! Collects display-only quota windows from whichever CLI tools exist on this host:
 //! - Antigravity (`agy usage --json`): Gemini Models + 3p Claude/GPT pools
 //! - Codex (`codex app-server --stdio` `account/rateLimits/read`): 5h / 7d / 30d windows
-//! - Claude & Muse (via `RAWTTY_USAGE_SCRIPT` or local `herdr_usage.py --json` if installed)
+//! - Claude (`claude -p /usage`, no model call): session, weekly and per-model weekly limits
+//! - Muse via the script named by `RAWTTY_USAGE_SCRIPT`; a local `herdr_usage.py --json`, if
+//!   installed, is the fallback when the Claude CLI gave nothing
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -372,6 +374,106 @@ pub fn parse_herdr_usage_json(raw: &str) -> Vec<UsageProvider> {
     out
 }
 
+/// Parses the JSON that `claude --output-format json -p /usage` prints. Its `result` text has
+/// one line per limit: `Current session: 12% used · resets 3pm (Europe/London)`,
+/// `Current week (all models): ...` and `Current week (<Model>): ...`. The session and
+/// all-models week become the "Claude" provider; each per-model week becomes its own
+/// "Claude <Model>" provider, so the app needs no layout of its own for them.
+/// Returns nothing unless the reply says no model was called.
+pub fn parse_claude_usage_json(raw: &str) -> Vec<UsageProvider> {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let zero = |key: &str| val.get(key).and_then(|v| v.as_f64()) == Some(0.0);
+    if !zero("num_turns") || !zero("total_cost_usd") {
+        return Vec::new();
+    }
+    let Some(text) = val.get("result").and_then(|v| v.as_str()) else {
+        return Vec::new();
+    };
+
+    let mut claude: Vec<UsageWindow> = Vec::new();
+    let mut models: Vec<UsageProvider> = Vec::new();
+    for line in text.lines() {
+        let Some((scope, tail)) = line
+            .trim()
+            .strip_prefix("Current ")
+            .and_then(|rest| rest.split_once(": "))
+        else {
+            continue;
+        };
+        let Some((pct, after)) = tail.split_once("% used") else {
+            continue;
+        };
+        let Some(pct) = pct.trim().parse::<f64>().ok().filter(|p| p.is_finite()) else {
+            continue;
+        };
+        // "Dec 14, 1am (Europe/London)" -> "Dec 14, 1am": the zone does not fit the app's row.
+        let reset_label = after
+            .trim()
+            .strip_prefix("· resets ")
+            .map(|r| match r.rfind(" (") {
+                Some(i) if r.ends_with(')') => r[..i].trim(),
+                _ => r.trim(),
+            })
+            .filter(|r| !r.is_empty())
+            .map(str::to_string);
+        let window = |label: &str| UsageWindow {
+            label: label.into(),
+            used_percent: pct.clamp(0.0, 1000.0).round() as u16,
+            reset_at: None,
+            reset_label: reset_label.clone(),
+        };
+        if scope == "session" {
+            claude.push(window("5h"));
+        } else if scope == "week (all models)" {
+            claude.push(window("7d"));
+        } else if let Some(model) = scope
+            .strip_prefix("week (")
+            .and_then(|m| m.strip_suffix(')'))
+            .filter(|m| !m.is_empty())
+        {
+            models.push(UsageProvider {
+                id: format!("claude_{}", model.to_ascii_lowercase().replace(' ', "_")),
+                name: format!("Claude {model}"),
+                windows: vec![window("7d")],
+            });
+        }
+    }
+
+    let mut out = Vec::new();
+    if !claude.is_empty() {
+        out.push(UsageProvider {
+            id: "claude".into(),
+            name: "Claude".into(),
+            windows: claude,
+        });
+    }
+    out.append(&mut models);
+    out
+}
+
+fn collect_claude() -> Vec<UsageProvider> {
+    let Some(bin) = resolve_bin("claude") else {
+        return Vec::new();
+    };
+    let mut cmd = Command::new(bin);
+    cmd.args([
+        "--safe-mode",
+        "--no-session-persistence",
+        "--tools",
+        "",
+        "--output-format",
+        "json",
+        "-p",
+        "/usage",
+    ]);
+    match run_command_with_timeout(cmd, Duration::from_secs(10)) {
+        Some(raw) => parse_claude_usage_json(&raw),
+        None => Vec::new(),
+    }
+}
+
 fn collect_agy() -> Vec<UsageProvider> {
     let Some(bin) = resolve_bin("agy") else {
         return Vec::new();
@@ -458,16 +560,22 @@ fn collect_codex() -> Option<UsageProvider> {
     res
 }
 
-fn collect_herdr_usage() -> Vec<UsageProvider> {
-    let script = std::env::var("RAWTTY_USAGE_SCRIPT")
+/// The script named by `RAWTTY_USAGE_SCRIPT`, if any.
+fn configured_usage_script() -> Option<PathBuf> {
+    std::env::var("RAWTTY_USAGE_SCRIPT")
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|h| PathBuf::from(h).join("dev/infra/cw/lib/herdr_usage.py"))
-        });
+}
+
+/// A local `herdr_usage.py`, if installed.
+fn default_usage_script() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h).join("dev/infra/cw/lib/herdr_usage.py"))
+}
+
+fn collect_script_usage(script: Option<PathBuf>) -> Vec<UsageProvider> {
     let Some(script) = script.filter(|p| p.is_file()) else {
         return Vec::new();
     };
@@ -486,15 +594,27 @@ fn collect_herdr_usage() -> Vec<UsageProvider> {
 pub fn collect_usage_snapshot() -> UsageSnapshot {
     let t_agy = thread::spawn(collect_agy);
     let t_codex = thread::spawn(collect_codex);
-    let t_herdr = thread::spawn(collect_herdr_usage);
+    let t_claude = thread::spawn(collect_claude);
+    // A script the user configured runs alongside the rest. The default script is slow (it runs
+    // its own collectors one after another), so it runs only when the CLI gave no Claude figure.
+    let t_script = configured_usage_script()
+        .map(|s| thread::spawn(move || collect_script_usage(Some(s))));
 
     let mut providers = Vec::new();
     if let Ok(mut agy) = t_agy.join() {
         providers.append(&mut agy);
     }
-    if let Ok(mut herdr) = t_herdr.join() {
-        providers.append(&mut herdr);
-    }
+    let mut claude = t_claude.join().unwrap_or_default();
+    let have_claude = claude.iter().any(|p| p.id == "claude");
+    providers.append(&mut claude);
+    let mut script = match t_script {
+        Some(t) => t.join().unwrap_or_default(),
+        None if !have_claude => collect_script_usage(default_usage_script()),
+        None => Vec::new(),
+    };
+    // The script's Claude figure (all-models week only) is the fallback, not a duplicate.
+    script.retain(|p| !(have_claude && p.id == "claude"));
+    providers.append(&mut script);
     if let Ok(Some(codex)) = t_codex.join() {
         providers.push(codex);
     }
@@ -656,5 +776,36 @@ mod tests {
         assert_eq!(herdr[0].id, "claude");
         assert_eq!(herdr[0].windows[0].label, "7d");
         assert_eq!(herdr[0].windows[0].used_percent, 82);
+    }
+
+    #[test]
+    fn parses_claude_usage_lines_into_claude_and_per_model_providers() {
+        let raw = json!({
+            "num_turns": 0,
+            "total_cost_usd": 0,
+            "result": "You are currently using your subscription\n\n\
+Current session: 12.4% used · resets 3pm (Europe/London)\n\
+Current week (all models): 15% used · resets Dec 14, 1am (Europe/London)\n\
+Current week (Fable): 27% used · resets Dec 14, 1am (Europe/London)\n\n\
+Last 24h · 753 requests · 11 sessions\n  76%  Start fresh when you switch tasks"
+        })
+        .to_string();
+        let got = parse_claude_usage_json(&raw);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].id, "claude");
+        let labels: Vec<_> = got[0].windows.iter().map(|w| (w.label.as_str(), w.used_percent)).collect();
+        assert_eq!(labels, [("5h", 12), ("7d", 15)]);
+        assert_eq!(got[0].windows[0].reset_label.as_deref(), Some("3pm"));
+        assert_eq!(got[0].windows[1].reset_label.as_deref(), Some("Dec 14, 1am"));
+        assert_eq!((got[1].id.as_str(), got[1].name.as_str()), ("claude_fable", "Claude Fable"));
+        assert_eq!(got[1].windows[0].used_percent, 27);
+
+        // A percentage that is not a number is skipped, not shown as 0%.
+        let nan = raw.replace("12.4% used", "NaN% used");
+        assert_eq!(parse_claude_usage_json(&nan)[0].windows[0].label, "7d");
+
+        // A reply that called a model is not a usage report.
+        let spent = raw.replace("\"num_turns\":0", "\"num_turns\":1");
+        assert!(parse_claude_usage_json(&spent).is_empty());
     }
 }
