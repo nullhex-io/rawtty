@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/deep_link_router.dart';
@@ -45,6 +44,7 @@ class RawttyShell extends StatefulWidget {
 
 class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final ValueNotifier<int> _foldKeyboard = ValueNotifier<int>(0);
   final GlobalKey _sessionPaneKey = GlobalKey(debugLabel: 'hoisted_session_pane');
 
   bool _wasWideSplit = false;
@@ -67,6 +67,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.deepLinkRouter.removeListener(_handleDeepLink);
     widget.pushService.removeListener(_onPushUpdated);
+    _foldKeyboard.dispose();
     super.dispose();
   }
 
@@ -166,11 +167,9 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
 
   Future<void> _openSettings() async {
     _scaffoldKey.currentState?.closeDrawer();
-    // Settings has nothing to type into: fold the soft keyboard (Chat field or Raw VT).
-    FocusManager.instance.primaryFocus?.unfocus();
-    unawaited(
-      SystemChannels.textInput.invokeMethod<void>('TextInput.hide').catchError((_) {}),
-    );
+    // Settings has nothing to type into: Raw VT closes its keyboard here; the Chat field
+    // closes its own when the new page takes focus.
+    _foldKeyboard.value++;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
@@ -242,6 +241,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
             onOpenRepairHost: () =>
                 _openManualHost(widget.controller.activeHost),
             onOpenSettings: _openSettings,
+            foldKeyboard: _foldKeyboard,
           ),
         );
 

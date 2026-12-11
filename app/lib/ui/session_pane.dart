@@ -29,6 +29,7 @@ class SessionPane extends StatefulWidget {
     required this.onShowSessions,
     required this.onOpenRepairHost,
     required this.onOpenSettings,
+    required this.foldKeyboard,
   });
 
   final AppStateStore store;
@@ -42,6 +43,9 @@ class SessionPane extends StatefulWidget {
   final VoidCallback onShowSessions;
   final VoidCallback onOpenRepairHost;
   final VoidCallback onOpenSettings;
+
+  /// Notifies when the Raw VT keyboard should close (Settings is opening).
+  final Listenable foldKeyboard;
 
   @override
   State<SessionPane> createState() => _SessionPaneState();
@@ -72,6 +76,7 @@ class _SessionPaneState extends State<SessionPane> {
       isAppCursorKeys: () =>
           widget.controller.terminalViewModel.appCursorKeys,
     );
+    widget.foldKeyboard.addListener(_foldKeyboard);
     _lastInputTerminalId = widget.controller.selectedTerminalId;
     _syncAutocorrect();
     widget.store.addListener(_syncAutocorrect);
@@ -91,6 +96,10 @@ class _SessionPaneState extends State<SessionPane> {
       prefs.keyboardAutocorrect == 'all',
       suggestions: prefs.keyboardSuggestions,
     );
+  }
+
+  void _foldKeyboard() {
+    if (_input.isAttached) _input.hideKeyboard();
   }
 
   void _onControllerChanged() {
@@ -121,6 +130,7 @@ class _SessionPaneState extends State<SessionPane> {
   void dispose() {
     widget.store.removeListener(_syncAutocorrect);
     widget.controller.removeListener(_onControllerChanged);
+    widget.foldKeyboard.removeListener(_foldKeyboard);
     _input.detach();
     _focusNode.dispose();
     super.dispose();
