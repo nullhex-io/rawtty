@@ -26,10 +26,20 @@ pub struct TerminalRun {
     pub is_wide: bool,
 }
 
+/// A hyperlink the program attached to cells `[start_col..=end_col]` of a row (OSC 8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowLink {
+    pub start_col: u16,
+    pub end_col: u16,
+    pub uri: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirtyRow {
     pub y: u16,
     pub runs: Vec<TerminalRun>,
+    /// None when the row has no hyperlinks.
+    pub links: Option<Vec<RowLink>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -484,6 +494,40 @@ impl VtEngine {
         rc == GHOSTTY_SUCCESS && cfg.value
     }
 
+    /// The OSC 8 hyperlink URI of the viewport cell at (`col`, `row`), if it has one.
+    fn hyperlink_uri_at(&self, col: u16, row: u16) -> Option<String> {
+        // Longer addresses are not worth carrying to the screen; real links are far shorter.
+        const MAX_URI_BYTES: usize = 4096;
+        let point = GhosttyPoint {
+            tag: GHOSTTY_POINT_TAG_VIEWPORT,
+            value: GhosttyPointValue {
+                coordinate: GhosttyPointCoordinate { x: col, y: u32::from(row) },
+            },
+        };
+        let mut grid_ref = GhosttyGridRef { node: ptr::null_mut(), x: 0, y: 0 };
+        let mut len: usize = 0;
+        unsafe {
+            if ghostty_terminal_grid_ref(self.terminal, point, &mut grid_ref) != GHOSTTY_SUCCESS {
+                return None;
+            }
+            let rc = ghostty_grid_ref_hyperlink_uri(&grid_ref, ptr::null_mut(), 0, &mut len);
+            if rc != GHOSTTY_OUT_OF_SPACE || len == 0 || len > MAX_URI_BYTES {
+                return None;
+            }
+            let mut buf = vec![0u8; len];
+            let mut written: usize = 0;
+            if ghostty_grid_ref_hyperlink_uri(&grid_ref, buf.as_mut_ptr(), buf.len(), &mut written)
+                != GHOSTTY_SUCCESS
+                || written == 0
+                || written > buf.len()
+            {
+                return None;
+            }
+            buf.truncate(written);
+            String::from_utf8(buf).ok()
+        }
+    }
+
     pub fn is_alt_screen(&self) -> bool {
         let mut screen: i32 = 0;
         let rc = unsafe {
@@ -686,6 +730,7 @@ impl VtEngine {
             }
 
             let mut runs: Vec<TerminalRun> = Vec::new();
+            let mut links: Vec<RowLink> = Vec::new();
             let mut col: u16 = 0;
 
             while unsafe { ghostty_render_state_row_cells_next(self.row_cells) } {
@@ -706,6 +751,29 @@ impl VtEngine {
                             GHOSTTY_CELL_DATA_WIDE,
                             (&mut wide as *mut i32).cast(),
                         );
+                        let mut has_link = false;
+                        let _ = ghostty_cell_get(
+                            raw_cell,
+                            GHOSTTY_CELL_DATA_HAS_HYPERLINK,
+                            (&mut has_link as *mut bool).cast(),
+                        );
+                        if has_link {
+                            if let Some(uri) = self.hyperlink_uri_at(cur_col, row_y) {
+                                match links.last_mut() {
+                                    Some(last)
+                                        if last.end_col.saturating_add(1) == cur_col
+                                            && last.uri == uri =>
+                                    {
+                                        last.end_col = cur_col;
+                                    }
+                                    _ => links.push(RowLink {
+                                        start_col: cur_col,
+                                        end_col: cur_col,
+                                        uri,
+                                    }),
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -834,7 +902,11 @@ impl VtEngine {
                 }
             }
 
-            dirty_rows.push(DirtyRow { y: row_y, runs });
+            dirty_rows.push(DirtyRow {
+                y: row_y,
+                runs,
+                links: if links.is_empty() { None } else { Some(links) },
+            });
         }
 
         unsafe {

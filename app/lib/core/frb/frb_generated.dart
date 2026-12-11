@@ -1452,11 +1452,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DirtyRow dco_decode_dirty_row(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return DirtyRow(
       y: dco_decode_u_16(arr[0]),
       runs: dco_decode_list_terminal_run(arr[1]),
+      links: dco_decode_opt_list_row_link(arr[2]),
     );
   }
 
@@ -1624,6 +1625,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RowLink> dco_decode_list_row_link(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_row_link).toList();
+  }
+
+  @protected
   List<TerminalRun> dco_decode_list_terminal_run(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_terminal_run).toList();
@@ -1667,6 +1674,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int? dco_decode_opt_box_autoadd_u_8(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_8(raw);
+  }
+
+  @protected
+  List<RowLink>? dco_decode_opt_list_row_link(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_row_link(raw);
   }
 
   @protected
@@ -1753,6 +1766,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       statusState: dco_decode_opt_String(arr[7]),
       statusKind: dco_decode_opt_String(arr[8]),
       statusMessage: dco_decode_opt_String(arr[9]),
+    );
+  }
+
+  @protected
+  RowLink dco_decode_row_link(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return RowLink(
+      startCol: dco_decode_u_16(arr[0]),
+      endCol: dco_decode_u_16(arr[1]),
+      uri: dco_decode_String(arr[2]),
     );
   }
 
@@ -1936,7 +1962,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_y = sse_decode_u_16(deserializer);
     var var_runs = sse_decode_list_terminal_run(deserializer);
-    return DirtyRow(y: var_y, runs: var_runs);
+    var var_links = sse_decode_opt_list_row_link(deserializer);
+    return DirtyRow(y: var_y, runs: var_runs, links: var_links);
   }
 
   @protected
@@ -2195,6 +2222,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<RowLink> sse_decode_list_row_link(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <RowLink>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_row_link(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<TerminalRun> sse_decode_list_terminal_run(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -2271,6 +2310,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_u_8(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  List<RowLink>? sse_decode_opt_list_row_link(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_row_link(deserializer));
     } else {
       return null;
     }
@@ -2375,6 +2425,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       statusKind: var_statusKind,
       statusMessage: var_statusMessage,
     );
+  }
+
+  @protected
+  RowLink sse_decode_row_link(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_startCol = sse_decode_u_16(deserializer);
+    var var_endCol = sse_decode_u_16(deserializer);
+    var var_uri = sse_decode_String(deserializer);
+    return RowLink(startCol: var_startCol, endCol: var_endCol, uri: var_uri);
   }
 
   @protected
@@ -2596,6 +2655,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_16(self.y, serializer);
     sse_encode_list_terminal_run(self.runs, serializer);
+    sse_encode_opt_list_row_link(self.links, serializer);
   }
 
   @protected
@@ -2795,6 +2855,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_row_link(List<RowLink> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_row_link(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_terminal_run(
     List<TerminalRun> self,
     SseSerializer serializer,
@@ -2873,6 +2942,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_list_row_link(
+    List<RowLink>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_row_link(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_probed_route_key(
     ProbedRouteKey self,
     SseSerializer serializer,
@@ -2945,6 +3027,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.statusState, serializer);
     sse_encode_opt_String(self.statusKind, serializer);
     sse_encode_opt_String(self.statusMessage, serializer);
+  }
+
+  @protected
+  void sse_encode_row_link(RowLink self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_16(self.startCol, serializer);
+    sse_encode_u_16(self.endCol, serializer);
+    sse_encode_String(self.uri, serializer);
   }
 
   @protected

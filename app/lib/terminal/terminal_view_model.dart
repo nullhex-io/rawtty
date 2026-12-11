@@ -49,12 +49,17 @@ class TerminalUrlMatch {
     required this.startCol,
     required this.endCol,
     required this.url,
+    this.showAddress = false,
   });
 
   final int row;
   final int startCol;
   final int endCol;
   final String url;
+
+  /// True for a link the program attached to other text (OSC 8): what is on screen is not the
+  /// address, so the address is shown before it opens.
+  final bool showAddress;
 
   bool containsCol(int col) => col >= startCol && col <= endCol;
 }
@@ -168,9 +173,13 @@ class TerminalViewModel extends ChangeNotifier {
   int _cachedUrlVersion = -1;
   Map<int, List<TerminalUrlMatch>> _cachedUrlsByRow = const {};
 
+  /// Hyperlinks the program attached to cells (OSC 8), by row.
+  final Map<int, List<RowLink>> _rowLinks = {};
+
   void reset() {
     final nextVer = paintVersion + 1;
     gridRows = List<List<TerminalRun>>.generate(rows, (_) => const []);
+    _rowLinks.clear();
     rowVersions = List<int>.filled(rows, nextVer);
     cursor = const CursorSnapshot(x: 0, y: 0, visible: true, style: 1);
     title = '';
@@ -224,6 +233,7 @@ class TerminalViewModel extends ChangeNotifier {
     final gridReplaced = resized || snap.fullRedraw || gridRows.length != rows;
     if (gridReplaced) {
       gridRows = List<List<TerminalRun>>.generate(rows, (_) => const []);
+      _rowLinks.clear();
       rowVersions = List<int>.filled(rows, paintVersion + 1);
     }
 
@@ -232,6 +242,12 @@ class TerminalViewModel extends ChangeNotifier {
     for (final dirtyRow in snap.dirtyRows) {
       if (dirtyRow.y >= 0 && dirtyRow.y < gridRows.length) {
         gridRows[dirtyRow.y] = dirtyRow.runs;
+        final links = dirtyRow.links;
+        if (links == null || links.isEmpty) {
+          _rowLinks.remove(dirtyRow.y);
+        } else {
+          _rowLinks[dirtyRow.y] = links;
+        }
         rowVersions[dirtyRow.y] = nextVer;
         anyRowChanged = true;
       }
@@ -449,6 +465,33 @@ class TerminalViewModel extends ChangeNotifier {
       }
 
       r = endR + 1;
+    }
+
+    // Links attached to other text. One whose cells already read as that same address is left
+    // to the match above and opens directly; any other goes first, so a label that looks like
+    // a different address cannot stand in for the real one.
+    for (final entry in _rowLinks.entries) {
+      if (entry.key >= rowCount) continue;
+      for (final link in entry.value) {
+        final uri = Uri.tryParse(link.uri);
+        if (uri == null || !(uri.isScheme('http') || uri.isScheme('https')) || uri.host.isEmpty) {
+          continue;
+        }
+        final shown = byRow[entry.key];
+        if (shown != null && shown.any((m) => m.containsCol(link.startCol) && m.url == link.uri)) {
+          continue;
+        }
+        byRow.putIfAbsent(entry.key, () => <TerminalUrlMatch>[]).insert(
+          0,
+          TerminalUrlMatch(
+            row: entry.key,
+            startCol: link.startCol,
+            endCol: link.endCol,
+            url: link.uri,
+            showAddress: true,
+          ),
+        );
+      }
     }
 
     _cachedUrlsByRow = byRow;

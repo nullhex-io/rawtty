@@ -115,6 +115,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RemoteTerminalInfo> dco_decode_list_remote_terminal_info(dynamic raw);
 
   @protected
+  List<RowLink> dco_decode_list_row_link(dynamic raw);
+
+  @protected
   List<TerminalRun> dco_decode_list_terminal_run(dynamic raw);
 
   @protected
@@ -138,6 +141,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int? dco_decode_opt_box_autoadd_u_8(dynamic raw);
 
   @protected
+  List<RowLink>? dco_decode_opt_list_row_link(dynamic raw);
+
+  @protected
   ProbedRouteKey dco_decode_probed_route_key(dynamic raw);
 
   @protected
@@ -154,6 +160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteTerminalInfo dco_decode_remote_terminal_info(dynamic raw);
+
+  @protected
+  RowLink dco_decode_row_link(dynamic raw);
 
   @protected
   TerminalEvent dco_decode_terminal_event(dynamic raw);
@@ -284,6 +293,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RowLink> sse_decode_list_row_link(SseDeserializer deserializer);
+
+  @protected
   List<TerminalRun> sse_decode_list_terminal_run(SseDeserializer deserializer);
 
   @protected
@@ -307,6 +319,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_8(SseDeserializer deserializer);
+
+  @protected
+  List<RowLink>? sse_decode_opt_list_row_link(SseDeserializer deserializer);
 
   @protected
   ProbedRouteKey sse_decode_probed_route_key(SseDeserializer deserializer);
@@ -333,6 +348,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemoteTerminalInfo sse_decode_remote_terminal_info(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RowLink sse_decode_row_link(SseDeserializer deserializer);
 
   @protected
   TerminalEvent sse_decode_terminal_event(SseDeserializer deserializer);
@@ -488,6 +506,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_row_link(List<RowLink> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_terminal_run(
     List<TerminalRun> self,
     SseSerializer serializer,
@@ -516,6 +537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_8(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_row_link(
+    List<RowLink>? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_probed_route_key(
@@ -552,6 +579,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     RemoteTerminalInfo self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_row_link(RowLink self, SseSerializer serializer);
 
   @protected
   void sse_encode_terminal_event(TerminalEvent self, SseSerializer serializer);

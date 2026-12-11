@@ -61,6 +61,36 @@ pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8: i32 = 9;
 
 // GhosttyCellData
 pub const GHOSTTY_CELL_DATA_WIDE: i32 = 3;
+pub const GHOSTTY_CELL_DATA_HAS_HYPERLINK: i32 = 7;
+pub const GHOSTTY_POINT_TAG_VIEWPORT: i32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyPointCoordinate {
+    pub x: u16,
+    pub y: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union GhosttyPointValue {
+    pub coordinate: GhosttyPointCoordinate,
+    pub _padding: [u64; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyPoint {
+    pub tag: i32,
+    pub value: GhosttyPointValue,
+}
+
+#[repr(C)]
+pub struct GhosttyGridRef {
+    pub node: *mut c_void,
+    pub x: u16,
+    pub y: u16,
+}
 
 // GhosttyCellWide
 pub const GHOSTTY_CELL_WIDE_NARROW: i32 = 0;
@@ -263,6 +293,17 @@ pub type GhosttyTerminalProgramStatusFn = extern "C" fn(
 );
 
 extern "C" {
+    pub fn ghostty_terminal_grid_ref(
+        terminal: GhosttyTerminal,
+        point: GhosttyPoint,
+        out_ref: *mut GhosttyGridRef,
+    ) -> GhosttyResult;
+    pub fn ghostty_grid_ref_hyperlink_uri(
+        grid_ref: *const GhosttyGridRef,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> GhosttyResult;
     pub fn ghostty_terminal_new(
         allocator: *const c_void,
         terminal: *mut GhosttyTerminal,

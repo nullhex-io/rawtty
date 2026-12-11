@@ -23,6 +23,24 @@ mod tests {
     }
 
     #[test]
+    fn vt_snapshot_carries_osc8_hyperlinks() {
+        let mut vt = VtEngine::new(40, 4).expect("VtEngine::new");
+        vt.write_bytes(b"go \x1b]8;;https://example.com/x\x1b\\docs\x1b]8;;\x1b\\ now\r\nplain");
+        let snap = vt.take_snapshot(true).unwrap().expect("snapshot");
+        let row0 = snap.dirty_rows.iter().find(|r| r.y == 0).expect("row 0");
+        assert_eq!(
+            row0.links,
+            Some(vec![crate::vt::RowLink {
+                start_col: 3,
+                end_col: 6,
+                uri: "https://example.com/x".to_string(),
+            }])
+        );
+        let row1 = snap.dirty_rows.iter().find(|r| r.y == 1).expect("row 1");
+        assert_eq!(row1.links, None);
+    }
+
+    #[test]
     fn vt_mode_2026_and_metadata_only_updates() {
         let mut vt = VtEngine::new(80, 24).expect("VtEngine::new");
         let _ = vt.take_snapshot(true).unwrap();

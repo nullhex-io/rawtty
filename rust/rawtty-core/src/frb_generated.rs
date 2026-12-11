@@ -1275,9 +1275,11 @@ impl SseDecode for crate::vt::DirtyRow {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_y = <u16>::sse_decode(deserializer);
         let mut var_runs = <Vec<crate::vt::TerminalRun>>::sse_decode(deserializer);
+        let mut var_links = <Option<Vec<crate::vt::RowLink>>>::sse_decode(deserializer);
         return crate::vt::DirtyRow {
             y: var_y,
             runs: var_runs,
+            links: var_links,
         };
     }
 }
@@ -1533,6 +1535,18 @@ impl SseDecode for Vec<crate::session::RemoteTerminalInfo> {
     }
 }
 
+impl SseDecode for Vec<crate::vt::RowLink> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::vt::RowLink>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::vt::TerminalRun> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1605,6 +1619,17 @@ impl SseDecode for Option<u8> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<u8>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<Vec<crate::vt::RowLink>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::vt::RowLink>>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -1709,6 +1734,20 @@ impl SseDecode for crate::session::RemoteTerminalInfo {
             status_state: var_statusState,
             status_kind: var_statusKind,
             status_message: var_statusMessage,
+        };
+    }
+}
+
+impl SseDecode for crate::vt::RowLink {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_startCol = <u16>::sse_decode(deserializer);
+        let mut var_endCol = <u16>::sse_decode(deserializer);
+        let mut var_uri = <String>::sse_decode(deserializer);
+        return crate::vt::RowLink {
+            start_col: var_startCol,
+            end_col: var_endCol,
+            uri: var_uri,
         };
     }
 }
@@ -1902,6 +1941,7 @@ impl flutter_rust_bridge::IntoDart for crate::vt::DirtyRow {
         [
             self.y.into_into_dart().into_dart(),
             self.runs.into_into_dart().into_dart(),
+            self.links.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2176,6 +2216,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::session::RemoteTerminalInfo>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::vt::RowLink {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.start_col.into_into_dart().into_dart(),
+            self.end_col.into_into_dart().into_dart(),
+            self.uri.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::vt::RowLink {}
+impl flutter_rust_bridge::IntoIntoDart<crate::vt::RowLink> for crate::vt::RowLink {
+    fn into_into_dart(self) -> crate::vt::RowLink {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::session::TerminalEvent {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2300,6 +2357,7 @@ impl SseEncode for crate::vt::DirtyRow {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <u16>::sse_encode(self.y, serializer);
         <Vec<crate::vt::TerminalRun>>::sse_encode(self.runs, serializer);
+        <Option<Vec<crate::vt::RowLink>>>::sse_encode(self.links, serializer);
     }
 }
 
@@ -2473,6 +2531,16 @@ impl SseEncode for Vec<crate::session::RemoteTerminalInfo> {
     }
 }
 
+impl SseEncode for Vec<crate::vt::RowLink> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::vt::RowLink>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::vt::TerminalRun> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2543,6 +2611,16 @@ impl SseEncode for Option<u8> {
     }
 }
 
+impl SseEncode for Option<Vec<crate::vt::RowLink>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::vt::RowLink>>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for crate::ssh::ProbedRouteKey {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2603,6 +2681,15 @@ impl SseEncode for crate::session::RemoteTerminalInfo {
         <Option<String>>::sse_encode(self.status_state, serializer);
         <Option<String>>::sse_encode(self.status_kind, serializer);
         <Option<String>>::sse_encode(self.status_message, serializer);
+    }
+}
+
+impl SseEncode for crate::vt::RowLink {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u16>::sse_encode(self.start_col, serializer);
+        <u16>::sse_encode(self.end_col, serializer);
+        <String>::sse_encode(self.uri, serializer);
     }
 }
 

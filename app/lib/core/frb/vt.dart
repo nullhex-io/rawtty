@@ -41,10 +41,13 @@ class DirtyRow {
   final int y;
   final List<TerminalRun> runs;
 
-  const DirtyRow({required this.y, required this.runs});
+  /// None when the row has no hyperlinks.
+  final List<RowLink>? links;
+
+  const DirtyRow({required this.y, required this.runs, this.links});
 
   @override
-  int get hashCode => y.hashCode ^ runs.hashCode;
+  int get hashCode => y.hashCode ^ runs.hashCode ^ links.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -52,7 +55,8 @@ class DirtyRow {
       other is DirtyRow &&
           runtimeType == other.runtimeType &&
           y == other.y &&
-          runs == other.runs;
+          runs == other.runs &&
+          links == other.links;
 }
 
 class ProgramStatusSnapshot {
@@ -81,6 +85,31 @@ class ProgramStatusSnapshot {
           kind == other.kind &&
           message == other.message &&
           title == other.title;
+}
+
+/// A hyperlink the program attached to cells `[start_col..=end_col]` of a row (OSC 8).
+class RowLink {
+  final int startCol;
+  final int endCol;
+  final String uri;
+
+  const RowLink({
+    required this.startCol,
+    required this.endCol,
+    required this.uri,
+  });
+
+  @override
+  int get hashCode => startCol.hashCode ^ endCol.hashCode ^ uri.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RowLink &&
+          runtimeType == other.runtimeType &&
+          startCol == other.startCol &&
+          endCol == other.endCol &&
+          uri == other.uri;
 }
 
 class TerminalRun {

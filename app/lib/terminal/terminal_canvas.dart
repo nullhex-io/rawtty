@@ -559,6 +559,7 @@ class TerminalCanvasWidget extends StatefulWidget {
     required this.onTap,
     required this.onScrollLines,
     this.onCursorRect,
+    this.onOpenLabelLink,
     this.onOpenUrl,
     this.fontFamily,
     this.lineHeight = 1.15,
@@ -582,6 +583,9 @@ class TerminalCanvasWidget extends StatefulWidget {
   final VoidCallback onTap;
   final void Function(int deltaLines) onScrollLines;
   final void Function(String url)? onOpenUrl;
+
+  /// A tap on a link whose visible text is not its address ([TerminalUrlMatch.showAddress]).
+  final void Function(String url)? onOpenLabelLink;
 
   /// The cursor cell's rect in global logical pixels, or null while it is hidden or off screen.
   final ValueChanged<Rect?>? onCursorRect;
@@ -850,11 +854,14 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                 anchorBottom,
               );
               final urlMatch = widget.viewModel.urlAt(cell.row, cell.col);
-              if (urlMatch != null) {
+              final open = urlMatch == null
+                  ? null
+                  : (urlMatch.showAddress ? widget.onOpenLabelLink : widget.onOpenUrl);
+              if (urlMatch != null && open != null) {
                 if (widget.hapticsEnabled) {
                   unawaited(HapticFeedback.selectionClick());
                 }
-                widget.onOpenUrl!(urlMatch.url);
+                open(urlMatch.url);
                 return;
               }
             }

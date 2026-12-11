@@ -3104,6 +3104,66 @@ duplicate Telegram loop completely stopped.
   );
 
   test(
+    'A link attached to a label is tappable and asks to show its address first',
+    () {
+      DirtyRow row(int y, String text, List<RowLink> links) => DirtyRow(
+            y: y,
+            runs: [
+              TerminalRun(
+                startCol: 0,
+                colSpan: text.length,
+                text: text,
+                fgArgb: 0xFFE6EAF0,
+                bgArgb: 0xFF0C0E12,
+                flags: 0,
+                isWide: false,
+              ),
+            ],
+            links: links,
+          );
+      final vm = TerminalViewModel();
+      vm.applySnapshot(
+        TerminalSnapshot(
+          cols: 40,
+          rows: 4,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            row(0, 'go docs now', const [
+              RowLink(startCol: 3, endCol: 6, uri: 'https://example.com/x'),
+            ]),
+            // The text is the address itself: opens directly, as before.
+            row(1, 'see https://nullhex.io/a', const [
+              RowLink(startCol: 4, endCol: 23, uri: 'https://nullhex.io/a'),
+            ]),
+            // A label that looks like another address: the real target wins and is shown.
+            row(2, 'https://good.example/', const [
+              RowLink(startCol: 0, endCol: 20, uri: 'https://evil.example/'),
+            ]),
+            // Not a web address: not a link on a phone.
+            row(3, 'README.md', const [
+              RowLink(startCol: 0, endCol: 8, uri: 'file:///home/x/README.md'),
+            ]),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+      expect(vm.urlAt(0, 4)?.url, equals('https://example.com/x'));
+      expect(vm.urlAt(0, 4)?.showAddress, isTrue);
+      expect(vm.urlAt(0, 1), isNull);
+      expect(vm.urlAt(1, 10)?.showAddress, isFalse);
+      expect(vm.urlAt(2, 5)?.url, equals('https://evil.example/'));
+      expect(vm.urlAt(2, 5)?.showAddress, isTrue);
+      expect(vm.urlAt(3, 2), isNull);
+    },
+  );
+
+  test(
     'A link an agent TUI wrapped onto an indented row opens whole from either row',
     () {
       DirtyRow row(int y, String text) => DirtyRow(
