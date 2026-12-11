@@ -1420,6 +1420,71 @@ duplicate Telegram loop completely stopped.
   );
 
   testWidgets(
+    'Usage sheet keeps four providers above an open keyboard on the Duo cover screen',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_usage_sheet_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      await tester.runAsync(store.load);
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      String provider(String name) =>
+          '{"id": "$name", "name": "$name", "windows": ['
+          '{"label": "5h", "used_percent": 40}, {"label": "7d", "used_percent": 60}]}';
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        usageSnapshot: HostUsageSnapshot.tryParse(
+          '{"schema_version": 1, "updated_at_ms": 1796770972418, "providers": ['
+          '${['Gemini', 'Claude', 'Codex', 'Muse'].map(provider).join(',')}]}',
+        ),
+      );
+
+      // Folded Duo cover (466x678pt, 84pt status strip on the right) with the 304pt keyboard open.
+      tester.view.physicalSize = const Size(466, 678);
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 304);
+      tester.view.viewPadding = const FakeViewPadding(right: 84, bottom: 20);
+      tester.view.padding = const FakeViewPadding(right: 84);
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => unawaited(showUsageDetailsSheet(context, store, controller)),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      const keyboardTop = 678.0 - 304.0;
+      expect(tester.getRect(find.text('AI Provider Usage')).top, greaterThanOrEqualTo(0));
+      // The sheet now reaches the top of the screen, so it must stay out of the status strip.
+      expect(tester.getRect(find.text('Refresh')).right, lessThanOrEqualTo(466.0 - 84.0));
+      expect(
+        tester.getRect(find.byType(SingleChildScrollView)).bottom,
+        lessThanOrEqualTo(keyboardTop),
+      );
+      // The last provider is reached by scrolling, still above the keyboard.
+      await tester.ensureVisible(find.text('Muse'));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('Muse')).bottom, lessThanOrEqualTo(keyboardTop));
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  testWidgets(
     'Session pinning persists per host, sorts pinned first into PINNED group, and toggles live from header',
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_pin_test_');

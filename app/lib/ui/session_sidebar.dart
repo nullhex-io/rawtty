@@ -650,6 +650,8 @@ Future<void> showUsageDetailsSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    // Above an open keyboard the sheet can reach the top: keep it clear of the status strips.
+    useSafeArea: true,
     backgroundColor: Colors.transparent,
     builder: (ctx) {
       return ListenableBuilder(
@@ -747,46 +749,49 @@ Future<void> showUsageDetailsSheet(
                     ),
                   )
                 else
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 360),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          for (final p in snap.providers) ...[
-                            Container(
-                              margin: const EdgeInsets.only(bottom: 10),
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: theme.scaffoldBg,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: theme.borderColor),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    p.name,
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: theme.textPrimary,
+                  // Flexible: above an open keyboard the list takes the height left and scrolls.
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 360),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final p in snap.providers) ...[
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: theme.scaffoldBg,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: theme.borderColor),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      p.name,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: theme.textPrimary,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  for (final w in p.windows) ...[
-                                    _UsageWindowRow(
-                                      window: w,
-                                      theme: theme,
-                                      resetMaxWidth: 110,
-                                    ),
-                                    const SizedBox(height: 4),
+                                    const SizedBox(height: 6),
+                                    for (final w in p.windows) ...[
+                                      _UsageWindowRow(
+                                        window: w,
+                                        theme: theme,
+                                        resetMaxWidth: 110,
+                                      ),
+                                      const SizedBox(height: 4),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
-                            ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
