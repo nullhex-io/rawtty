@@ -92,10 +92,7 @@ class _SessionPaneState extends State<SessionPane> {
       _input.hideKeyboard();
     }
     _lastViewMode = prefs.viewMode;
-    _input.setAutocorrect(
-      prefs.keyboardAutocorrect == 'all',
-      suggestions: prefs.keyboardSuggestions,
-    );
+    _input.setAutocorrect(prefs.keyboardAutocorrect == 'all');
   }
 
   void _foldKeyboard() {

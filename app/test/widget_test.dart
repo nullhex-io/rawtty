@@ -4022,30 +4022,6 @@ duplicate Telegram loop completely stopped.
       ios.detach();
     },
   );
-
-  testWidgets(
-    'Android keeps autocorrect and drops suggestions when the suggestion bar is off',
-    (tester) async {
-      final android = FlutterTextInputAdapter(isIOS: false);
-      android.attach(
-        onBytes: (_) {},
-        onStateChanged: () {},
-        isBracketedPaste: () => false,
-        isAppCursorKeys: () => false,
-      );
-      android.setAutocorrect(true, suggestions: false);
-      android.showKeyboard();
-      final args = tester.testTextInput.setClientArgs!;
-      expect(args['autocorrect'], isTrue);
-      expect(args['enableSuggestions'], isFalse);
-      android.detach();
-
-      final prefs = AppPreferences.fromJson(
-        const AppPreferences(keyboardSuggestions: false).toJson(),
-      );
-      expect(prefs.keyboardSuggestions, isFalse);
-    },
-  );
 }
 
 int _absSum(List<int> lines) => lines.fold(0, (a, b) => a + b.abs());

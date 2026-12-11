@@ -23,7 +23,7 @@ abstract class TerminalInputAdapter {
 
   void showKeyboard();
   void hideKeyboard();
-  void setAutocorrect(bool enabled, {bool suggestions = true});
+  void setAutocorrect(bool enabled);
 
   /// Where the terminal cursor's cell is on screen (global logical pixels), or null if unknown.
   void setCursorRect(Rect? globalRect);
@@ -103,7 +103,6 @@ class FlutterTextInputAdapter
 
   bool _ctrlActive = false;
   bool _autocorrect = false;
-  bool _suggestions = true;
   // Autocorrect mode: the words typed and committed since the last key that was not text,
   // so a Backspace over them can show the keyboard the word it is going back into.
   String _typedTail = '';
@@ -143,8 +142,7 @@ class FlutterTextInputAdapter
         inputType: TextInputType.text,
         obscureText: false,
         autocorrect: _autocorrect,
-        // Android only: iOS shows its suggestion bar whenever autocorrect is on.
-        enableSuggestions: _autocorrect && _suggestions,
+        enableSuggestions: _autocorrect,
         // Never allow Android keyboards to record terminal passwords or secrets into personal dictionaries.
         enableIMEPersonalizedLearning: false,
         smartDashesType: SmartDashesType.disabled,
@@ -232,14 +230,8 @@ class FlutterTextInputAdapter
   }
 
   @override
-  void setAutocorrect(bool enabled, {bool suggestions = true}) {
-    if (_autocorrect == enabled) {
-      // Read at the next attach: the switch lives in Settings, which closes this keyboard first,
-      // and Android cannot change an attached field's type.
-      _suggestions = suggestions;
-      return;
-    }
-    _suggestions = suggestions;
+  void setAutocorrect(bool enabled) {
+    if (_autocorrect == enabled) return;
     _typedTail = '';
     _flushComposingIfAny();
     _autocorrect = enabled;

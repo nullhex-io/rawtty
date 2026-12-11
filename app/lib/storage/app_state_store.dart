@@ -144,7 +144,6 @@ class AppPreferences {
     this.showDuoRail = true,
     this.hapticsEnabled = true,
     this.keyboardAutocorrect = 'chat',
-    this.keyboardSuggestions = true,
     this.liveActivityEnabled = true,
     this.liveActivityScope = 'needs_input',
     this.liveActivityShowDetails = true,
@@ -175,9 +174,6 @@ class AppPreferences {
   final bool showDuoRail;
   final bool hapticsEnabled;
   final String keyboardAutocorrect;
-
-  /// Android only: false asks the keyboard to hide its suggestion bar where autocorrect is on.
-  final bool keyboardSuggestions;
   final bool liveActivityEnabled;
   final String liveActivityScope;
   final bool liveActivityShowDetails;
@@ -207,7 +203,6 @@ class AppPreferences {
     bool? showDuoRail,
     bool? hapticsEnabled,
     String? keyboardAutocorrect,
-    bool? keyboardSuggestions,
     bool? liveActivityEnabled,
     String? liveActivityScope,
     bool? liveActivityShowDetails,
@@ -239,7 +234,6 @@ class AppPreferences {
       showDuoRail: showDuoRail ?? this.showDuoRail,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
       keyboardAutocorrect: keyboardAutocorrect ?? this.keyboardAutocorrect,
-      keyboardSuggestions: keyboardSuggestions ?? this.keyboardSuggestions,
       liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
       liveActivityScope: liveActivityScope ?? this.liveActivityScope,
       liveActivityShowDetails:
@@ -275,7 +269,6 @@ class AppPreferences {
     'show_duo_rail': showDuoRail,
     'haptics_enabled': hapticsEnabled,
     'keyboard_autocorrect': keyboardAutocorrect,
-    'keyboard_suggestions': keyboardSuggestions,
     'live_activity_enabled': liveActivityEnabled,
     'live_activity_scope': liveActivityScope,
     'live_activity_show_details': liveActivityShowDetails,
@@ -313,7 +306,6 @@ class AppPreferences {
       'show_duo_rail',
       'haptics_enabled',
       'keyboard_autocorrect',
-      'keyboard_suggestions',
       'live_activity_enabled',
       'live_activity_scope',
       'live_activity_show_details',
@@ -393,7 +385,6 @@ class AppPreferences {
         const {'off', 'chat', 'all'},
         'chat',
       ),
-      keyboardSuggestions: (json['keyboard_suggestions'] as bool?) ?? true,
       liveActivityEnabled: (json['live_activity_enabled'] as bool?) ?? true,
       liveActivityScope: parseChoice(
         json['live_activity_scope'],

@@ -881,7 +881,6 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                 focusNode: _composerFocusNode,
                 contentInsertionConfig: _contentInsertionConfig,
                 autocorrectEnabled: prefs.keyboardAutocorrect != 'off',
-                suggestionsEnabled: prefs.keyboardSuggestions,
                 sending: ctrl.sendingPrompt,
                 uploadingImage: ctrl.uploadingImage,
                 isWorking: isWorking,
@@ -1901,7 +1900,6 @@ class _SlimComposerBar extends StatelessWidget {
     required this.focusNode,
     required this.contentInsertionConfig,
     required this.autocorrectEnabled,
-    required this.suggestionsEnabled,
     required this.sending,
     required this.uploadingImage,
     required this.isWorking,
@@ -1917,7 +1915,6 @@ class _SlimComposerBar extends StatelessWidget {
   final FocusNode focusNode;
   final ContentInsertionConfiguration contentInsertionConfig;
   final bool autocorrectEnabled;
-  final bool suggestionsEnabled;
   final bool sending;
   final bool uploadingImage;
   final bool isWorking;
@@ -2019,7 +2016,7 @@ class _SlimComposerBar extends StatelessWidget {
                       minLines: 1,
                       maxLines: 5,
                       autocorrect: autocorrectEnabled,
-                      enableSuggestions: autocorrectEnabled && suggestionsEnabled,
+                      enableSuggestions: autocorrectEnabled,
                       smartDashesType: SmartDashesType.disabled,
                       smartQuotesType: SmartQuotesType.disabled,
                       onChanged: onChanged,
