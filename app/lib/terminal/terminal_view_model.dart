@@ -367,6 +367,28 @@ class TerminalViewModel extends ChangeNotifier {
     return cp >= 0x2500 && cp <= 0x259F;
   }
 
+  /// Whether [row] is part of the place the user types, so a tap there should bring up the
+  /// keyboard and a tap on other text should not. That place is the cursor's row and the rows
+  /// around it out to the horizontal rules an agent draws round its prompt box, or two rows
+  /// either side where there is no rule. With no visible cursor every row counts, so a tap can
+  /// still open the keyboard.
+  bool isTypingRow(int row) {
+    if (!cursor.visible || cursor.y < 0 || cursor.y >= gridRows.length) return true;
+    bool isRule(int r) {
+      final cells = _rowCells(r);
+      return cells.where((c) => c == '─').length >= 10;
+    }
+
+    int edge(int step) {
+      for (var r = cursor.y + step, n = 1; r >= 0 && r < gridRows.length && n <= 12; r += step, n++) {
+        if (isRule(r)) return r;
+      }
+      return cursor.y + 2 * step;
+    }
+
+    return row >= edge(-1) && row <= edge(1);
+  }
+
   /// Widest gutter an agent TUI indents a wrapped line under (Claude Code's tool output is 5).
   static const int _maxWrapIndent = 8;
 

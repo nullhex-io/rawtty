@@ -3104,6 +3104,60 @@ duplicate Telegram loop completely stopped.
   );
 
   test(
+    'Only the prompt box and the rows by the cursor count as the typing space',
+    () {
+      DirtyRow row(int y, String text) => DirtyRow(
+            y: y,
+            runs: [
+              TerminalRun(
+                startCol: 0,
+                colSpan: text.length,
+                text: text,
+                fgArgb: 0xFFE6EAF0,
+                bgArgb: 0xFF0C0E12,
+                flags: 0,
+                isWide: false,
+              ),
+            ],
+          );
+      TerminalSnapshot snap(List<String> lines, int cursorY, {bool visible = true}) =>
+          TerminalSnapshot(
+            cols: 30,
+            rows: lines.length,
+            defaultFgArgb: 0xFFE6EAF0,
+            defaultBgArgb: 0xFF0C0E12,
+            cursor: CursorSnapshot(x: 2, y: cursorY, visible: visible, style: 1),
+            dirtyRows: [for (var i = 0; i < lines.length; i++) row(i, lines[i])],
+            fullRedraw: true,
+            title: '',
+            altScreen: false,
+            bracketedPaste: false,
+            appCursorKeys: false,
+          );
+      final rule = '─' * 30;
+      // An agent's prompt box: three lines of typed text between two rules, cursor on the last.
+      final agent = TerminalViewModel()
+        ..applySnapshot(
+          snap(['answer text', 'more answer', '', rule, '> one', '  two', '  three', rule, 'status'], 6),
+        );
+      expect(agent.isTypingRow(1), isFalse);
+      expect(agent.isTypingRow(3), isTrue);
+      expect(agent.isTypingRow(4), isTrue);
+      expect(agent.isTypingRow(7), isTrue);
+      expect(agent.isTypingRow(8), isFalse);
+      // A shell: the prompt line and two rows either side.
+      final shell = TerminalViewModel()
+        ..applySnapshot(snap(['a', 'b', 'c', 'd', 'e', r'$ ', '', ''], 5));
+      expect(shell.isTypingRow(2), isFalse);
+      expect(shell.isTypingRow(3), isTrue);
+      expect(shell.isTypingRow(7), isTrue);
+      // A hidden cursor: any tap may open the keyboard.
+      final hidden = TerminalViewModel()..applySnapshot(snap(['a', 'b', 'c'], 0, visible: false));
+      expect(hidden.isTypingRow(2), isTrue);
+    },
+  );
+
+  test(
     'A link attached to a label is tappable and asks to show its address first',
     () {
       DirtyRow row(int y, String text, List<RowLink> links) => DirtyRow(

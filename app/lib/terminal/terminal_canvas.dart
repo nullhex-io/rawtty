@@ -865,7 +865,14 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                 return;
               }
             }
-            widget.onTap();
+            // A tap brings up the keyboard only where the user types, not on other text.
+            final tapped = _cellFromLocal(
+              details.localPosition,
+              metrics,
+              constraints.maxHeight,
+              anchorBottom,
+            );
+            if (widget.viewModel.isTypingRow(tapped.row)) widget.onTap();
           },
           onTapCancel: () => _suppressedTapByFlingStop = false,
           onLongPressStart: (details) {
