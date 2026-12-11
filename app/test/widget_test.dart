@@ -1344,6 +1344,16 @@ duplicate Telegram loop completely stopped.
       expect(find.text('83%'), findsWidgets);
       expect(find.text('Hold ^C'), findsNothing);
 
+      // Opening Settings folds the soft keyboard.
+      await SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.byTooltip('Settings').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+      Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
+      await tester.pumpAndSettle();
+
       // Tapping Hide collapses the sidebar and flips label to List.
       await tester.tap(find.text('Hide'));
       await tester.pumpAndSettle();

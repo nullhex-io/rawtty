@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/deep_link_router.dart';
@@ -165,6 +166,11 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
 
   Future<void> _openSettings() async {
     _scaffoldKey.currentState?.closeDrawer();
+    // Settings has nothing to type into: fold the soft keyboard (Chat field or Raw VT).
+    FocusManager.instance.primaryFocus?.unfocus();
+    unawaited(
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide').catchError((_) {}),
+    );
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
