@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../storage/app_state_store.dart';
 import '../theme/rawtty_theme.dart';
+import 'duo_rail.dart';
+import 'layout_traits.dart';
 
 /// Full-featured Appearance & Terminal Settings screen with live preview:
 /// - Bundled developer monospace fonts (`JetBrains Mono`, `Fira Code`, `IBM Plex Mono`,
@@ -29,6 +31,22 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _pickingWallpaper = false;
+
+  // Section headers the Duo rail jumps to.
+  final GlobalKey _fontKey = GlobalKey();
+  final GlobalKey _themeKey = GlobalKey();
+  final GlobalKey _alertsKey = GlobalKey();
+  final GlobalKey _controlsKey = GlobalKey();
+
+  void _jumpTo(GlobalKey key) {
+    final ctx = key.currentContext;
+    if (ctx == null) return;
+    Scrollable.ensureVisible(
+      ctx,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
 
   Future<void> _pickWallpaper() async {
     if (_pickingWallpaper) return;
@@ -67,10 +85,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final bgPath = widget.store.customBackgroundPath;
         final hasSavedPhoto = widget.store.hasCustomBackground;
         final showDimSlider = prefs.backdropId != 'solid';
+        // iPhone Duo: Back and the section jumps sit in the status strip, as the main rail does.
+        final traits = LayoutTraits.fromContext(context, wasWideSplit: false);
+        final railOn = traits.hasDuoRail && prefs.showDuoRail;
 
         return Scaffold(
           backgroundColor: theme.scaffoldBg,
-          body: SafeArea(
+          body: Stack(
+            children: [
+              if (railOn)
+                Positioned.fromRect(
+                  rect: traits.duoRailRect!,
+                  child: DuoRailLayout(
+                    axis: traits.duoRailAxis!,
+                    children: <(IconData, String, VoidCallback)>[
+                      (Icons.arrow_back, 'Back', () => Navigator.of(context).pop()),
+                      (Icons.text_fields, 'Font', () => _jumpTo(_fontKey)),
+                      (Icons.palette_outlined, 'Theme', () => _jumpTo(_themeKey)),
+                      (Icons.notifications_none, 'Alerts', () => _jumpTo(_alertsKey)),
+                      (Icons.keyboard_outlined, 'Keys', () => _jumpTo(_controlsKey)),
+                    ].take(traits.duoRailMaxSlots).map((b) {
+                      return DuoRailButton(
+                        theme: theme,
+                        icon: b.$1,
+                        label: b.$2,
+                        compactHorizontal: traits.isHorizontalDuoRail,
+                        onTap: b.$3,
+                      );
+                    }).toList(),
+                  ),
+                ),
+              SafeArea(
             child: Column(
               children: [
                 // Compact top bar
@@ -83,15 +128,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   child: Row(
                     children: [
-                      IconButton(
-                        tooltip: 'Back',
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: Icon(
-                          Icons.arrow_back,
-                          size: 20,
-                          color: theme.textPrimary,
+                      if (railOn)
+                        const SizedBox(width: 8)
+                      else
+                        IconButton(
+                          tooltip: 'Back',
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: Icon(
+                            Icons.arrow_back,
+                            size: 20,
+                            color: theme.textPrimary,
+                          ),
                         ),
-                      ),
                       Text(
                         'Settings',
                         style: TextStyle(
@@ -152,8 +200,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 720),
-                      child: ListView(
+                      // Not a lazy list: every section is built, so the rail can jump to any.
+                      child: SingleChildScrollView(
                         padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
+                        child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           // Live Terminal Preview
                           _LivePreviewCard(
@@ -170,7 +221,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: 18),
 
                           // 1. Font Family
-                          _SectionHeader(title: 'FONT FAMILY', theme: theme),
+                          KeyedSubtree(
+                            key: _fontKey,
+                            child: _SectionHeader(title: 'FONT FAMILY', theme: theme),
+                          ),
                           const SizedBox(height: 8),
                           Wrap(
                             spacing: 8,
@@ -231,7 +285,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: 18),
 
                           // 3. Color Themes
-                          _SectionHeader(title: 'COLOR THEME', theme: theme),
+                          KeyedSubtree(
+                            key: _themeKey,
+                            child: _SectionHeader(title: 'COLOR THEME', theme: theme),
+                          ),
                           const SizedBox(height: 8),
                           Wrap(
                             spacing: 8,
@@ -334,9 +391,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: 18),
 
                           // 5. Live Notifications (Dynamic Island & Android Capsule)
-                          _SectionHeader(
-                            title: 'LIVE NOTIFICATIONS',
-                            theme: theme,
+                          KeyedSubtree(
+                            key: _alertsKey,
+                            child: _SectionHeader(
+                              title: 'LIVE NOTIFICATIONS',
+                              theme: theme,
+                            ),
                           ),
                           const SizedBox(height: 8),
                           _CardContainer(
@@ -425,7 +485,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: 18),
 
                           // 6. Cursor & Controls
-                          _SectionHeader(title: 'TERMINAL & CONTROLS', theme: theme),
+                          KeyedSubtree(
+                            key: _controlsKey,
+                            child: _SectionHeader(title: 'TERMINAL & CONTROLS', theme: theme),
+                          ),
                           const SizedBox(height: 8),
                           _CardContainer(
                             theme: theme,
@@ -589,7 +652,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             const SizedBox(height: 18),
                             _CardContainer(
                               theme: theme,
-                              child: ListTile(
+                              // Own Material: the card paints a background, which would hide the ink.
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: ListTile(
                                 dense: true,
                                 contentPadding: EdgeInsets.zero,
                                 leading: Icon(
@@ -617,15 +683,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   widget.onOpenPushDrawer?.call();
                                 },
                               ),
+                              ),
                             ),
                           ],
                         ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ],
             ),
+              ),
+            ],
           ),
         );
       },
@@ -709,16 +779,19 @@ class _LivePreviewCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    'PREVIEW · ${theme.label}',
-                    style: TextStyle(
-                      fontFamily: fontFamily,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w700,
-                      color: theme.textMuted,
+                  Expanded(
+                    child: Text(
+                      'PREVIEW · ${theme.label}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: fontFamily,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: theme.textMuted,
+                      ),
                     ),
                   ),
-                  const Spacer(),
                   Text(
                     '${fontSize.toStringAsFixed(1)}pt · ${lineHeight.toStringAsFixed(2)}x',
                     style: TextStyle(

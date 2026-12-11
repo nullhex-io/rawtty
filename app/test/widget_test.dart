@@ -3972,6 +3972,33 @@ duplicate Telegram loop completely stopped.
   );
 
   testWidgets(
+    'Settings on the Duo cover screen puts Back and section jumps in the status strip',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(466, 678);
+      tester.view.viewPadding = const FakeViewPadding(right: 84, bottom: 20);
+      tester.view.padding = const FakeViewPadding(right: 84, bottom: 20);
+      addTearDown(tester.view.reset);
+      final tmp = Directory.systemTemp.createTempSync('rawtty_settings_rail');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      await tester.runAsync(store.load);
+
+      await tester.pumpWidget(MaterialApp(home: SettingsScreen(store: store)));
+      await tester.pumpAndSettle();
+
+      // The top bar's Back gives way to the rail, which sits inside the 84 pt strip.
+      expect(find.byTooltip('Back'), findsNothing);
+      expect(tester.getTopLeft(find.text('Back')).dx, greaterThanOrEqualTo(382));
+      expect(tester.getTopLeft(find.text('Keys')).dx, greaterThanOrEqualTo(382));
+
+      await tester.tap(find.text('Keys'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text('TERMINAL & CONTROLS')).dy, lessThan(120));
+    },
+  );
+
+  testWidgets(
     'iOS input view follows the terminal cursor so the autocorrect highlight sits on the word',
     (tester) async {
       final ios = FlutterTextInputAdapter(isIOS: true);
