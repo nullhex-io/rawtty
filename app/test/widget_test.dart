@@ -3104,6 +3104,52 @@ duplicate Telegram loop completely stopped.
   );
 
   test(
+    'A link an agent TUI wrapped onto an indented row opens whole from either row',
+    () {
+      DirtyRow row(int y, String text) => DirtyRow(
+            y: y,
+            runs: [
+              TerminalRun(
+                startCol: 0,
+                colSpan: text.length,
+                text: text,
+                fgArgb: 0xFFE6EAF0,
+                bgArgb: 0xFF0C0E12,
+                flags: 0,
+                isWide: false,
+              ),
+            ],
+          );
+      final vm = TerminalViewModel();
+      vm.applySnapshot(
+        TerminalSnapshot(
+          cols: 28,
+          rows: 4,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+          dirtyRows: [
+            row(0, '● see https://example.com/aa'),
+            row(1, '  bb/cc?x=1 then text       '),
+            // Text that merely reaches the edge is not joined to an indented next row.
+            row(2, '  plain words reach the edge'),
+            row(3, '  https://nullhex.io/x      '),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+      expect(vm.urlAt(0, 10)?.url, equals('https://example.com/aabb/cc?x=1'));
+      expect(vm.urlAt(1, 4)?.url, equals('https://example.com/aabb/cc?x=1'));
+      expect(vm.urlAt(1, 14), isNull);
+      expect(vm.urlAt(3, 6)?.url, equals('https://nullhex.io/x'));
+    },
+  );
+
+  test(
     'TerminalViewModel handles wrapped multi-row URLs, box-border stripping, IPv6 literals, and grapheme-aligned combining marks',
     () {
       final vm = TerminalViewModel();

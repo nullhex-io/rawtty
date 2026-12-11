@@ -351,8 +351,12 @@ class TerminalViewModel extends ChangeNotifier {
     return cp >= 0x2500 && cp <= 0x259F;
   }
 
-  /// Scans all visible rows (joining soft-wrapped URLs that reach the last column
-  /// and continue at col 0 on the next row) and caches row-indexed matches per `contentVersion`.
+  /// Widest gutter an agent TUI indents a wrapped line under (Claude Code's tool output is 5).
+  static const int _maxWrapIndent = 8;
+
+  /// Scans all visible rows (joining wrapped URLs that reach the last column and continue on
+  /// the next row, at col 0 or under a short indent) and caches row-indexed matches per
+  /// `contentVersion`.
   Map<int, List<TerminalUrlMatch>> _urlsByRowCached() {
     if (_cachedUrlVersion == contentVersion) {
       return _cachedUrlsByRow;
@@ -373,9 +377,9 @@ class TerminalViewModel extends ChangeNotifier {
       final unitRow = <int>[];
       final unitCol = <int>[];
 
-      void appendRow(int rowIdx) {
+      void appendRow(int rowIdx, {int fromCol = 0}) {
         final cells = allCells[rowIdx];
-        for (var c = 0; c < cells.length; c++) {
+        for (var c = fromCol; c < cells.length; c++) {
           final s = cells[c];
           if (s.isEmpty) continue;
           buf.write(s);
@@ -393,12 +397,17 @@ class TerminalViewModel extends ChangeNotifier {
         final lastCell = curCells.isNotEmpty ? curCells.last : '';
         final reachesEdge = lastCell.trim().isNotEmpty && !_isBoxDrawingGlyph(lastCell);
         final nextCells = allCells[endR + 1];
-        final firstNext = nextCells.isNotEmpty ? nextCells.first : '';
-        final nextContinues =
-            firstNext.trim().isNotEmpty && !_isBoxDrawingGlyph(firstNext);
-        if (!reachesEdge || !nextContinues) break;
+        // Agent TUIs break a long link at the edge and indent the rest under their gutter:
+        // skip that indent, but only while the text at the edge is a link in progress.
+        final indent = nextCells.indexWhere((c) => c.trim().isNotEmpty);
+        if (!reachesEdge || indent < 0 || _isBoxDrawingGlyph(nextCells[indent])) break;
+        if (indent > 0) {
+          final soFar = buf.toString();
+          final tail = soFar.substring(soFar.lastIndexOf(RegExp(r'\s')) + 1);
+          if (indent > _maxWrapIndent || !tail.contains('://')) break;
+        }
         endR++;
-        appendRow(endR);
+        appendRow(endR, fromCol: indent);
       }
 
       final logicalLine = buf.toString();
