@@ -560,6 +560,7 @@ class TerminalCanvasWidget extends StatefulWidget {
     required this.onScrollLines,
     this.onCursorRect,
     this.onOpenLabelLink,
+    this.tapOpensWithoutCursor = true,
     this.onOpenUrl,
     this.fontFamily,
     this.lineHeight = 1.15,
@@ -583,6 +584,10 @@ class TerminalCanvasWidget extends StatefulWidget {
   final VoidCallback onTap;
   final void Function(int deltaLines) onScrollLines;
   final void Function(String url)? onOpenUrl;
+
+  /// Whether any tap calls [onTap] while no cursor is on screen. Pass false when the keyboard
+  /// can be opened another way, so a tap on scrolled-back text does not bring it up.
+  final bool tapOpensWithoutCursor;
 
   /// A tap on a link whose visible text is not its address ([TerminalUrlMatch.showAddress]).
   final void Function(String url)? onOpenLabelLink;
@@ -846,13 +851,13 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               _setSelection(null);
               return;
             }
+            final cell = _cellFromLocal(
+              details.localPosition,
+              metrics,
+              constraints.maxHeight,
+              anchorBottom,
+            );
             if (widget.onOpenUrl != null || widget.onOpenLabelLink != null) {
-              final cell = _cellFromLocal(
-                details.localPosition,
-                metrics,
-                constraints.maxHeight,
-                anchorBottom,
-              );
               final urlMatch = widget.viewModel.urlAt(cell.row, cell.col);
               final open = urlMatch == null
                   ? null
@@ -866,13 +871,11 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               }
             }
             // A tap brings up the keyboard only where the user types, not on other text.
-            final tapped = _cellFromLocal(
-              details.localPosition,
-              metrics,
-              constraints.maxHeight,
-              anchorBottom,
-            );
-            if (widget.viewModel.isTypingRow(tapped.row)) widget.onTap();
+            final vm = widget.viewModel;
+            if (vm.isTypingRow(cell.row) ||
+                (!vm.cursor.visible && widget.tapOpensWithoutCursor)) {
+              widget.onTap();
+            }
           },
           onTapCancel: () => _suppressedTapByFlingStop = false,
           onLongPressStart: (details) {

@@ -368,25 +368,23 @@ class TerminalViewModel extends ChangeNotifier {
   }
 
   /// Whether [row] is part of the place the user types, so a tap there should bring up the
-  /// keyboard and a tap on other text should not. That place is the cursor's row and the rows
-  /// around it out to the horizontal rules an agent draws round its prompt box, or two rows
-  /// either side where there is no rule. With no visible cursor every row counts, so a tap can
-  /// still open the keyboard.
+  /// keyboard and a tap on other text should not. Where an agent draws rules above and below
+  /// its prompt box, that place is everything from one rule to the other; otherwise it is the
+  /// cursor's row and two rows either side (one row is too thin a target for a finger). With no cursor on
+  /// screen (the program hid it, or the view is scrolled back) no row counts.
   bool isTypingRow(int row) {
-    if (!cursor.visible || cursor.y < 0 || cursor.y >= gridRows.length) return true;
-    bool isRule(int r) {
-      final cells = _rowCells(r);
-      return cells.where((c) => c == '─').length >= 10;
-    }
-
-    int edge(int step) {
-      for (var r = cursor.y + step, n = 1; r >= 0 && r < gridRows.length && n <= 12; r += step, n++) {
-        if (isRule(r)) return r;
+    if (!cursor.visible || cursor.y < 0 || cursor.y >= gridRows.length) return false;
+    int? ruleFrom(int step) {
+      for (var r = cursor.y + step, n = 1; r >= 0 && r < gridRows.length && n <= 20; r += step, n++) {
+        if (_rowCells(r).where(_isBoxDrawingGlyph).length >= 10) return r;
       }
-      return cursor.y + 2 * step;
+      return null;
     }
 
-    return row >= edge(-1) && row <= edge(1);
+    final above = ruleFrom(-1);
+    final below = ruleFrom(1);
+    if (above != null && below != null) return row >= above && row <= below;
+    return (row - cursor.y).abs() <= 2;
   }
 
   /// Widest gutter an agent TUI indents a wrapped line under (Claude Code's tool output is 5).

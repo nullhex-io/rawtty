@@ -697,6 +697,9 @@ class _SessionPaneState extends State<SessionPane> {
                                             unawaited(_openExternalUrl(url)),
                                         onOpenLabelLink: (url) =>
                                             unawaited(_confirmOpenUrl(url)),
+                                        // With the key bar hidden a tap is the only way to
+                                        // the keyboard, so it stays when no cursor shows.
+                                        tapOpensWithoutCursor: !prefs.showKeybar,
                                       ),
                                     ),
                                     if (_showNavOverlay)

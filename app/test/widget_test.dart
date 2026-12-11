@@ -3151,9 +3151,14 @@ duplicate Telegram loop completely stopped.
       expect(shell.isTypingRow(2), isFalse);
       expect(shell.isTypingRow(3), isTrue);
       expect(shell.isTypingRow(7), isTrue);
-      // A hidden cursor: any tap may open the keyboard.
+      // A divider in the output above a shell prompt does not stretch the typing space.
+      final divided = TerminalViewModel()
+        ..applySnapshot(snap(['a', rule, 'b', 'c', 'd', 'e', r'$ ', ''], 6));
+      expect(divided.isTypingRow(2), isFalse);
+      expect(divided.isTypingRow(5), isTrue);
+      // No cursor on screen (hidden, or scrolled back): no typing space.
       final hidden = TerminalViewModel()..applySnapshot(snap(['a', 'b', 'c'], 0, visible: false));
-      expect(hidden.isTypingRow(2), isTrue);
+      expect(hidden.isTypingRow(0), isFalse);
     },
   );
 
