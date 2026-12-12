@@ -1501,6 +1501,81 @@ duplicate Telegram loop completely stopped.
   );
 
   testWidgets(
+    'Sidebar usage row leaves out a provider hidden from its expanded panel',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_usage_pick_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      await tester.runAsync(store.load);
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      final snap = HostUsageSnapshot.tryParse(
+        '{"schema_version": 1, "updated_at_ms": 1796770972418, "providers": ['
+        '{"id": "gemini", "name": "Gemini", "windows": [{"label": "7d", "used_percent": 32}]},'
+        '{"id": "codex", "name": "Codex", "windows": [{"label": "30d", "used_percent": 100}]}]}',
+      )!;
+      controller.debugSeedSession(connectionState: 'connected', usageSnapshot: snap);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SessionSidebar(
+              store: store,
+              controller: controller,
+              onSelectTerminal: (_) {},
+              onOpenQrPair: () {},
+              onOpenManualHost: ([_]) {},
+              onOpenPushDrawer: () {},
+              onOpenSettings: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Codex'), findsOneWidget);
+      expect(snap.peakUsedPercentShown(store.prefs.hiddenUsageProviders), equals(100));
+
+      // Open the panel (pill and heading now both name Codex), then hide Codex by its eye.
+      await tester.tap(find.text('Gemini'));
+      await tester.pumpAndSettle();
+      expect(find.text('Codex'), findsNWidgets(2));
+      await tester.tap(find.byIcon(Icons.visibility_outlined).last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Codex'), findsOneWidget);
+      expect(find.text('100%'), findsNothing);
+      expect(find.text('Gemini'), findsNWidgets(2));
+      expect(snap.peakUsedPercentShown(store.prefs.hiddenUsageProviders), equals(32));
+      expect(
+        AppPreferences.fromJson(store.prefs.toJson()).hiddenUsageProviders,
+        equals({'codex'}),
+      );
+
+      // The full sheet still shows the hidden provider's figures.
+      unawaited(
+        showUsageDetailsSheet(tester.element(find.byType(SessionSidebar)), store, controller),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+      Navigator.of(tester.element(find.text('AI Provider Usage'))).pop();
+      await tester.pumpAndSettle();
+
+      // The same eye brings it back.
+      await tester.tap(find.byIcon(Icons.visibility_off_outlined));
+      await tester.pumpAndSettle();
+      expect(find.text('Codex'), findsNWidgets(2));
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  testWidgets(
     'Session pinning persists per host, sorts pinned first into PINNED group, and toggles live from header',
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_pin_test_');

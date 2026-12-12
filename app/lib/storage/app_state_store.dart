@@ -152,6 +152,7 @@ class AppPreferences {
     this.lastTerminalId,
     this.collapsedSpaces = const {},
     this.pinnedTerminals = const {},
+    this.hiddenUsageProviders = const {},
     this.extra = const {},
   });
 
@@ -182,6 +183,9 @@ class AppPreferences {
   final String? lastTerminalId;
   final Set<String> collapsedSpaces;
   final Set<String> pinnedTerminals;
+
+  /// Ids of usage providers left out of the sidebar's quota row and the rail's peak figure.
+  final Set<String> hiddenUsageProviders;
   final Map<String, dynamic> extra;
 
   AppPreferences copyWith({
@@ -213,6 +217,7 @@ class AppPreferences {
     bool clearLastTerminalId = false,
     Set<String>? collapsedSpaces,
     Set<String>? pinnedTerminals,
+    Set<String>? hiddenUsageProviders,
   }) {
     return AppPreferences(
       filterMode: filterMode ?? this.filterMode,
@@ -245,6 +250,7 @@ class AppPreferences {
           : (lastTerminalId ?? this.lastTerminalId),
       collapsedSpaces: collapsedSpaces ?? this.collapsedSpaces,
       pinnedTerminals: pinnedTerminals ?? this.pinnedTerminals,
+      hiddenUsageProviders: hiddenUsageProviders ?? this.hiddenUsageProviders,
       extra: extra,
     );
   }
@@ -277,6 +283,7 @@ class AppPreferences {
     'last_terminal_id': lastTerminalId,
     'collapsed_spaces': collapsedSpaces.toList()..sort(),
     'pinned_terminals': pinnedTerminals.toList()..sort(),
+    'hidden_usage_providers': hiddenUsageProviders.toList()..sort(),
   };
 
   static String? _sanitizeBgFile(Object? raw) {
@@ -314,6 +321,7 @@ class AppPreferences {
       'last_terminal_id',
       'collapsed_spaces',
       'pinned_terminals',
+      'hidden_usage_providers',
     };
     final extra = <String, dynamic>{};
     for (final e in json.entries) {
@@ -404,6 +412,9 @@ class AppPreferences {
           .whereType<String>()
           .toSet(),
       pinnedTerminals: ((json['pinned_terminals'] as List?) ?? const [])
+          .whereType<String>()
+          .toSet(),
+      hiddenUsageProviders: ((json['hidden_usage_providers'] as List?) ?? const [])
           .whereType<String>()
           .toSet(),
       extra: extra,

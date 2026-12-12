@@ -106,11 +106,15 @@ class HostUsageSnapshot {
   final DateTime? updatedAt;
   final List<HostUsageProvider> providers;
 
-  int get peakUsedPercent {
-    var m = 0;
+  int get peakUsedPercent => peakUsedPercentShown(const {}) ?? 0;
+
+  /// Highest used percent among the providers not in [hidden]; null when none of them is shown.
+  int? peakUsedPercentShown(Set<String> hidden) {
+    int? m;
     for (final p in providers) {
+      if (hidden.contains(p.id)) continue;
       final pm = p.maxUsedPercent;
-      if (pm > m) m = pm;
+      if (m == null || pm > m) m = pm;
     }
     return m;
   }
@@ -484,7 +488,6 @@ class HostController extends ChangeNotifier {
   bool get uploadingImage => _uploadingImage;
   bool get refreshingUsage => _refreshingUsage;
   HostUsageSnapshot? get usageSnapshot => _usageSnapshot;
-  int? get peakUsagePercent => _usageSnapshot?.peakUsedPercent;
   String? get terminalEndedReason => _terminalEndedReason;
   int? get terminalEndedExitCode => _terminalEndedExitCode;
 

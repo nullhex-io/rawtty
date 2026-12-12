@@ -409,7 +409,9 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                       widget.controller.resolveNextTargetTerminalId() != null,
                   hasPreviousTarget:
                       widget.controller.previousLiveTerminalId != null,
-                  peakUsagePercent: widget.controller.peakUsagePercent,
+                  hasUsage: widget.controller.usageSnapshot != null,
+                  peakUsagePercent: widget.controller.usageSnapshot
+                      ?.peakUsedPercentShown(widget.store.prefs.hiddenUsageProviders),
                   onToggleSessions: traits.isWideSplit
                       ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)
                       : _toggleSessionsDrawer,
@@ -452,6 +454,7 @@ class _DuoQuickRail extends StatelessWidget {
     required this.isTabsActive,
     required this.hasNextTarget,
     required this.hasPreviousTarget,
+    required this.hasUsage,
     required this.peakUsagePercent,
     required this.onToggleSessions,
     required this.onJumpNext,
@@ -470,6 +473,7 @@ class _DuoQuickRail extends StatelessWidget {
   final bool isTabsActive;
   final bool hasNextTarget;
   final bool hasPreviousTarget;
+  final bool hasUsage;
   final int? peakUsagePercent;
   final VoidCallback onToggleSessions;
   final VoidCallback onJumpNext;
@@ -525,9 +529,9 @@ class _DuoQuickRail extends StatelessWidget {
           accentTint: peakUsagePercent != null
               ? usageMeterColor(peakUsagePercent!)
               : null,
-          enabled: isConnected || peakUsagePercent != null,
+          enabled: isConnected || hasUsage,
           compactHorizontal: isHorizontal,
-          onTap: (isConnected || peakUsagePercent != null) ? onOpenUsage : null,
+          onTap: (isConnected || hasUsage) ? onOpenUsage : null,
         ),
       if (isHorizontal ? maxSlots >= 5 : maxSlots >= 4)
         DuoRailButton(

@@ -211,6 +211,7 @@ class SessionSidebar extends StatelessWidget {
                   controller.usageSnapshot != null)
                 _UsageFooterBar(
                   theme: theme,
+                  store: store,
                   controller: controller,
                   inDrawer: isInDrawer,
                 ),
@@ -659,6 +660,7 @@ Future<void> showUsageDetailsSheet(
         builder: (ctx, _) {
           final theme = RawttyThemePreset.byId(store.prefs.themeId);
           final snap = controller.usageSnapshot;
+          final hidden = store.prefs.hiddenUsageProviders;
           final refreshing = controller.refreshingUsage;
           final bottomSafe = MediaQuery.viewPaddingOf(ctx).bottom;
           final kbInset = MediaQuery.viewInsetsOf(ctx).bottom;
@@ -769,15 +771,15 @@ Future<void> showUsageDetailsSheet(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      p.name,
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: theme.textPrimary,
-                                      ),
+                                    _UsageProviderHeader(
+                                      provider: p,
+                                      hidden: hidden.contains(p.id),
+                                      theme: theme,
+                                      fontSize: 12.5,
+                                      onToggle: () => _toggleUsageProvider(store, p.id),
                                     ),
-                                    const SizedBox(height: 6),
+                                    // The sheet is the full view: a provider hidden from the
+                                    // sidebar keeps its figures here.
                                     for (final w in p.windows) ...[
                                       _UsageWindowRow(
                                         window: w,
@@ -802,6 +804,71 @@ Future<void> showUsageDetailsSheet(
       );
     },
   );
+}
+
+void _toggleUsageProvider(AppStateStore store, String id) {
+  store.updatePrefs((p) {
+    final next = Set<String>.from(p.hiddenUsageProviders);
+    if (!next.remove(id)) next.add(id);
+    return p.copyWith(hiddenUsageProviders: next);
+  });
+}
+
+/// A provider's name and the eye that picks whether it shows in the sidebar's quota row and
+/// counts towards the rail's peak figure. The whole row is the tap target.
+class _UsageProviderHeader extends StatelessWidget {
+  const _UsageProviderHeader({
+    required this.provider,
+    required this.hidden,
+    required this.theme,
+    required this.fontSize,
+    required this.onToggle,
+  });
+
+  final HostUsageProvider provider;
+  final bool hidden;
+  final RawttyThemePreset theme;
+  final double fontSize;
+  final VoidCallback onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: hidden
+          ? 'Show ${provider.name} in the sidebar'
+          : 'Hide ${provider.name} from the sidebar',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onToggle,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  provider.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: fontSize,
+                    fontWeight: FontWeight.w700,
+                    color: hidden ? theme.textMuted : theme.textPrimary,
+                  ),
+                ),
+              ),
+              Icon(
+                hidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                size: 15,
+                color: hidden ? theme.textMuted : theme.accentColor,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _UsageWindowRow extends StatelessWidget {
@@ -1148,15 +1215,18 @@ class _HostHeader extends StatelessWidget {
 
 /// Compact live AI provider usage bar pinned at the bottom of the sessions sidebar/drawer.
 /// Collapsed: single dense row of color-coded quota pills (`Gemini 10%/32%`, `Claude 83%`, `Codex 7%`).
-/// Expanded: progress bars per window with reset countdowns and 1-tap Refresh.
+/// Expanded: progress bars per window with reset countdowns and 1-tap Refresh. Tapping a
+/// provider's name there hides it from the collapsed row, or shows it again.
 class _UsageFooterBar extends StatefulWidget {
   const _UsageFooterBar({
     required this.theme,
+    required this.store,
     required this.controller,
     required this.inDrawer,
   });
 
   final RawttyThemePreset theme;
+  final AppStateStore store;
   final HostController controller;
   final bool inDrawer;
 
@@ -1171,6 +1241,13 @@ class _UsageFooterBarState extends State<_UsageFooterBar> {
   Widget build(BuildContext context) {
     final theme = widget.theme;
     final snap = widget.controller.usageSnapshot;
+    final hidden = widget.store.prefs.hiddenUsageProviders;
+    final shown = snap == null
+        ? const <HostUsageProvider>[]
+        : [
+            for (final p in snap.providers)
+              if (!hidden.contains(p.id)) p,
+          ];
     final refreshing = widget.controller.refreshingUsage;
     final kbOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final bottomSafe =
@@ -1253,23 +1330,22 @@ class _UsageFooterBarState extends State<_UsageFooterBar> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              p.name,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: theme.textPrimary,
-                              ),
+                            _UsageProviderHeader(
+                              provider: p,
+                              hidden: hidden.contains(p.id),
+                              theme: theme,
+                              fontSize: 11,
+                              onToggle: () => _toggleUsageProvider(widget.store, p.id),
                             ),
-                            const SizedBox(height: 3),
-                            for (final w in p.windows) ...[
-                              _UsageWindowRow(
-                                window: w,
-                                theme: theme,
-                                resetMaxWidth: 74,
-                              ),
-                              const SizedBox(height: 3),
-                            ],
+                            if (!hidden.contains(p.id))
+                              for (final w in p.windows) ...[
+                                _UsageWindowRow(
+                                  window: w,
+                                  theme: theme,
+                                  resetMaxWidth: 74,
+                                ),
+                                const SizedBox(height: 3),
+                              ],
                           ],
                         ),
                       ),
@@ -1313,21 +1389,28 @@ class _UsageFooterBarState extends State<_UsageFooterBar> {
                       Icon(Icons.refresh, size: 13, color: theme.textMuted),
                   ] else ...[
                     Expanded(
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            for (final p in snap.providers) ...[
-                              _UsageMiniPill(
-                                provider: p,
-                                color: usageMeterColor(p.maxUsedPercent),
-                                theme: theme,
+                      child: shown.isEmpty
+                          ? Text(
+                              'AI Usage · all hidden',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10.5, color: theme.textMuted),
+                            )
+                          : SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: [
+                                  for (final p in shown) ...[
+                                    _UsageMiniPill(
+                                      provider: p,
+                                      color: usageMeterColor(p.maxUsedPercent),
+                                      theme: theme,
+                                    ),
+                                    const SizedBox(width: 5),
+                                  ],
+                                ],
                               ),
-                              const SizedBox(width: 5),
-                            ],
-                          ],
-                        ),
-                      ),
+                          ),
                     ),
                     Icon(
                       _expanded ? Icons.expand_more : Icons.expand_less,
