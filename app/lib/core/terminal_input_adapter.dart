@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 
@@ -81,8 +82,6 @@ class FlutterTextInputAdapter
   static const double _geoBoxH = 320.0;
   static const double _geoCenterX = 180.0;
   static const double _geoCaretY = 160.0;
-  static const double _geoCharW = 8.0;
-  static const double _geoCharH = 20.0;
 
   // Raw mode pads with zero-width sentinels. Autocorrect mode pads with real ASCII spaces
   // (iOS UITextChecker does not see word boundaries across zero-width characters):
@@ -171,28 +170,40 @@ class FlutterTextInputAdapter
     final sel = _currentValue.selection;
     final caretOffset =
         sel.isValid ? sel.baseOffset.clamp(0, text.length) : text.length;
-    final maxLeftSpan = _geoCenterX - 8.0;
-    final charW = (caretOffset > 0 && caretOffset * _geoCharW > maxLeftSpan)
-        ? maxLeftSpan / caretOffset
-        : _geoCharW;
-    final startX = _geoCenterX - caretOffset * charW;
+    // iOS draws its autocorrect highlight from these rects, so with autocorrect on a typed
+    // character is one terminal cell wide and high and the highlight covers the word exactly.
+    // The text before the caret has to fit left of it: the padding gives way first (down to
+    // 1 pt a character), and only a word too long for the span is squeezed itself. Raw mode
+    // draws no highlight and keeps 8 pt, which holds its 16 trailing sentinels inside the box.
+    const maxLeftSpan = _geoCenterX - 8.0;
+    final cellW = _autocorrect ? _cell.width : 8.0;
+    final pad = math.min(caretOffset, _sentinelHalf);
+    final typed = caretOffset - pad;
+    final typedSpan = maxLeftSpan - pad;
+    final charW = typed * cellW > typedSpan ? typedSpan / typed : cellW;
+    final padW = pad == 0
+        ? 0.0
+        : math.min(cellW, (maxLeftSpan - typed * charW) / pad);
+    final startX = _geoCenterX - pad * padW - typed * charW;
+    double leftOf(int i) =>
+        startX + (i < pad ? i * padW : pad * padW + (i - pad) * charW);
     conn.setSelectionRects(<SelectionRect>[
       for (var i = 0; i < text.length; i++)
         SelectionRect(
           position: i,
           bounds: Rect.fromLTWH(
-            startX + i * charW,
+            leftOf(i),
             topY,
-            charW,
-            _geoCharH,
+            i < pad ? padW : charW,
+            _cell.height,
           ),
         ),
     ]);
     final caret = Rect.fromLTWH(
-      startX + caretOffset * charW,
+      leftOf(caretOffset),
       topY,
       2.0,
-      _geoCharH,
+      _cell.height,
     );
     conn.setCaretRect(caret);
     conn.setComposingRect(caret);
@@ -201,10 +212,14 @@ class FlutterTextInputAdapter
   // iOS draws its autocorrect highlight (and anchors dictation) at the reported rects, offset by
   // this translation. Moving the virtual caret onto the terminal cursor puts the highlight on the
   // word being typed instead of a fixed spot near the top left. With no known cursor (hidden or
-  // off screen) the shift is zero, the old fixed spot. The rects themselves stay put, and the
-  // engine reports floating-cursor drags as deltas in the view's own coordinates; whether UIKit
-  // also clamps a drag against the screen edges from the new position was not measured.
+  // off screen) the shift is zero, the old fixed spot. The caret stays at the same spot of the
+  // view, and the engine reports floating-cursor drags as deltas in the view's own coordinates;
+  // whether UIKit also clamps a drag against the screen edges from the new position was not
+  // measured.
   Offset _cursorShift = Offset.zero;
+
+  // The terminal cell the canvas last reported; 8 x 20 until it has reported one.
+  Size _cell = const Size(8, 20);
 
   Matrix4 _editableTransform() =>
       Matrix4.translationValues(_cursorShift.dx, _cursorShift.dy, 0);
@@ -216,10 +231,19 @@ class FlutterTextInputAdapter
         ? Offset.zero
         : Offset(
             (globalRect.left - _geoCenterX).roundToDouble(),
-            (globalRect.center.dy - (_geoCaretY + _geoCharH / 2)).roundToDouble(),
+            (globalRect.top - _geoCaretY).roundToDouble(),
           );
-    if (shift == _cursorShift) return;
+    final cell = globalRect?.size ?? _cell;
+    if (shift == _cursorShift && cell == _cell) return;
+    final cellChanged = cell != _cell;
     _cursorShift = shift;
+    _cell = cell;
+    // The rects change with the cell size only. During a space-bar drag they stay as iOS has
+    // them; the drag's end lays them out again.
+    if (cellChanged && !_floatingCursorActive) {
+      _syncEditableGeometry();
+      return;
+    }
     final conn = _connection;
     if (conn != null && conn.attached) {
       conn.setEditableSizeAndTransform(

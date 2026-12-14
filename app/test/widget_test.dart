@@ -4251,14 +4251,50 @@ duplicate Telegram loop completely stopped.
       ios.setAutocorrect(true);
       ios.showKeyboard();
       tester.testTextInput.log.clear();
-      // Cursor cell at (100, 500), 7 x 13: the virtual caret (180, 160..180) moves onto it.
+      // Cursor cell at (100, 500), 7 x 13: the virtual caret at (180, 160) moves onto it.
       ios.setCursorRect(const Rect.fromLTWH(100, 500, 7, 13));
       final call = tester.testTextInput.log.singleWhere(
         (c) => c.method == 'TextInput.setEditableSizeAndTransform',
       );
       final m = ((call.arguments as Map)['transform'] as List).cast<double>();
       expect(m[12], -80.0);
-      expect(m[13], 337.0);
+      expect(m[13], 340.0);
+
+      // A typed word gets one cell per character, ending at the caret, so the highlight iOS
+      // draws from these rects covers the word and no more. The padding before it gives way.
+      ios.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 16}notification',
+          selection: const TextSelection.collapsed(offset: 28),
+        ),
+      );
+      final rects = (tester.testTextInput.log
+              .lastWhere((c) => c.method == 'TextInput.setSelectionRects')
+              .arguments as List)
+          .map((r) => (r as List).cast<num>())
+          .toList();
+      expect(rects.length, 28);
+      expect(rects[16].sublist(0, 4), [closeTo(96, 0.02), closeTo(160, 0.02), 7.0, 13.0]);
+      expect(rects[27].sublist(0, 4), [closeTo(173, 0.02), closeTo(160, 0.02), 7.0, 13.0]);
+      expect(rects[0][0], closeTo(8, 0.02));
+
+      // During a space-bar drag iOS moves the selection; a cursor report then moves the view
+      // only, and the rects stay as iOS has them.
+      ios.updateFloatingCursor(
+        RawFloatingCursorPoint(state: FloatingCursorDragState.Start, offset: Offset.zero),
+      );
+      ios.updateEditingValue(
+        TextEditingValue(
+          text: '${' ' * 16}notification',
+          selection: const TextSelection.collapsed(offset: 20),
+        ),
+      );
+      tester.testTextInput.log.clear();
+      ios.setCursorRect(const Rect.fromLTWH(93, 500, 7, 13));
+      expect(
+        tester.testTextInput.log.map((c) => c.method),
+        ['TextInput.setEditableSizeAndTransform'],
+      );
       ios.detach();
     },
   );
