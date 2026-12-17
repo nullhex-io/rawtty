@@ -913,6 +913,62 @@ void main() {
     },
   );
 
+  test('A hidden app gives up its terminal and takes it back when shown', () async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_hidden_release_test_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    const host = SavedHost(
+      id: 'h1',
+      name: 'dex',
+      routes: ['192.0.2.10:22'],
+      username: 'matt',
+      hostKeyPins: ['SHA256:abc'],
+      remoteCommand: 'herdr-core connect',
+      sshKeyRef: 'k1',
+    );
+    await store.load();
+    final controller = HostController(
+      store: store,
+      pushService: PushService(deepLinkRouter: DeepLinkRouter()),
+    );
+    final terminals = [_term(address: 't1', name: 'claude', statusState: 'idle')];
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: host,
+      selectedTerminalId: 't1',
+      activeAttachGen: BigInt.one,
+      terminals: terminals,
+    );
+    final calls = <String?>[];
+    controller.attachOverride = calls.add;
+
+    // Losing focus while still on screen, as in split screen, keeps the terminal.
+    controller.onAppLifecycleChanged(foreground: false);
+    expect(calls, isEmpty);
+    controller.onAppLifecycleChanged(foreground: false, hidden: true);
+    expect(calls, equals([null]));
+
+    // A push wakes the hidden app and it reconnects: that must not attach.
+    controller.debugHostEvent(
+      HostEvent(
+        kind: 'state_sync',
+        terminals: terminals,
+        spaces: const [],
+        attachGen: BigInt.zero,
+        turn: BigInt.zero,
+      ),
+    );
+    expect(calls, equals([null]));
+
+    // Shown again without focus, as when returning to a split screen: attach once.
+    controller.onAppLifecycleChanged(foreground: false);
+    expect(calls, equals([null, 't1']));
+    controller.onAppLifecycleChanged(foreground: true);
+    expect(calls, equals([null, 't1']));
+  });
+
   test('HostController keeps input order and keeps a refused chat prompt', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_input_order_test_');
     addTearDown(() {

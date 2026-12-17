@@ -127,7 +127,10 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
       widget.controller.onAppLifecycleChanged(foreground: true);
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
-      widget.controller.onAppLifecycleChanged(foreground: false);
+      widget.controller.onAppLifecycleChanged(
+        foreground: false,
+        hidden: state == AppLifecycleState.paused,
+      );
     }
   }
 

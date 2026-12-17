@@ -432,6 +432,10 @@ class HostController extends ChangeNotifier {
   int _rows = 24;
   bool _isForeground = true;
 
+  // The host sizes a terminal for the viewer that attached last, and a push wakes a hidden app
+  // long enough to reconnect. So a hidden app holds no terminal until it is shown again.
+  bool _hidden = false;
+
   String? _terminalEndedReason;
   int? _terminalEndedExitCode;
 
@@ -459,6 +463,10 @@ class HostController extends ChangeNotifier {
 
   @visibleForTesting
   void Function(List<int> bytes)? sendRawBytesOverride;
+
+  /// Called in place of the bridge with the terminal being attached, or null for a detach.
+  @visibleForTesting
+  void Function(String? terminalId)? attachOverride;
 
   @visibleForTesting
   Future<void> Function(List<int> bytes)? hostSendInputOverride;
@@ -744,17 +752,39 @@ class HostController extends ChangeNotifier {
     }
   }
 
-  void onAppLifecycleChanged({required bool foreground}) {
+  /// [hidden] is false while the app has only lost focus and is still on screen.
+  void onAppLifecycleChanged({required bool foreground, bool hidden = false}) {
     _isForeground = foreground;
+    final wasHidden = _hidden;
+    _hidden = hidden;
+    final h = _activeHost;
+    if (hidden && !wasHidden && h != null) {
+      _activeAttachGen = BigInt.zero;
+      _attachInFlightTid = null;
+      final detach = attachOverride;
+      if (detach != null) {
+        detach(null);
+      } else {
+        unawaited(RawttyBridge.detachHostTerminal(h.id).catchError((_) {}));
+      }
+      notifyListeners();
+    }
     if (!foreground) {
       _seenDwellTimer?.cancel();
       unawaited(store.flushNow());
-    } else {
-      final h = _activeHost;
-      if (h != null && _connectionState == 'connected') {
-        // 4 s liveness probe catches silent half-open sockets immediately after iOS/Android resume!
-        unawaited(RawttyBridge.pingHost(h.id).catchError((_) {}));
+    } else if (h != null && _connectionState == 'connected') {
+      // 4 s liveness probe catches silent half-open sockets immediately after iOS/Android resume!
+      unawaited(RawttyBridge.pingHost(h.id).catchError((_) {}));
+    }
+    if (wasHidden && !hidden) {
+      // On screen again, focused or not.
+      if (_selectedTerminalId == null) {
+        _selectDefaultTerminal();
+      } else {
+        _reattachSelected();
       }
+    }
+    if (foreground) {
       // Another device may have sized the terminal while this one was away.
       _sendViewportGrid();
       _scheduleSeenMarkIfEligible();
@@ -773,6 +803,8 @@ class HostController extends ChangeNotifier {
       return;
     }
 
+    // Opening a session, as a tap on a notification does, is use of the app.
+    _hidden = false;
     _seenDwellTimer?.cancel();
     _pendingSeenTid = null;
     _pendingSeenTurn = null;
@@ -839,6 +871,62 @@ class HostController extends ChangeNotifier {
     _cols = cols;
     _rows = rows;
     _sendViewportGrid();
+  }
+
+  /// With no terminal picked yet: the saved one if it is live, else the live one that most
+  /// needs attention.
+  void _selectDefaultTerminal() {
+    final prefTid = store.prefs.lastTerminalId;
+    final livePrefExists = prefTid != null &&
+        _terminals.any(
+          (t) => t.address == prefTid && SessionClassifier.isLive(t),
+        );
+    if (livePrefExists) {
+      unawaited(selectTerminal(prefTid));
+    } else {
+      final sortedLive = SessionClassifier.filterAndSort(
+        _terminals,
+        filter: SessionFilterMode.all,
+        sort: SessionSortMode.attention,
+      );
+      if (sortedLive.isNotEmpty) {
+        unawaited(selectTerminal(sortedLive.first.address));
+      }
+    }
+  }
+
+  /// Attaches the selected live terminal again when no attach is held or on its way.
+  void _reattachSelected() {
+    final host = _activeHost;
+    final cur = selectedTerminal;
+    if (host == null ||
+        cur == null ||
+        cur.state != 'live' ||
+        _connectionState != 'connected' ||
+        _activeAttachGen != BigInt.zero ||
+        _attachInFlightTid == cur.address) {
+      return;
+    }
+    final targetTid = cur.address;
+    _attachInFlightTid = targetTid;
+    final attach = attachOverride;
+    if (attach != null) {
+      attach(targetTid);
+      return;
+    }
+    unawaited(
+      RawttyBridge.attachHostTerminal(
+        hostId: host.id,
+        terminalId: targetTid,
+        cols: _cols,
+        rows: _rows,
+        resumed: true,
+      ).catchError((_) {
+        if (_attachInFlightTid == targetTid) {
+          _attachInFlightTid = null;
+        }
+      }),
+    );
   }
 
   /// The host sizes a terminal for the viewer that last sent its size or typed.
@@ -1217,25 +1305,9 @@ class HostController extends ChangeNotifier {
         _spaces = ev.spaces;
         _pruneDeadPinsForActiveHost();
 
-        // If user hasn't picked a terminal yet, select preferred saved live terminal or top attention live terminal.
         if (_selectedTerminalId == null && _terminals.isNotEmpty) {
-          final prefTid = store.prefs.lastTerminalId;
-          final livePrefExists = prefTid != null &&
-              _terminals.any(
-                (t) => t.address == prefTid && SessionClassifier.isLive(t),
-              );
-          if (livePrefExists) {
-            unawaited(selectTerminal(prefTid));
-          } else {
-            final sortedLive = SessionClassifier.filterAndSort(
-              _terminals,
-              filter: SessionFilterMode.all,
-              sort: SessionSortMode.attention,
-            );
-            if (sortedLive.isNotEmpty) {
-              unawaited(selectTerminal(sortedLive.first.address));
-            }
-          }
+          // A hidden app picks its terminal when it is shown.
+          if (!_hidden) _selectDefaultTerminal();
         } else if (_selectedTerminalId != null &&
             _connectionState == 'connected') {
           final cur = selectedTerminal;
@@ -1249,24 +1321,8 @@ class HostController extends ChangeNotifier {
                 : 'Session ${cur.state}';
             _terminalEndedExitCode = cur.exitCode;
             _activeAttachGen = BigInt.zero;
-          } else if (_activeAttachGen == BigInt.zero &&
-              _attachInFlightTid != cur.address &&
-              _activeHost != null) {
-            final targetTid = cur.address;
-            _attachInFlightTid = targetTid;
-            unawaited(
-              RawttyBridge.attachHostTerminal(
-                hostId: _activeHost!.id,
-                terminalId: targetTid,
-                cols: _cols,
-                rows: _rows,
-                resumed: true,
-              ).catchError((_) {
-                if (_attachInFlightTid == targetTid) {
-                  _attachInFlightTid = null;
-                }
-              }),
-            );
+          } else if (!_hidden) {
+            _reattachSelected();
           }
         }
         _scheduleSeenMarkIfEligible();
@@ -1274,7 +1330,7 @@ class HostController extends ChangeNotifier {
         notifyListeners();
 
       case 'attach_ready':
-        if (ev.terminalAddress == _selectedTerminalId) {
+        if (ev.terminalAddress == _selectedTerminalId && !_hidden) {
           _activeAttachGen = ev.attachGen;
           // A fresh attach starts at the live screen, once its first snapshot replaces the grid.
           _viewScrolled = false;
@@ -1415,6 +1471,9 @@ class HostController extends ChangeNotifier {
     list[idx] = transform(list[idx]);
     notifyListeners();
   }
+
+  @visibleForTesting
+  void debugHostEvent(HostEvent ev) => _onHostEvent(ev);
 
   @visibleForTesting
   void debugSeedSession({
