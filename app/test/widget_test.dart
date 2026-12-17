@@ -1684,6 +1684,79 @@ duplicate Telegram loop completely stopped.
   );
 
   testWidgets(
+    'A swipe that starts just inside Android\'s back gesture zone opens the sessions drawer',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_edge_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      const host = SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'matt',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      );
+      await tester.runAsync(() async {
+        await store.load();
+        await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+      });
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        activeHost: host,
+        selectedTerminalId: 't1',
+        terminals: [_term(address: 't1', name: 'shell', foregroundName: 'bash')],
+      );
+
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(400, 800),
+              systemGestureInsets: EdgeInsets.symmetric(horizontal: 32),
+            ),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold).first);
+      expect(scaffold.isDrawerOpen, isFalse);
+      // x = 40 is past the 32pt the system keeps for back, and past Flutter's default 20pt strip.
+      // The same distance in from the right must not bring out the push drawer.
+      await tester.dragFrom(const Offset(360, 400), const Offset(-250, 0));
+      await tester.pumpAndSettle();
+      expect(scaffold.isEndDrawerOpen, isFalse);
+      await tester.dragFrom(const Offset(40, 400), const Offset(250, 0));
+      await tester.pumpAndSettle();
+      expect(scaffold.isDrawerOpen, isTrue);
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  testWidgets(
     'Raw VT keybar Enter and floating D-pad overlay emit arrows, Enter, and Space without opening keyboard',
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_nav_test_');

@@ -208,6 +208,11 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     if (traits.isWideSplit && _drawerOpen) {
       _drawerOpen = false;
     }
+    // Android's back gesture owns the screen edge, so the drawer's drag strip must reach past it.
+    final backGestureLeft = MediaQuery.systemGestureInsetsOf(context).left;
+    final drawerEdgeDragWidth = backGestureLeft > traits.viewPadding.left
+        ? backGestureLeft + 20.0
+        : null;
 
     return ListenableBuilder(
       listenable: Listenable.merge([widget.store, widget.controller]),
@@ -338,6 +343,9 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
               key: _scaffoldKey,
               backgroundColor: theme.scaffoldBg,
               resizeToAvoidBottomInset: true,
+              drawerEdgeDragWidth: drawerEdgeDragWidth,
+              // The width is shared with the push drawer on the right: do not widen that one.
+              endDrawerEnableOpenDragGesture: drawerEdgeDragWidth == null,
               onDrawerChanged: (open) {
                 if (_drawerOpen != open) {
                   setState(() => _drawerOpen = open);
