@@ -340,7 +340,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
           mainArea = hoistedSessionPane;
         }
 
-        return Stack(
+        final shell = Stack(
           children: [
             Scaffold(
               key: _scaffoldKey,
@@ -441,6 +441,21 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                 ),
               ),
           ],
+        );
+        // On the phone layout Android's back, which a swipe from the bezel is, brings out the
+        // sessions drawer instead of leaving the app. With a drawer open, back closes it.
+        return PopScope(
+          canPop: traits.isWideSplit || !hasHosts,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            final st = _scaffoldKey.currentState;
+            if (st != null && st.isEndDrawerOpen) {
+              st.closeEndDrawer();
+            } else {
+              _toggleSessionsDrawer();
+            }
+          },
+          child: shell,
         );
       },
     );

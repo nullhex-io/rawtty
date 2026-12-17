@@ -1805,6 +1805,14 @@ duplicate Telegram loop completely stopped.
       await tester.pumpAndSettle();
       expect(scaffold.isDrawerOpen, isTrue);
 
+      // A swipe from the bezel is Android's back: it closes the drawer, then opens it again.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(scaffold.isDrawerOpen, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(scaffold.isDrawerOpen, isTrue);
+
       controller.dispose();
       push.dispose();
       router.dispose();
