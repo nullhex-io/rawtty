@@ -2455,6 +2455,61 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  test('Raw VT draws box-drawing characters on the cell grid, not as text', () {
+    TerminalRun run(String text) => TerminalRun(
+          startCol: 0,
+          colSpan: text.length,
+          text: text,
+          fgArgb: 0xFFE6EAF0,
+          bgArgb: 0xFF0C0E12,
+          flags: 0,
+          isWide: false,
+        );
+    final vm = TerminalViewModel()
+      ..applySnapshot(
+        TerminalSnapshot(
+          cols: 10,
+          rows: 2,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 0, visible: false, style: 1),
+          // A table's text row and the border under it: both cross column 2.
+          dirtyRows: [
+            DirtyRow(y: 0, runs: [run('ab│c')]),
+            DirtyRow(y: 1, runs: [run('──┼─')]),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+    final metrics = TerminalCellMetrics.measure(fontSize: 14, devicePixelRatio: 1);
+    final w = metrics.cellWidth;
+    final h = metrics.cellHeight;
+    final painter = TerminalPainter(
+      viewModel: vm,
+      metrics: metrics,
+      theme: RawttyThemePreset.all.first,
+    );
+    final lineX = (2 * w + w / 2 - 0.5).roundToDouble();
+    bool rect(Symbol method, List<dynamic> args, bool Function(Rect r) test) =>
+        method == #drawRect && test(args[0] as Rect);
+    expect(
+      (Canvas canvas) => painter.paint(canvas, Size(10 * w, 2 * h)),
+      paints
+        // The bar in the text row runs the height of its cell, in column 2.
+        ..something((m, a) => rect(m, a, (r) => r.left == lineX && r.top == 0))
+        ..something((m, a) => rect(m, a, (r) => r.left == lineX && r.bottom == h))
+        // The rule under it fills column 0 from edge to edge, leaving no gap between cells.
+        ..something((m, a) => rect(m, a, (r) => r.left == 0 && r.top > h))
+        ..something((m, a) => rect(m, a, (r) => r.right == w && r.top > h))
+        // The joint continues the bar's line to the bottom of its row.
+        ..something((m, a) => rect(m, a, (r) => r.left == lineX && r.bottom == 2 * h)),
+    );
+  });
+
   test(
     'TerminalViewModel bumps rowVersions only for dirty rows and advances monotonically on reset',
     () {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -76,6 +77,47 @@ class TerminalCellMetrics {
   }
 }
 
+/// How each box-drawing character U+2500..U+257F is drawn, as hex digits `MMMFNURDL`:
+/// the weight of the up, right, down and left arm (1 light, 2 heavy, 3 double), N dashes
+/// per cell, F = 1 for a rounded corner or 2 for diagonals (L = 1 rising, 2 falling), and
+/// for a character with a double line MMM, which of the nine squares where its lines
+/// meet are filled (bit 0 top left, row by row).
+///
+/// These are drawn on the cell grid, not as text: a font that lacks them hands them to a
+/// fallback font of another width, which pushes a table's borders out of line with its
+/// text, and glyphs leave gaps between cells and rows.
+const List<int> _kBoxSpecs = [
+  0x0101, 0x0202, 0x1010, 0x2020, 0x30101, 0x30202, 0x31010, 0x32020, // ─━│┃┄┅┆┇
+  0x40101, 0x40202, 0x41010, 0x42020, 0x0110, 0x0210, 0x0120, 0x0220, // ┈┉┊┋┌┍┎┏
+  0x0011, 0x0012, 0x0021, 0x0022, 0x1100, 0x1200, 0x2100, 0x2200, // ┐┑┒┓└┕┖┗
+  0x1001, 0x1002, 0x2001, 0x2002, 0x1110, 0x1210, 0x2110, 0x1120, // ┘┙┚┛├┝┞┟
+  0x2120, 0x2210, 0x1220, 0x2220, 0x1011, 0x1012, 0x2011, 0x1021, // ┠┡┢┣┤┥┦┧
+  0x2021, 0x2012, 0x1022, 0x2022, 0x0111, 0x0112, 0x0211, 0x0212, // ┨┩┪┫┬┭┮┯
+  0x0121, 0x0122, 0x0221, 0x0222, 0x1101, 0x1102, 0x1201, 0x1202, // ┰┱┲┳┴┵┶┷
+  0x2101, 0x2102, 0x2201, 0x2202, 0x1111, 0x1112, 0x1211, 0x1212, // ┸┹┺┻┼┽┾┿
+  0x2111, 0x1121, 0x2121, 0x2112, 0x2211, 0x1122, 0x1221, 0x2212, // ╀╁╂╃╄╅╆╇
+  0x1222, 0x2122, 0x2221, 0x2222, 0x20101, 0x20202, 0x21010, 0x22020, // ╈╉╊╋╌╍╎╏
+  0x1C7000303, 0x16D003030, 0x196000310, 0x178000130, 0x14F000330, 0x0D3000013, // ═║╒╓╔╕
+  0x178000031, 0x167000033, 0x196001300, 0x03D003100, 0x1CD003300, 0x0D3001003, // ╖╗╘╙╚╛
+  0x03D003001, 0x1E5003003, 0x196001310, 0x16D003130, 0x14D003330, 0x0D3001013, // ╜╝╞╟╠╡
+  0x16D003031, 0x165003033, 0x1C7000313, 0x178000131, 0x147000333, 0x1C7001303, // ╢╣╤╥╦╧
+  0x03D003101, 0x1C5003303, 0x1D7001313, 0x17D003131, 0x145003333, // ╨╩╪╫╬
+  0x100110, 0x100011, 0x101001, 0x101100, 0x200001, 0x200002, 0x200003, // ╭╮╯╰╱╲╳
+  0x0001, 0x1000, 0x0100, 0x0010, 0x0002, 0x2000, 0x0200, 0x0020, // ╴╵╶╷╸╹╺╻
+  0x0201, 0x1020, 0x0102, 0x2010, // ╼╽╾╿
+];
+
+int _boxSpec(int codeUnit) =>
+    codeUnit >= 0x2500 && codeUnit <= 0x257F ? _kBoxSpecs[codeUnit - 0x2500] : 0;
+
+class _CachedBox {
+  const _CachedBox(this.col, this.spec, this.color);
+
+  final int col;
+  final int spec;
+  final Color color;
+}
+
 class _CachedBgRect {
   const _CachedBgRect({
     required this.left,
@@ -107,11 +149,13 @@ class _CachedRowEntry {
     required this.version,
     required this.bgs,
     required this.runs,
+    required this.boxes,
   });
 
   final int version;
   final List<_CachedBgRect> bgs;
   final List<_CachedTextRun> runs;
+  final List<_CachedBox> boxes;
 
   void dispose() {
     for (final r in runs) {
@@ -197,6 +241,7 @@ class TerminalRowRenderCache {
     final letterGap = metrics.cellWidth - metrics.rawCellWidth;
     final bgs = <_CachedBgRect>[];
     final cachedRuns = <_CachedTextRun>[];
+    final boxes = <_CachedBox>[];
 
     for (final run in runs) {
       if (run.bgArgb != viewModel.defaultBgArgb) {
@@ -236,6 +281,28 @@ class TerminalRowRenderCache {
           ? baseFg.withValues(alpha: 0.6)
           : baseFg;
 
+      // Box-drawing characters leave the text, a space holding their cell.
+      var text = run.text;
+      if (!run.isWide && text.codeUnits.any((u) => _boxSpec(u) != 0)) {
+        final kept = StringBuffer();
+        var col = run.startCol;
+        for (final cell in text.characters) {
+          final spec = cell.length == 1 ? _boxSpec(cell.codeUnitAt(0)) : 0;
+          if (spec != 0) {
+            boxes.add(_CachedBox(col, spec, fgColor));
+            kept.write(' ');
+          } else {
+            kept.write(cell);
+          }
+          col++;
+        }
+        text = kept.toString();
+        if (text.trim().isEmpty &&
+            (run.flags & (_kRunFlagUnderline | _kRunFlagStrikethrough)) == 0) {
+          continue;
+        }
+      }
+
       final TextDecoration decoration;
       final hasUl = (run.flags & _kRunFlagUnderline) != 0;
       final hasSt = (run.flags & _kRunFlagStrikethrough) != 0;
@@ -254,7 +321,7 @@ class TerminalRowRenderCache {
 
       final tp = TextPainter(
         text: TextSpan(
-          text: run.text,
+          text: text,
           style: TextStyle(
             fontFamily: metrics.fontFamily,
             fontFamilyFallback: const ['Noto Sans Mono', 'Courier', 'sans-serif'],
@@ -289,6 +356,7 @@ class TerminalRowRenderCache {
       version: version,
       bgs: bgs,
       runs: cachedRuns,
+      boxes: boxes,
     );
     _rows[y] = entry;
     return entry;
@@ -325,6 +393,144 @@ class TerminalPainter extends CustomPainter {
   final bool transparentDefaultBg;
   final bool anchorBottomOnOverflow;
   final int _version;
+
+  /// Draws one box-drawing character ([_kBoxSpecs]) so that its lines meet the edges of
+  /// its cell, where the next cell's lines start.
+  static void _paintBox(
+    Canvas canvas,
+    int spec,
+    double x,
+    double top,
+    double w,
+    double h,
+    Paint paint,
+  ) {
+    final light = math.max(1.0, (h / 14).roundToDouble());
+    double thick(int weight) => weight == 2 ? light * 2 : light;
+    final up = spec >> 12 & 0xF;
+    final right = spec >> 8 & 0xF;
+    final down = spec >> 4 & 0xF;
+    final left = spec & 0xF;
+    final dashes = spec >> 16 & 0xF;
+    // Whole pixels, so every cell of a column or row draws its line in the same place.
+    double lineX(int weight) => (x + w / 2 - thick(weight) / 2).roundToDouble();
+    double lineY(int weight) => (top + h / 2 - thick(weight) / 2).roundToDouble();
+    final vWeight = math.max(up, down);
+    final hWeight = math.max(left, right);
+
+    Paint stroke() => Paint()
+      ..color = paint.color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = light;
+    if (spec & 0x200000 != 0) {
+      if (left & 1 != 0) {
+        canvas.drawLine(Offset(x, top + h), Offset(x + w, top), stroke());
+      }
+      if (left & 2 != 0) {
+        canvas.drawLine(Offset(x, top), Offset(x + w, top + h), stroke());
+      }
+      return;
+    }
+    if (spec >> 24 != 0) {
+      // Double lines are two light lines a light line apart. Where the character's lines
+      // meet, three squares by three, the table says which squares belong to them.
+      double colX(int i) => lineX(1) + i * light;
+      double rowY(int j) => lineY(1) + j * light;
+      for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+          if (spec >> (24 + (j + 1) * 3 + i + 1) & 1 != 0) {
+            canvas.drawRect(Rect.fromLTWH(colX(i), rowY(j), light, light), paint);
+          }
+        }
+      }
+      void arm(int weight, Rect Function(int offset) line) {
+        if (weight == 1) {
+          canvas.drawRect(line(0), paint);
+        } else if (weight == 3) {
+          canvas.drawRect(line(-1), paint);
+          canvas.drawRect(line(1), paint);
+        }
+      }
+
+      arm(up, (o) => Rect.fromLTRB(colX(o), top, colX(o) + light, rowY(-1)));
+      arm(down, (o) => Rect.fromLTRB(colX(o), rowY(1) + light, colX(o) + light, top + h));
+      arm(left, (o) => Rect.fromLTRB(x, rowY(o), colX(-1), rowY(o) + light));
+      arm(right, (o) => Rect.fromLTRB(colX(1) + light, rowY(o), x + w, rowY(o) + light));
+      return;
+    }
+    if (spec & 0x100000 != 0) {
+      // A rounded corner: one vertical and one horizontal arm joined by a curve.
+      final cx = lineX(1) + light / 2;
+      final cy = lineY(1) + light / 2;
+      final ySign = down != 0 ? 1.0 : -1.0;
+      final xSign = right != 0 ? 1.0 : -1.0;
+      // No further than the nearer edge the curve heads for.
+      final r = math.min(
+        right != 0 ? x + w - cx : cx - x,
+        down != 0 ? top + h - cy : cy - top,
+      );
+      final path = Path()
+        ..moveTo(cx, down != 0 ? top + h : top)
+        ..lineTo(cx, cy + ySign * r)
+        ..quadraticBezierTo(cx, cy, cx + xSign * r, cy)
+        ..lineTo(right != 0 ? x + w : x, cy);
+      canvas.drawPath(path, stroke());
+      return;
+    }
+    if (dashes != 0) {
+      final gap = (hWeight != 0 ? w : h) / dashes / 5;
+      for (var i = 0; i < dashes; i++) {
+        canvas.drawRect(
+          hWeight != 0
+              ? Rect.fromLTRB(
+                  x + w * i / dashes + gap,
+                  lineY(hWeight),
+                  x + w * (i + 1) / dashes - gap,
+                  lineY(hWeight) + thick(hWeight),
+                )
+              : Rect.fromLTRB(
+                  lineX(vWeight),
+                  top + h * i / dashes + gap,
+                  lineX(vWeight) + thick(vWeight),
+                  top + h * (i + 1) / dashes - gap,
+                ),
+          paint,
+        );
+      }
+      return;
+    }
+    // The middle, where the arms meet, is drawn once and each arm stops at it: nothing
+    // overlaps, so a faint line keeps one shade along its length.
+    final midLeft = lineX(math.max(vWeight, 1));
+    final midRight = midLeft + thick(math.max(vWeight, 1));
+    final midTop = lineY(math.max(hWeight, 1));
+    final midBottom = midTop + thick(math.max(hWeight, 1));
+    canvas.drawRect(Rect.fromLTRB(midLeft, midTop, midRight, midBottom), paint);
+    if (up != 0) {
+      canvas.drawRect(
+        Rect.fromLTRB(lineX(up), top, lineX(up) + thick(up), midTop),
+        paint,
+      );
+    }
+    if (down != 0) {
+      canvas.drawRect(
+        Rect.fromLTRB(lineX(down), midBottom, lineX(down) + thick(down), top + h),
+        paint,
+      );
+    }
+    if (left != 0) {
+      canvas.drawRect(
+        Rect.fromLTRB(x, lineY(left), midLeft, lineY(left) + thick(left)),
+        paint,
+      );
+    }
+    if (right != 0) {
+      canvas.drawRect(
+        Rect.fromLTRB(midRight, lineY(right), x + w, lineY(right) + thick(right)),
+        paint,
+      );
+    }
+  }
 
   static Color _adaptLightFg(Color c) {
     // Darken bright ANSI text (white/light-gray/bright-yellow) on light daylight backgrounds
@@ -381,6 +587,9 @@ class TerminalPainter extends CustomPainter {
       anchorBottomOnOverflow: anchorBottomOnOverflow,
     );
     final rectPaint = Paint();
+    // Not anti-aliased: on a screen with a fractional pixel ratio the rectangles of a
+    // box-drawing character meet between pixels, and smoothed edges would leave seams.
+    final boxPaint = Paint()..isAntiAlias = false;
     final urlUnderlinePaint = Paint()
       ..color = theme.accentColor.withValues(alpha: 0.82)
       ..strokeWidth = 1.1;
@@ -443,6 +652,11 @@ class TerminalPainter extends CustomPainter {
           } else {
             r.painter.paint(canvas, Offset(r.x, top));
           }
+        }
+
+        for (final b in cached.boxes) {
+          boxPaint.color = b.color;
+          _paintBox(canvas, b.spec, b.col * cellW, top, cellW, cellH, boxPaint);
         }
 
         // Pass 2.2: Highlighted hyperlink underlines (O(1) cached by contentVersion, supports wrapped URLs)
