@@ -1895,7 +1895,7 @@ where
                         let _ = high_tx.try_send(Frame::close(old.channel));
                     }
                     let (ep, gen) = input_gate.begin_attach(terminal_id.clone());
-                    match send_rpc(
+                    let attach_rpc = send_rpc(
                         "terminal.attach".into(),
                         json!({
                             "terminal": terminal_id,
@@ -1906,7 +1906,30 @@ where
                         }),
                         true,
                         RPC_TIMEOUT,
-                    ).await {
+                    );
+                    // An app shown again attaches at once, often on a socket that died while it
+                    // was hidden. This loop reads no commands while the attach is awaited, so the
+                    // attach carries its own probe with the liveness timeout.
+                    let mut attach_rpc = attach_rpc;
+                    let mut probe = send_rpc("server.status".into(), json!({}), true, PING_TIMEOUT);
+                    let mut probing = true;
+                    let attach_res = loop {
+                        tokio::select! {
+                            res = &mut attach_rpc => break Some(res),
+                            res = &mut probe, if probing => {
+                                if !matches!(res, Ok(Ok(_))) {
+                                    break None;
+                                }
+                                probing = false;
+                            }
+                        }
+                    };
+                    let Some(attach_res) = attach_res else {
+                        break ConnectedExit::ReconnectImmediate(
+                            "Connection liveness probe failed".into(),
+                        );
+                    };
+                    match attach_res {
                         Ok(Ok(att_val)) => {
                             if let Ok(att) = serde_json::from_value::<AttachResultWire>(att_val) {
                                 // The terminal's size as the host reports it; another viewer may own it.
