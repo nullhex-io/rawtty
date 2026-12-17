@@ -373,90 +373,7 @@ async fn run_notify_session(
                 let tid = params.get("terminal").and_then(|v| v.as_str()).unwrap_or("");
                 let data = params.get("data").unwrap_or(&Value::Null);
 
-                match ev_type {
-                    "created" => {
-                        if let Some(ts) = LiveTermState::from_wire(data) {
-                            terms.insert(ts.address.clone(), ts);
-                        }
-                    }
-                    "removed" | "finished" | "lost" => {
-                        pending.remove(tid);
-                        if ev_type == "removed" {
-                            terms.remove(tid);
-                        }
-                    }
-                    "restarted" => {
-                        pending.remove(tid);
-                        if let Some(t) = terms.get_mut(tid) {
-                            t.status_state.clear();
-                            t.turn = data.get("turn").and_then(|v| v.as_u64()).unwrap_or(0);
-                            t.seen_turn = data
-                                .pointer("/labels/herdr.seen")
-                                .and_then(|v| v.as_str())
-                                .and_then(|s| s.trim().parse::<u64>().ok())
-                                .unwrap_or(0);
-                            if let Some(cm) = data.get("created_ms").and_then(|v| v.as_u64()) {
-                                t.created_ms = cm;
-                            }
-                        }
-                    }
-                    "labels" => {
-                        if let Some(t) = terms.get_mut(tid) {
-                            let lbls = data.get("labels").unwrap_or(data);
-                            if let Some(seen) = lbls.get("herdr.seen").and_then(|v| v.as_str()).and_then(|s| s.trim().parse::<u64>().ok()) {
-                                t.seen_turn = t.seen_turn.max(seen);
-                                if t.seen_turn >= t.turn {
-                                    // Cancel pending 'done' alert if user already viewed the terminal!
-                                    if pending.get(tid).is_some_and(|p| p.expected_state == "done") {
-                                        pending.remove(tid);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    "turn" => {
-                        if let Some(t) = terms.get_mut(tid) {
-                            if let Some(turn) = data.get("turn").and_then(|v| v.as_u64()).or_else(|| data.as_u64()) {
-                                t.turn = turn;
-                            }
-                        }
-                    }
-                    "status" => {
-                        if let Some(t) = terms.get_mut(tid) {
-                            if let Some(turn) = data.get("turn").and_then(|v| v.as_u64()) {
-                                t.turn = turn;
-                            }
-                            let explicit_st = data.get("status").or_else(|| {
-                                if data.get("state").is_some() { Some(data) } else { None }
-                            });
-                            if let Some(st) = explicit_st {
-                                let new_state = st.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                let prev_state = t.status_state.clone();
-                                t.status_state = new_state.clone();
-                                t.status_kind = st.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                t.status_msg = st.get("msg").or_else(|| st.get("message")).and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                t.status_title = st.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                if let Some(app) = st.get("app").and_then(|v| v.as_str()) {
-                                    t.status_app = app.to_string();
-                                }
-
-                                if new_state != prev_state {
-                                    if let Some(delay) = should_schedule_alert(&new_state, t.turn, t.seen_turn) {
-                                        pending.insert(tid.to_string(), PendingAlert {
-                                            terminal_id: tid.to_string(),
-                                            expected_state: new_state,
-                                            expected_turn: t.turn,
-                                            fire_at: Instant::now() + delay,
-                                        });
-                                    } else {
-                                        pending.remove(tid);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+                apply_core_event(&mut terms, &mut pending, ev_type, tid, data);
             }
             _ = tick.tick() => {
                 let now = Instant::now();
@@ -485,6 +402,115 @@ async fn run_notify_session(
                 }
             }
         }
+    }
+}
+
+/// Applies one herdr-core event to the tracked terminals and the pending alerts.
+fn apply_core_event(
+    terms: &mut HashMap<String, LiveTermState>,
+    pending: &mut HashMap<String, PendingAlert>,
+    ev_type: &str,
+    tid: &str,
+    data: &Value,
+) {
+    match ev_type {
+        "created" => {
+            if let Some(ts) = LiveTermState::from_wire(data) {
+                terms.insert(ts.address.clone(), ts);
+            }
+        }
+        "removed" | "finished" | "lost" => {
+            pending.remove(tid);
+            if ev_type == "removed" {
+                terms.remove(tid);
+            }
+        }
+        "restarted" => {
+            pending.remove(tid);
+            if let Some(t) = terms.get_mut(tid) {
+                t.status_state.clear();
+                t.turn = data.get("turn").and_then(|v| v.as_u64()).unwrap_or(0);
+                t.seen_turn = data
+                    .pointer("/labels/herdr.seen")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                if let Some(cm) = data.get("created_ms").and_then(|v| v.as_u64()) {
+                    t.created_ms = cm;
+                }
+            }
+        }
+        "labels" => {
+            if let Some(t) = terms.get_mut(tid) {
+                let lbls = data.get("labels").unwrap_or(data);
+                if let Some(seen) = lbls.get("herdr.seen").and_then(|v| v.as_str()).and_then(|s| s.trim().parse::<u64>().ok()) {
+                    t.seen_turn = t.seen_turn.max(seen);
+                    if t.seen_turn >= t.turn {
+                        // Cancel pending 'done' alert if user already viewed the terminal!
+                        if pending.get(tid).is_some_and(|p| p.expected_state == "done") {
+                            pending.remove(tid);
+                        }
+                    }
+                }
+            }
+        }
+        "turn" => {
+            if let Some(t) = terms.get_mut(tid) {
+                if let Some(turn) = data.get("turn").and_then(|v| v.as_u64()).or_else(|| data.as_u64()) {
+                    t.turn = turn;
+                    // herdr-core counts a turn when it ends and sends `status` before `turn`,
+                    // so the status arm compared `done` against the old counter.
+                    if t.status_state == "done" {
+                        if let Some(delay) = should_schedule_alert("done", t.turn, t.seen_turn) {
+                            pending.insert(tid.to_string(), PendingAlert {
+                                terminal_id: tid.to_string(),
+                                expected_state: "done".to_string(),
+                                expected_turn: t.turn,
+                                fire_at: Instant::now() + delay,
+                            });
+                        }
+                    } else if let Some(p) = pending.get_mut(tid) {
+                        // A blocked or error alert waiting out its debounce stays valid.
+                        p.expected_turn = t.turn;
+                    }
+                }
+            }
+        }
+        "status" => {
+            if let Some(t) = terms.get_mut(tid) {
+                if let Some(turn) = data.get("turn").and_then(|v| v.as_u64()) {
+                    t.turn = turn;
+                }
+                let explicit_st = data.get("status").or_else(|| {
+                    if data.get("state").is_some() { Some(data) } else { None }
+                });
+                if let Some(st) = explicit_st {
+                    let new_state = st.get("state").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    let prev_state = t.status_state.clone();
+                    t.status_state = new_state.clone();
+                    t.status_kind = st.get("kind").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    t.status_msg = st.get("msg").or_else(|| st.get("message")).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    t.status_title = st.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                    if let Some(app) = st.get("app").and_then(|v| v.as_str()) {
+                        t.status_app = app.to_string();
+                    }
+
+                    if new_state != prev_state {
+                        if let Some(delay) = should_schedule_alert(&new_state, t.turn, t.seen_turn) {
+                            pending.insert(tid.to_string(), PendingAlert {
+                                terminal_id: tid.to_string(),
+                                expected_state: new_state,
+                                expected_turn: t.turn,
+                                fire_at: Instant::now() + delay,
+                            });
+                        } else {
+                            pending.remove(tid);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -660,5 +686,34 @@ mod tests {
         // Different terminal creation incarnation or turn -> not suppressed!
         assert!(!ledger.already_notified("d1", "c1", "t7", 2000, 3, "blocked"));
         assert!(!ledger.already_notified("d1", "c1", "t7", 1000, 4, "blocked"));
+    }
+
+    /// The order herdr-core 0.1.20 sends when a turn ends: `status` first, then `turn`.
+    #[test]
+    fn finished_turn_schedules_done_alert_when_status_precedes_turn() {
+        let mut terms = HashMap::new();
+        let mut pending = HashMap::new();
+        let term = json!({"address": "t7", "turn": 79, "labels": {"herdr.seen": "79"},
+            "status": {"state": "working"}});
+        terms.insert("t7".to_string(), LiveTermState::from_wire(&term).unwrap());
+
+        let status = json!({"reported": true, "status": {"state": "done", "app": "claude-code"}});
+        apply_core_event(&mut terms, &mut pending, "status", "t7", &status);
+        let turn = json!({"state": "done", "turn": 80});
+        apply_core_event(&mut terms, &mut pending, "turn", "t7", &turn);
+        let alert = pending.get("t7").expect("done alert scheduled");
+        assert_eq!((alert.expected_state.as_str(), alert.expected_turn), ("done", 80));
+
+        // A viewer marking the turn seen still cancels it.
+        let seen = json!({"labels": {"herdr.seen": "80"}});
+        apply_core_event(&mut terms, &mut pending, "labels", "t7", &seen);
+        assert!(pending.is_empty());
+
+        // A turn that ends in an error keeps its alert when the counter moves after it.
+        let error = json!({"status": {"state": "error"}});
+        apply_core_event(&mut terms, &mut pending, "status", "t7", &error);
+        apply_core_event(&mut terms, &mut pending, "turn", "t7", &json!({"turn": 81}));
+        let alert = pending.get("t7").expect("error alert kept");
+        assert_eq!((alert.expected_state.as_str(), alert.expected_turn), ("error", 81));
     }
 }
