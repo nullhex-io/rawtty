@@ -561,6 +561,7 @@ class TerminalCanvasWidget extends StatefulWidget {
     this.onCursorRect,
     this.onOpenLabelLink,
     this.tapOpensWithoutCursor = true,
+    this.onArrowKeys,
     this.onOpenUrl,
     this.fontFamily,
     this.lineHeight = 1.15,
@@ -588,6 +589,10 @@ class TerminalCanvasWidget extends StatefulWidget {
   /// Whether any tap calls [onTap] while no cursor is on screen. Pass false when the keyboard
   /// can be opened another way, so a tap on scrolled-back text does not bring it up.
   final bool tapOpensWithoutCursor;
+
+  /// Presses arrow keys to take the cursor to a tapped place in the typing space: [right]
+  /// columns (left when negative) and [down] rows (up when negative).
+  final void Function(int right, int down)? onArrowKeys;
 
   /// A tap on a link whose visible text is not its address ([TerminalUrlMatch.showAddress]).
   final void Function(String url)? onOpenLabelLink;
@@ -658,8 +663,46 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
     );
   }
 
+  /// A tap on another row of the prompt box: the column it aims for once the cursor is on
+  /// that row, counted from the box's top rule because opening the keyboard moves the box.
+  ({int boxRow, int col, DateTime until})? _pendingCursorTap;
+
+  void _moveCursorTo(TerminalCellPos cell) {
+    _pendingCursorTap = null;
+    final press = widget.onArrowKeys;
+    final vm = widget.viewModel;
+    final down = vm.cursorRowsTo(cell.row);
+    if (press == null || down == null) return;
+    if (down == 0) {
+      final right = vm.cursorStepsTo(cell.col);
+      if (right != 0) press(right, 0);
+      return;
+    }
+    // Which column the program puts the cursor in on the new row is its own choice, so the
+    // sideways keys wait until the screen shows where it landed.
+    final boxRow = vm.cursorRowInPromptBox;
+    press(0, down);
+    if (boxRow == null) return;
+    _pendingCursorTap = (
+      boxRow: boxRow + down,
+      col: cell.col,
+      until: DateTime.now().add(const Duration(seconds: 2)),
+    );
+  }
+
   void _onViewModelChanged() {
     _reportCursorRect();
+    final pending = _pendingCursorTap;
+    if (pending != null) {
+      final vm = widget.viewModel;
+      if (DateTime.now().isAfter(pending.until)) {
+        _pendingCursorTap = null;
+      } else if (vm.cursorRowInPromptBox == pending.boxRow) {
+        _pendingCursorTap = null;
+        final right = vm.cursorStepsTo(pending.col);
+        if (right != 0) widget.onArrowKeys?.call(right, 0);
+      }
+    }
     final sel = _selection;
     if (sel == null || !mounted) return;
     final currentText = widget.viewModel.extractText(sel);
@@ -719,6 +762,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
       _selection = null;
       _selectionExpectedText = null;
       _handleDragAnchor = null;
+      _pendingCursorTap = null;
     }
   }
 
@@ -876,6 +920,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                 (!vm.cursor.visible && widget.tapOpensWithoutCursor)) {
               widget.onTap();
             }
+            _moveCursorTo(cell);
           },
           onTapCancel: () => _suppressedTapByFlingStop = false,
           onLongPressStart: (details) {

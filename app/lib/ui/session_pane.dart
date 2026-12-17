@@ -217,6 +217,16 @@ class _SessionPaneState extends State<SessionPane> {
     _input.sendSpecialKey(key);
   }
 
+  /// Arrow keys for a tap on the prompt's text: rows first, then columns.
+  void _pressArrowKeys(int right, int down) {
+    for (var i = down.abs(); i > 0; i--) {
+      _input.sendSpecialKey(down < 0 ? TerminalSpecialKey.up : TerminalSpecialKey.down);
+    }
+    for (var i = right.abs(); i > 0; i--) {
+      _input.sendSpecialKey(right < 0 ? TerminalSpecialKey.left : TerminalSpecialKey.right);
+    }
+  }
+
   /// A link shown as a label hides where it goes: show the address and ask first.
   Future<void> _confirmOpenUrl(String url) async {
     final theme = RawttyThemePreset.byId(widget.store.prefs.themeId);
@@ -692,6 +702,7 @@ class _SessionPaneState extends State<SessionPane> {
                                           _focusNode.requestFocus();
                                           _input.showKeyboard();
                                         },
+                                        onArrowKeys: _pressArrowKeys,
                                         onScrollLines: ctrl.scrollTerminal,
                                         onOpenUrl: (url) =>
                                             unawaited(_openExternalUrl(url)),

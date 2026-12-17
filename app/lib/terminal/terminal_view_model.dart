@@ -374,6 +374,13 @@ class TerminalViewModel extends ChangeNotifier {
   /// screen (the program hid it, or the view is scrolled back) no row counts.
   bool isTypingRow(int row) {
     if (!cursor.visible || cursor.y < 0 || cursor.y >= gridRows.length) return false;
+    final box = _promptBoxRules();
+    if (box != null) return row >= box.$1 && row <= box.$2;
+    return (row - cursor.y).abs() <= 2;
+  }
+
+  /// The rows of the rules an agent draws above and below its prompt box, if it draws both.
+  (int, int)? _promptBoxRules() {
     int? ruleFrom(int step) {
       for (var r = cursor.y + step, n = 1; r >= 0 && r < gridRows.length && n <= 20; r += step, n++) {
         if (_rowCells(r).where(_isBoxDrawingGlyph).length >= 10) return r;
@@ -383,8 +390,45 @@ class TerminalViewModel extends ChangeNotifier {
 
     final above = ruleFrom(-1);
     final below = ruleFrom(1);
-    if (above != null && below != null) return row >= above && row <= below;
-    return (row - cursor.y).abs() <= 2;
+    return above != null && below != null ? (above, below) : null;
+  }
+
+  /// Rows the cursor has to go down (up when negative) to reach [row] after a tap there, or
+  /// null where a tap must not move it. Another row counts only inside an agent's ruled prompt
+  /// box: anywhere else an up or down key would recall history, not move through the text.
+  int? cursorRowsTo(int row) {
+    if (!cursor.visible || cursor.y < 0 || cursor.y >= gridRows.length) return null;
+    if (row == cursor.y) return 0;
+    final box = _promptBoxRules();
+    if (box == null || row <= box.$1 || row >= box.$2) return null;
+    return row - cursor.y;
+  }
+
+  /// The cursor's row counted from the prompt box's top rule, or null outside such a box.
+  /// Unlike a screen row it stays the same when the box is redrawn higher or lower.
+  int? get cursorRowInPromptBox {
+    if (!cursor.visible || cursor.y < 0 || cursor.y >= gridRows.length) return null;
+    final box = _promptBoxRules();
+    return box == null ? null : cursor.y - box.$1;
+  }
+
+  /// Characters the cursor has to go right (left when negative) to reach [col] on its own
+  /// row. A tap beside the text goes to its nearer end; a wide character is one step.
+  int cursorStepsTo(int col) {
+    final cells = _rowCells(cursor.y);
+    // A gutter, an indent or a box's side border is not text the cursor can stand in.
+    bool isText(String c) => c.trim().isNotEmpty && !_isBoxDrawingGlyph(c);
+    final first = cells.indexWhere(isText);
+    final end = cells.lastIndexWhere(isText) + 1;
+    final from = cursor.x.clamp(0, cells.length);
+    // The cursor may already sit outside the text (after a typed space): never pull it in.
+    final lowest = first < 0 || first > from ? from : first;
+    final highest = end > from ? end : from;
+    final to = col.clamp(lowest, highest);
+    final lo = from < to ? from : to;
+    final hi = from < to ? to : from;
+    final steps = cells.sublist(lo, hi).where((c) => c.isNotEmpty).length;
+    return to < from ? -steps : steps;
   }
 
   /// Widest gutter an agent TUI indents a wrapped line under (Claude Code's tool output is 5).

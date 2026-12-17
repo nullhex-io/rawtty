@@ -3310,6 +3310,103 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets(
+    'A tap on the prompt text presses the arrow keys that take the cursor there',
+    (tester) async {
+      DirtyRow row(int y, String text) => DirtyRow(
+            y: y,
+            runs: [
+              TerminalRun(
+                startCol: 0,
+                colSpan: text.length,
+                text: text,
+                fgArgb: 0xFFE6EAF0,
+                bgArgb: 0xFF0C0E12,
+                flags: 0,
+                isWide: false,
+              ),
+            ],
+          );
+      TerminalSnapshot snap(List<String> lines, int x, int y) => TerminalSnapshot(
+            cols: 30,
+            rows: lines.length,
+            defaultFgArgb: 0xFFE6EAF0,
+            defaultBgArgb: 0xFF0C0E12,
+            cursor: CursorSnapshot(x: x, y: y, visible: true, style: 1),
+            dirtyRows: [for (var i = 0; i < lines.length; i++) row(i, lines[i])],
+            fullRedraw: true,
+            title: '',
+            altScreen: false,
+            bracketedPaste: false,
+            appCursorKeys: false,
+          );
+      final rule = '─' * 30;
+      final box = ['answer', rule, '> one two', '  three', rule, 'status'];
+      final vm = TerminalViewModel()..applySnapshot(snap(box, 7, 3));
+      final keys = <(int, int)>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 480,
+              height: 320,
+              child: TerminalCanvasWidget(
+                viewModel: vm,
+                fontSize: 13.0,
+                onGridSizeChanged: (_, _) {},
+                onTap: () {},
+                onScrollLines: (_) {},
+                onArrowKeys: (right, down) => keys.add((right, down)),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final metrics = TerminalCellMetrics.measure(
+        fontSize: 13.0,
+        devicePixelRatio: tester.view.devicePixelRatio,
+      );
+      final origin = tester.getTopLeft(find.byType(TerminalCanvasWidget));
+      Future<void> tapCell(int r, int c) async {
+        await tester.tapAt(
+          origin + Offset(metrics.cellWidth * (c + 0.5), metrics.cellHeight * (r + 0.5)),
+        );
+        await tester.pump();
+      }
+
+      // Same row: straight there. Past the end of the text: nowhere, the cursor is at its end.
+      await tapCell(3, 4);
+      expect(keys, [(-3, 0)]);
+      await tapCell(3, 20);
+      expect(keys, hasLength(1));
+      // Another row of the box: up first, then sideways from where the program put the cursor.
+      keys.clear();
+      await tapCell(2, 8);
+      expect(keys, [(0, -1)]);
+      // The keyboard opening redraws the box lower down: the row is counted from its rule.
+      vm.applySnapshot(snap(['', '', ...box], 6, 4));
+      expect(keys, [(0, -1), (2, 0)]);
+      vm.applySnapshot(snap(box, 7, 3));
+      // The indent of a wrapped line is not text: one step more would leave the line.
+      keys.clear();
+      await tapCell(3, 0);
+      expect(keys, [(-5, 0)]);
+      // A second tap replaces the first: its sideways keys are not sent late.
+      keys.clear();
+      await tapCell(2, 8);
+      await tapCell(3, 4);
+      vm.applySnapshot(snap(box, 6, 2));
+      expect(keys, [(0, -1), (-3, 0)]);
+      vm.applySnapshot(snap(box, 7, 3));
+      // Outside the box an up key would recall history, so a tap there presses nothing.
+      keys.clear();
+      await tapCell(0, 2);
+      await tapCell(5, 2);
+      expect(keys, isEmpty);
+    },
+  );
+
   test(
     'A link attached to a label is tappable and asks to show its address first',
     () {
