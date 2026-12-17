@@ -485,12 +485,40 @@ void main() {
           displayFeatures: features,
           wasWideSplit: false,
         ).sideKeyStrip;
+    // The run below this hole is not offered: buttons there would sit under the keys.
+    expect(
+      LayoutTraits.compute(
+        windowSize: const Size(784, 724),
+        viewPadding: const EdgeInsets.only(left: 37.7, top: 33, bottom: 16),
+        viewInsets: EdgeInsets.zero,
+        displayFeatures: const [cutout],
+        wasWideSplit: false,
+      ).sideKeySpare,
+      isNull,
+    );
 
     // Keyboard closed: the column stops above the camera hole. Open: above the keyboard.
     expect(strip(), const Rect.fromLTRB(0, 37, 37.7, 530));
     expect(strip(keyboard: 285), const Rect.fromLTRB(0, 37, 37.7, 435));
     // No cutout reported (a side navigation bar, an iPhone Duo strip): no column.
     expect(strip(features: const []), isNull);
+    // Turned the other way up the hole is near the top (as the phone reports it in that
+    // rotation): the keys go below it, and the shorter run above it is offered too.
+    final holeHigh = LayoutTraits.compute(
+      windowSize: const Size(784, 724),
+      viewPadding: const EdgeInsets.only(left: 37.7, top: 33, bottom: 16),
+      viewInsets: EdgeInsets.zero,
+      displayFeatures: const [
+        DisplayFeature(
+          bounds: Rect.fromLTRB(0, 169.3, 37.7, 194.7),
+          type: DisplayFeatureType.cutout,
+          state: DisplayFeatureState.unknown,
+        ),
+      ],
+      wasWideSplit: false,
+    );
+    expect(holeHigh.sideKeyStrip, const Rect.fromLTRB(0, 198.7, 37.7, 704));
+    expect(holeHigh.sideKeySpare, const Rect.fromLTRB(0, 37, 37.7, 165.3));
     // An ordinary phone in landscape is too short for a column of keys.
     expect(
       strip(
@@ -1812,6 +1840,115 @@ duplicate Telegram loop completely stopped.
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(scaffold.isDrawerOpen, isTrue);
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
+  testWidgets(
+    'Beside a camera cutout the header moves into the key column and the status bar',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_strip_header_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      const host = SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'matt',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      );
+      await tester.runAsync(() async {
+        await store.load();
+        await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+      });
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      final term = _term(address: 't1', name: 'shell', foregroundName: 'bash');
+      controller.debugSeedSession(
+        connectionState: 'connected',
+        activeHost: host,
+        selectedTerminalId: 't1',
+        terminals: [term],
+      );
+
+      // Honor Magic V unfolded: 33dp status bar, 37.7dp cutout column on the left with the
+      // camera hole near its top.
+      tester.view.physicalSize = const Size(784, 724);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      Widget shell({double keyboard = 0}) => MaterialApp(
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: const Size(784, 724),
+                viewPadding: const EdgeInsets.only(left: 37.7, top: 33, bottom: 16),
+                viewInsets: EdgeInsets.only(bottom: keyboard),
+                displayFeatures: const [
+                  DisplayFeature(
+                    bounds: Rect.fromLTRB(0, 169.3, 37.7, 194.7),
+                    type: DisplayFeatureType.cutout,
+                    state: DisplayFeatureState.unknown,
+                  ),
+                ],
+              ),
+              child: RawttyShell(
+                store: store,
+                controller: controller,
+                pushService: push,
+                deepLinkRouter: router,
+              ),
+            ),
+          );
+      await tester.pumpWidget(shell());
+      await tester.pumpAndSettle();
+
+      // No header row: the terminal starts right under the status bar.
+      expect(tester.getTopLeft(find.byType(TerminalCanvasWidget)).dy, 33);
+      // The name is in the status bar, right of the window handle and left of the icons.
+      final names = find
+          .text(SessionClassifier.displayTitle(term))
+          .evaluate()
+          .map((e) => tester.getRect(find.byWidget(e.widget)))
+          .where((r) => r.bottom <= 33);
+      expect(names, hasLength(1));
+      expect(names.single.left, greaterThan(784 * 0.53));
+      expect(names.single.right, lessThan(784 * 0.79));
+      // The view switch is in the cutout column above the camera hole. The other buttons
+      // are below the hole, above the keys, and none of them is scrolled out of reach.
+      expect(tester.getRect(find.text('Chat')).right, lessThanOrEqualTo(37.7));
+      expect(tester.getRect(find.text('Chat')).bottom, lessThanOrEqualTo(165.3));
+      expect(
+        tester.getRect(find.byTooltip('Reconnect')).bottom,
+        lessThan(tester.getRect(find.text('KB▲')).top),
+      );
+      await tester.tap(find.byTooltip('Pin session'));
+      await tester.pumpAndSettle();
+      expect(controller.isTerminalPinned('t1'), isTrue);
+
+      // With the keyboard open the column is short: the keys keep their place and the
+      // view switch stays in reach above them.
+      await tester.pumpWidget(shell(keyboard: 285));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.text('Esc')).bottom, lessThanOrEqualTo(435));
+      await tester.tap(find.text('Chat'));
+      await tester.pumpAndSettle();
+      expect(store.prefs.viewMode, SessionViewMode.chat);
+      // Chat has no keys, but the way back to Raw VT is still there.
+      expect(find.text('Esc'), findsNothing);
+      await tester.tap(find.text('VT'));
+      await tester.pumpAndSettle();
+      expect(store.prefs.viewMode, SessionViewMode.vt);
 
       controller.dispose();
       push.dispose();

@@ -24,6 +24,7 @@ class SessionPane extends StatefulWidget {
     required this.controller,
     required this.isWideSplit,
     this.sideKeyStrip,
+    this.sideKeySpare,
     required this.isSidebarCollapsed,
     required this.onToggleSidebar,
     required this.onShowSessions,
@@ -37,7 +38,12 @@ class SessionPane extends StatefulWidget {
   final bool isWideSplit;
 
   /// [LayoutTraits.sideKeyStrip]: where the keybar goes instead of its row, when non-null.
+  /// Under a status bar the header's buttons go there too and the session name is drawn in
+  /// the status bar, so the header row gives its height to the session.
   final Rect? sideKeyStrip;
+
+  /// [LayoutTraits.sideKeySpare]: holds the header's first three buttons when non-null.
+  final Rect? sideKeySpare;
   final bool isSidebarCollapsed;
   final VoidCallback onToggleSidebar;
   final VoidCallback onShowSessions;
@@ -286,6 +292,75 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
+  /// The header's buttons as side-strip keys. The first three are the ones kept in view.
+  List<Widget> _headerChips(
+    HostController ctrl,
+    RawttyThemePreset theme, {
+    required double columnWidth,
+    required bool isChat,
+    required bool isPinned,
+    required bool showSettings,
+  }) {
+    void setMode(SessionViewMode mode) =>
+        widget.store.updatePrefs((p) => p.copyWith(viewMode: mode));
+    return [
+      _KeyChip(
+        label: '',
+        icon: widget.isSidebarCollapsed
+            ? Icons.view_sidebar_outlined
+            : Icons.keyboard_double_arrow_left,
+        badge: widget.isSidebarCollapsed && ctrl.totalAttentionCount > 0
+            ? '${ctrl.totalAttentionCount}'
+            : null,
+        tooltip:
+            widget.isSidebarCollapsed ? 'Show session list' : 'Hide session list',
+        theme: theme,
+        columnWidth: columnWidth,
+        onTap: widget.onToggleSidebar,
+      ),
+      _KeyChip(
+        label: 'VT',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: !isChat,
+        onTap: () => setMode(SessionViewMode.vt),
+      ),
+      _KeyChip(
+        label: 'Chat',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: isChat,
+        onTap: () => setMode(SessionViewMode.chat),
+      ),
+      _KeyChip(
+        label: '',
+        icon: isPinned ? Icons.push_pin : Icons.push_pin_outlined,
+        tooltip: isPinned ? 'Unpin session' : 'Pin session',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: isPinned,
+        onTap: () => ctrl.togglePinTerminal(ctrl.selectedTerminalId!),
+      ),
+      _KeyChip(
+        label: '',
+        icon: Icons.refresh,
+        tooltip: 'Reconnect',
+        theme: theme,
+        columnWidth: columnWidth,
+        onTap: ctrl.retryConnection,
+      ),
+      if (showSettings)
+        _KeyChip(
+          label: '',
+          icon: Icons.tune,
+          tooltip: 'Settings',
+          theme: theme,
+          columnWidth: columnWidth,
+          onTap: widget.onOpenSettings,
+        ),
+    ];
+  }
+
   /// The keybar keys, shared by the row above the keyboard and the side-strip column
   /// ([columnWidth] set).
   List<Widget> _keyChips(
@@ -402,7 +477,7 @@ class _SessionPaneState extends State<SessionPane> {
             ctrl.connectionState == 'host_key_mismatch';
         // A dead session's keys stay in the row, under its overlay, not live beside it.
         final sideStrip = sessionDown ? null : widget.sideKeyStrip;
-        // An OverlayPortal that unmounts (Chat view, fold, dead session) takes the
+        // An OverlayPortal that unmounts (fold, no session) takes the
         // controller's shown state with it, so set it again before the next one mounts.
         if (!_sideKeysPortal.isShowing) _sideKeysPortal.show();
 
@@ -434,9 +509,126 @@ class _SessionPaneState extends State<SessionPane> {
 
         final showHeaderSettings = !widget.isWideSplit || widget.isSidebarCollapsed;
 
+        final strip = widget.sideKeyStrip;
+        final spare = widget.sideKeySpare;
+        final rootPadding = MediaQuery.viewPaddingOf(context);
+        final statusBarHeight = rootPadding.top;
+        final windowWidth = MediaQuery.sizeOf(context).width;
+        // The name needs a status bar to sit in; without one the header row stays.
+        final headerInStrip = strip != null && statusBarHeight >= 24.0;
+        final sideKeys = prefs.showKeybar && sideStrip != null && !isChat;
+
         return Column(
           children: [
+            // The strip and the status bar lie outside this pane, in the root view padding.
+            if (strip != null && (headerInStrip || sideKeys))
+              OverlayPortal(
+                controller: _sideKeysPortal,
+                overlayChildBuilder: (context) {
+                  final header = headerInStrip
+                      ? _headerChips(
+                          ctrl,
+                          theme,
+                          columnWidth: strip.width,
+                          isChat: isChat,
+                          isPinned: isPinned,
+                          showSettings: showHeaderSettings,
+                        )
+                      : const <Widget>[];
+                  final keys = sideKeys
+                      ? _keyChips(ctrl, theme, isBlocked, columnWidth: strip.width)
+                      : const <Widget>[];
+                  // The sessions toggle and the view switch stay in view: above the
+                  // camera hole when there is room, else at the top of a strip that can
+                  // still show three keys under them. Otherwise they scroll like the rest.
+                  final fixed = spare != null || strip.height >= 228.0
+                      ? header.take(3).toList()
+                      : const <Widget>[];
+                  final scrolled = header.skip(fixed.length).toList();
+                  return Stack(
+                    children: [
+                      if (headerInStrip)
+                        // Measured on a Honor Magic V6: the system's clock and icons end at
+                        // 28% and start again at 79% of the width, and the handle that moves
+                        // the window is in the middle. Android keeps taps here for itself.
+                        Positioned.fromRect(
+                          rect: Rect.fromLTRB(
+                            windowWidth * 0.54,
+                            0,
+                            // A cutout on the right pushes the system's icons in by its width.
+                            windowWidth * 0.78 - rootPadding.right,
+                            statusBarHeight,
+                          ),
+                          child: IgnorePointer(
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: _connDot(ctrl.connectionState),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: fontFamily,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: theme.textPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (spare != null)
+                        Positioned.fromRect(
+                          rect: spare,
+                          child: Column(children: fixed),
+                        ),
+                      Positioned.fromRect(
+                        rect: strip,
+                        child: Column(
+                          children: [
+                            if (spare == null) ...fixed,
+                            Expanded(
+                              child: LayoutBuilder(
+                                // Bottom-anchored: the first keys sit nearest the keyboard
+                                // and the thumb; the rest scroll if the strip is short.
+                                builder: (context, box) => SingleChildScrollView(
+                                  reverse: keys.isNotEmpty,
+                                  child: ConstrainedBox(
+                                    constraints:
+                                        BoxConstraints(minHeight: box.maxHeight),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Column(children: scrolled),
+                                        Column(children: keys.reversed.toList()),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+                child: const SizedBox.shrink(),
+              ),
             // Clean 36dp top header with comfortable touch targets (font sizing lives in Settings)
+            if (!headerInStrip)
             Container(
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -751,29 +943,9 @@ class _SessionPaneState extends State<SessionPane> {
                           // Compact themed keybar (toggleable in Settings): a column in the unused
                           // side strip beside a camera cutout when the window has one, else 1 row here.
                           if (prefs.showKeybar && sideStrip != null)
-                            OverlayPortal(
-                              controller: _sideKeysPortal,
-                              // The row no longer holds the terminal clear of the home
-                              // indicator, so keep that gap here.
-                              child: SizedBox(height: kbOpen ? 0 : bottomSafe),
-                              // The strip lies outside this pane, in the root view padding.
-                              overlayChildBuilder: (context) => Positioned.fromRect(
-                                rect: sideStrip,
-                                // Bottom-anchored: the first keys sit nearest the keyboard
-                                // and the thumb; the rest scroll if the strip is short.
-                                child: SingleChildScrollView(
-                                  reverse: true,
-                                  child: Column(
-                                    children: _keyChips(
-                                      ctrl,
-                                      theme,
-                                      isBlocked,
-                                      columnWidth: sideStrip.width,
-                                    ).reversed.toList(),
-                                  ),
-                                ),
-                              ),
-                            )
+                            // The row no longer holds the terminal clear of the home
+                            // indicator, so keep that gap here.
+                            SizedBox(height: kbOpen ? 0 : bottomSafe)
                           else if (prefs.showKeybar)
                           Container(
                             width: double.infinity,
@@ -1083,9 +1255,15 @@ class _KeyChip extends StatelessWidget {
     this.active = false,
     this.danger = false,
     this.columnWidth,
+    this.icon,
+    this.badge,
   });
 
   final String label;
+
+  /// Shown in place of [label], with [badge] as a red count beside it.
+  final IconData? icon;
+  final String? badge;
   final RawttyThemePreset theme;
   final VoidCallback onTap;
   final String? tooltip;
@@ -1114,6 +1292,31 @@ class _KeyChip extends StatelessWidget {
         color: fg,
       ),
     );
+    final content = icon == null
+        ? text
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: fg),
+              if (badge != null)
+                Container(
+                  margin: const EdgeInsets.only(left: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEF4444),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    badge!,
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+            ],
+          );
     final chip = Padding(
       padding: column
           ? const EdgeInsets.all(2)
@@ -1136,7 +1339,7 @@ class _KeyChip extends StatelessWidget {
                         fit: BoxFit.scaleDown,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 2),
-                          child: text,
+                          child: content,
                         ),
                       ),
                     ),
@@ -1144,7 +1347,7 @@ class _KeyChip extends StatelessWidget {
                 : Padding(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    child: text,
+                    child: content,
                   ),
           ),
         ),

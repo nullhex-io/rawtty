@@ -32,6 +32,7 @@ class LayoutTraits {
     required this.duoRailRect,
     required this.duoRailAxis,
     required this.sideKeyStrip,
+    required this.sideKeySpare,
   });
 
   final Size windowSize;
@@ -52,6 +53,10 @@ class LayoutTraits {
   /// clear of the status bar, the keyboard and the camera hole. The Raw VT keybar moves into it.
   /// Null when the window has no such column or it is too short for three keys.
   final Rect? sideKeyStrip;
+
+  /// The shorter run of that column above the camera hole, when [sideKeyStrip] is the run
+  /// below it and this one too has room for three keys. Null otherwise.
+  final Rect? sideKeySpare;
 
   bool get hasDuoRail => duoRailRect != null && duoRailMaxSlots > 0;
 
@@ -191,6 +196,7 @@ class LayoutTraits {
     // Anchored on the reported cutout itself, so a side navigation bar never qualifies and
     // neither does an iPhone Duo strip (iOS reports no cutout); those carry the Quick Rail.
     Rect? sideKeyStrip;
+    Rect? sideKeySpare;
     if (duoRailRect == null &&
         isWideSplit &&
         windowSize.width > windowSize.height &&
@@ -211,22 +217,29 @@ class LayoutTraits {
             math.max(viewInsets.bottom, viewPadding.bottom) -
             4.0;
         // Keep whichever side of the camera hole leaves the taller run of keys.
+        final spareTop = top;
+        double? spareBottom;
         if (df.bounds.top - top >= bottom - df.bounds.bottom) {
           bottom = math.min(bottom, df.bounds.top - 4.0);
         } else {
+          spareBottom = df.bounds.top - 4.0;
           top = math.max(top, df.bounds.bottom + 4.0);
         }
+        Rect column(double top, double bottom) => onLeft
+            ? Rect.fromLTRB(0.0, top, viewPadding.left, bottom)
+            : Rect.fromLTRB(
+                windowSize.width - viewPadding.right,
+                top,
+                windowSize.width,
+                bottom,
+              );
         // Each key is 38dp tall; with room for fewer than three the row above the
         // keyboard serves better.
         if (bottom - top >= 114.0) {
-          sideKeyStrip = onLeft
-              ? Rect.fromLTRB(0.0, top, viewPadding.left, bottom)
-              : Rect.fromLTRB(
-                  windowSize.width - viewPadding.right,
-                  top,
-                  windowSize.width,
-                  bottom,
-                );
+          sideKeyStrip = column(top, bottom);
+          if (spareBottom != null && spareBottom - spareTop >= 114.0) {
+            sideKeySpare = column(spareTop, spareBottom);
+          }
         }
         break;
       }
@@ -243,6 +256,7 @@ class LayoutTraits {
       duoRailRect: duoRailRect,
       duoRailAxis: duoRailAxis,
       sideKeyStrip: sideKeyStrip,
+      sideKeySpare: sideKeySpare,
     );
   }
 
