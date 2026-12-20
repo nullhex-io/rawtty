@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -210,6 +211,100 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     if (nearBottom != _pinnedToBottom) {
       setState(() => _pinnedToBottom = nearBottom);
     }
+  }
+
+  /// The blocks the feed shows now, for finding a block again after new output arrived.
+  List<ChatBlock> _shownBlocks = const [];
+
+  /// Scrolls the feed until the block with [blockId] sits at the top. The list builds its
+  /// rows lazily, so it first moves a screen at a time until that row exists; it stops at
+  /// either end of the feed.
+  Future<void> _jumpToBlock(String blockId) async {
+    while (mounted && _scrollCtrl.hasClients) {
+      final at = _shownBlocks.indexWhere((b) => b.id == blockId);
+      if (at < 0) return;
+      // Reversed list: index 0 is the latest block.
+      final listIndex = _shownBlocks.length - 1 - at;
+      final pos = _scrollCtrl.position;
+      RenderSliverList? found;
+      void visit(RenderObject o) {
+        if (found != null) return;
+        if (o is RenderSliverList) {
+          found = o;
+        } else {
+          o.visitChildren(visit);
+        }
+      }
+
+      final scrollable = pos.context.storageContext;
+      if (!scrollable.mounted) return;
+      scrollable.findRenderObject()?.visitChildren(visit);
+      final list = found;
+      final first = list?.firstChild;
+      final last = list?.lastChild;
+      if (list == null || first == null || last == null) return;
+      final hi = list.indexOf(last);
+      if (listIndex >= list.indexOf(first) && listIndex <= hi) {
+        RenderBox? row = first;
+        while (row != null && list.indexOf(row) != listIndex) {
+          row = list.childAfter(row);
+        }
+        if (row == null) return;
+        final target = RenderAbstractViewport.of(row)
+            .getOffsetToReveal(row, 1.0)
+            .offset
+            .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        await _scrollCtrl.animateTo(
+          target,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+        return;
+      }
+      // A higher index is older and further up.
+      final step = pos.viewportDimension * 0.9;
+      final next = (listIndex > hi ? pos.pixels + step : pos.pixels - step)
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      if (next == pos.pixels) return;
+      _scrollCtrl.jumpTo(next);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// Lists the user's prompts, newest first; a tap scrolls the feed to that prompt.
+  void _showPromptList(List<ChatBlock> blocks, RawttyThemePreset theme) {
+    final prompts = <int>[
+      for (var i = blocks.length - 1; i >= 0; i--)
+        if (blocks[i].kind == ChatBlockKind.user) i,
+    ];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: theme.surfaceBg,
+      builder: (ctx) => SafeArea(
+        child: ListView.separated(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          itemCount: prompts.length,
+          separatorBuilder: (_, _) => Divider(height: 1, color: theme.borderColor),
+          itemBuilder: (_, n) {
+            final index = prompts[n];
+            return ListTile(
+              dense: true,
+              title: Text(
+                blocks[index].text.trim(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 13, color: theme.textPrimary),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                unawaited(_jumpToBlock(blocks[index].id));
+              },
+            );
+          },
+        ),
+      ),
+    );
   }
 
   void _scrollToBottom({bool animated = false}) {
@@ -641,6 +736,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                     }
                   }
 
+                  _shownBlocks = blocks;
                   final sig = Object.hash(
                     tid,
                     blocks.length,
@@ -810,6 +906,31 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                   ),
                                 ),
                         ),
+                        // With a prompt in the feed: a list of them to jump to.
+                        if (!blockedOrAlt && blocks.any((b) => b.kind == ChatBlockKind.user))
+                          Positioned(
+                            right: 12,
+                            top: 8,
+                            child: Tooltip(
+                              message: 'Jump to a prompt',
+                              child: GestureDetector(
+                                onTap: () => _showPromptList(blocks, theme),
+                                child: Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: theme.surfaceBg.withValues(alpha: 0.92),
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(color: theme.borderColor),
+                                  ),
+                                  child: Icon(
+                                    Icons.format_list_bulleted,
+                                    size: 15,
+                                    color: theme.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         // Floating jump-to-latest pill when user scrolled up to read history.
                         if (!_pinnedToBottom && (blocks.isNotEmpty || blockedOrAlt))
                           Positioned(

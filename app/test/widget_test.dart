@@ -3612,6 +3612,97 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets('Chat lists the prompts and jumps to the one picked', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_chat_jump_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() => store.load());
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      selectedTerminalId: 't1',
+      terminals: [
+        _term(address: 't1', name: 'claude', reported: true, statusState: 'done', turn: 5),
+      ],
+    );
+    controller.terminalViewModel.applySnapshot(
+      TerminalSnapshot(
+        cols: 60,
+        rows: 60,
+        defaultFgArgb: 0xFFE6EAF0,
+        defaultBgArgb: 0xFF0C0E12,
+        cursor: const CursorSnapshot(x: 0, y: 59, visible: true, style: 1),
+        dirtyRows: [
+          for (var i = 0; i < 60; i++)
+            DirtyRow(
+              y: i,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 24,
+                  // A prompt starts after a blank line.
+                  text: i % 3 == 0
+                      ? ''
+                      : (i % 3 == 1 ? '> prompt number $i' : 'response line number $i'),
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+        ],
+        fullRedraw: true,
+        title: '',
+        altScreen: false,
+        bracketedPaste: false,
+        appCursorKeys: false,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            height: 400,
+            child: ChatActivityView(
+              store: store,
+              controller: controller,
+              onSwitchToVt: () {},
+              onBackToSessions: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.textContaining(RegExp(r'prompt number 1$')), findsNothing);
+
+    await tester.tap(find.byTooltip('Jump to a prompt'));
+    await tester.pumpAndSettle();
+    // The oldest prompt is last in the list and far above what is built.
+    await tester.scrollUntilVisible(
+      find.text('prompt number 1'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.text('prompt number 1'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining(RegExp(r'prompt number 1$')).hitTestable(), findsOneWidget);
+    expect(find.textContaining('response line number 59'), findsNothing);
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets(
     'ChatActivityView opens anchored immediately at latest bottom message without scrolling from top',
     (tester) async {
