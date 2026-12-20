@@ -81,6 +81,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HostEvent dco_decode_host_event(dynamic raw);
 
   @protected
+  HostGitChanges dco_decode_host_git_changes(dynamic raw);
+
+  @protected
   HostSpaceInfo dco_decode_host_space_info(dynamic raw);
 
   @protected
@@ -253,6 +256,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HostEvent sse_decode_host_event(SseDeserializer deserializer);
+
+  @protected
+  HostGitChanges sse_decode_host_git_changes(SseDeserializer deserializer);
 
   @protected
   HostSpaceInfo sse_decode_host_space_info(SseDeserializer deserializer);
@@ -463,6 +469,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_host_event(HostEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_git_changes(
+    HostGitChanges self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_host_space_info(HostSpaceInfo self, SseSerializer serializer);

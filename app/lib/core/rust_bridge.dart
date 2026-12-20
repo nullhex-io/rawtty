@@ -198,6 +198,14 @@ class RawttyBridge {
     );
   }
 
+  static Future<HostGitChanges> hostGitChanges({
+    required String hostId,
+    required String cwd,
+  }) async {
+    await ensureInitialized();
+    return frb.hostGitChanges(hostId: hostId, cwd: cwd);
+  }
+
   static Future<List<RemoteTemplateInfo>> hostListTemplates(
     String hostId,
   ) async {

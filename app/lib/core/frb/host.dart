@@ -84,6 +84,37 @@ class HostEvent {
           turn == other.turn;
 }
 
+/// The uncommitted work in a session's folder, as git on the host reports it.
+class HostGitChanges {
+  /// `git status --short`: one line per changed or untracked file.
+  final String status;
+
+  /// `git diff HEAD`: the staged and unstaged changes to tracked files. When that fails,
+  /// as it does before the first commit, one line saying why.
+  final String diff;
+
+  /// The host kept less than all of what git wrote.
+  final bool truncated;
+
+  const HostGitChanges({
+    required this.status,
+    required this.diff,
+    required this.truncated,
+  });
+
+  @override
+  int get hashCode => status.hashCode ^ diff.hashCode ^ truncated.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostGitChanges &&
+          runtimeType == other.runtimeType &&
+          status == other.status &&
+          diff == other.diff &&
+          truncated == other.truncated;
+}
+
 class HostSpaceInfo {
   final String id;
   final String name;

@@ -117,6 +117,11 @@ pub fn host_read_terminal_text(
     host::host_read_terminal_text(&host_id, &terminal_id, lines)
 }
 
+/// The uncommitted work in `cwd` on the host: `git status --short` and `git diff HEAD`.
+pub fn host_git_changes(host_id: String, cwd: String) -> Result<host::HostGitChanges, String> {
+    host::host_git_changes(&host_id, &cwd)
+}
+
 pub fn host_list_templates(host_id: String) -> Result<Vec<RemoteTemplateInfo>, String> {
     host::host_list_templates(&host_id)
 }

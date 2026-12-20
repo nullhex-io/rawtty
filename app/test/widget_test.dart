@@ -3614,6 +3614,87 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets("A session row's menu shows the changes in its folder", (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_changes_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    const host = SavedHost(
+      id: 'h1',
+      name: 'dex',
+      routes: ['192.0.2.10:22'],
+      username: 'matt',
+      hostKeyPins: ['SHA256:abc'],
+      remoteCommand: 'herdr-core connect',
+      sshKeyRef: 'k1',
+    );
+    await tester.runAsync(() async {
+      await store.load();
+      await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+    });
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: host,
+      selectedTerminalId: 't1',
+      terminals: [_term(address: 't1', name: 'alpha', reported: true)],
+    );
+    final asked = <String>[];
+    controller.gitChangesOverride = (cwd) async {
+      asked.add(cwd);
+      if (asked.length == 1) throw 'fatal: not a git repository';
+      return const HostGitChanges(
+        status: ' M lib/a.dart\n?? notes.txt\n',
+        diff: 'diff --git a/lib/a.dart b/lib/a.dart\n--- a/lib/a.dart\n@@ -1 +1 @@\n--- old\n+new line\n',
+        truncated: true,
+      );
+    };
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            child: SessionSidebar(
+              store: store,
+              controller: controller,
+              onSelectTerminal: (_) {},
+              onOpenQrPair: () {},
+              onOpenManualHost: ([_]) {},
+              onOpenPushDrawer: () {},
+              onOpenSettings: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.longPress(find.text('alpha'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Changes'));
+    await tester.pumpAndSettle();
+    // The host's own words when git fails, for the session's folder.
+    expect(asked, equals([controller.terminals.single.cwd]));
+    expect(find.text('fatal: not a git repository'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Reload changes'));
+    await tester.pumpAndSettle();
+    expect(find.text('?? notes.txt'), findsOneWidget);
+    expect(find.text('+new line'), findsOneWidget);
+    // A removed line that starts with dashes is red; the file line above it is not.
+    Color? colorOf(String line) => tester.widget<Text>(find.text(line)).style?.color;
+    expect(colorOf('--- old'), equals(const Color(0xFFF87171)));
+    expect(colorOf('--- a/lib/a.dart'), isNot(equals(const Color(0xFFF87171))));
+    expect(find.text('… there is more than is shown here'), findsOneWidget);
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets('Search finds a session by its text and opens it', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_search_');
     addTearDown(() {

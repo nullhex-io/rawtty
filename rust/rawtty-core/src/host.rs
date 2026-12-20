@@ -637,6 +637,76 @@ pub fn host_read_terminal_text(
     Ok(parsed.into_text())
 }
 
+/// The uncommitted work in a session's folder, as git on the host reports it.
+#[derive(Debug, Clone)]
+pub struct HostGitChanges {
+    /// `git status --short`: one line per changed or untracked file.
+    pub status: String,
+    /// `git diff HEAD`: the staged and unstaged changes to tracked files. When that fails,
+    /// as it does before the first commit, one line saying why.
+    pub diff: String,
+    /// The host kept less than all of what git wrote.
+    pub truncated: bool,
+}
+
+/// Runs git with fixed arguments in `cwd` on the host, without a shell, and returns what
+/// it wrote and whether the host kept less than all of it.
+fn host_git(host_id: &str, cwd: &str, args: &[&str]) -> Result<(Vec<u8>, bool), String> {
+    // Read only: no pager or external diff program, and no index lock or file-monitor hook
+    // that could get in the way of the agent working in the same folder.
+    let mut argv = vec!["git", "--no-pager", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false"];
+    argv.extend_from_slice(args);
+    let val = call_host_rpc_blocking(
+        host_id,
+        "machine.exec",
+        json!({
+            "argv": argv,
+            "cwd": cwd,
+            "env": { "GIT_OPTIONAL_LOCKS": "0" },
+            "timeout": 15.0,
+        }),
+        false,
+        Duration::from_secs(18),
+    )?;
+    let decode = |key: &str| {
+        val.get(key)
+            .and_then(|v| v.as_str())
+            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+            .unwrap_or_default()
+    };
+    if val.get("timed_out").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err("git took too long".to_string());
+    }
+    if val.get("code").and_then(|v| v.as_i64()) != Some(0) {
+        let stderr = decode("stderr");
+        let first = String::from_utf8_lossy(&stderr).lines().next().unwrap_or("").trim().to_string();
+        return Err(if first.is_empty() { "git failed".to_string() } else { first });
+    }
+    let truncated = val.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false);
+    Ok((decode("stdout"), truncated))
+}
+
+pub fn host_git_changes(host_id: &str, cwd: &str) -> Result<HostGitChanges, String> {
+    let (status, status_cut) = host_git(host_id, cwd, &["status", "--short"])?;
+    // The file list stands on its own: a failing diff must not take it away.
+    let (diff, diff_cut) =
+        match host_git(
+            host_id,
+            cwd,
+            // The fixed prefixes keep the file lines as the viewer expects them, whatever
+            // the user's git settings say.
+            &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "HEAD"],
+        ) {
+            Ok((bytes, cut)) => (String::from_utf8_lossy(&bytes).into_owned(), cut),
+            Err(e) => (format!("No diff: {e}"), false),
+        };
+    Ok(HostGitChanges {
+        status: String::from_utf8_lossy(&status).into_owned(),
+        diff,
+        truncated: status_cut || diff_cut,
+    })
+}
+
 pub fn host_list_templates(host_id: &str) -> Result<Vec<RemoteTemplateInfo>, String> {
     let val = call_host_rpc_blocking(host_id, "templates.list", json!({}), false, RPC_TIMEOUT)?;
     let parsed: TemplatesResultWire =

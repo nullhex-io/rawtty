@@ -1166,6 +1166,21 @@ class HostController extends ChangeNotifier {
     return accepted;
   }
 
+  /// Test seam for [gitChanges]: stands in for asking the host.
+  @visibleForTesting
+  Future<HostGitChanges> Function(String cwd)? gitChangesOverride;
+
+  /// The uncommitted work in [term]'s folder on the host, as git reports it there.
+  Future<HostGitChanges> gitChanges(HostTerminalInfo term) async {
+    final override = gitChangesOverride;
+    if (override != null) return override(term.cwd);
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') {
+      throw StateError('Not connected to the host.');
+    }
+    return RawttyBridge.hostGitChanges(hostId: host.id, cwd: term.cwd);
+  }
+
   /// Test seam for [searchSessions]: stands in for reading a terminal's text from the host.
   @visibleForTesting
   Future<String> Function(String terminalId)? readTerminalTextOverride;

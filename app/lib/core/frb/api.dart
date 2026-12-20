@@ -123,6 +123,12 @@ Future<String> hostReadTerminalText({
   lines: lines,
 );
 
+/// The uncommitted work in `cwd` on the host: `git status --short` and `git diff HEAD`.
+Future<HostGitChanges> hostGitChanges({
+  required String hostId,
+  required String cwd,
+}) => RustLib.instance.api.crateApiHostGitChanges(hostId: hostId, cwd: cwd);
+
 Future<List<RemoteTemplateInfo>> hostListTemplates({required String hostId}) =>
     RustLib.instance.api.crateApiHostListTemplates(hostId: hostId);
 

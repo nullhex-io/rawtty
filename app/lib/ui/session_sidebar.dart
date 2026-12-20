@@ -8,6 +8,7 @@ import '../core/rust_bridge.dart';
 import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
 import '../theme/rawtty_theme.dart';
+import 'changes_sheet.dart';
 
 /// Polished Sessions sidebar / drawer featuring:
 /// - Host switcher + connection health + QR Pair / Manual Host / New Session / Push settings
@@ -337,6 +338,7 @@ class SessionSidebar extends StatelessWidget {
           onKill: () => unawaited(
             controller.killTerminal(visible[i].address).catchError((_) {}),
           ),
+          onShowChanges: () => showChangesSheet(context, theme, controller, visible[i]),
         ),
       );
     }
@@ -445,6 +447,7 @@ class SessionSidebar extends StatelessWidget {
                   onKill: () => unawaited(
                     controller.killTerminal(t.address).catchError((_) {}),
                   ),
+                  onShowChanges: () => showChangesSheet(context, theme, controller, t),
                 ),
               ),
             const SizedBox(height: 4),
@@ -1774,6 +1777,7 @@ class _SessionTile extends StatelessWidget {
     required this.onMarkRead,
     required this.onInterrupt,
     required this.onKill,
+    required this.onShowChanges,
   });
 
   final RawttyThemePreset theme;
@@ -1788,6 +1792,7 @@ class _SessionTile extends StatelessWidget {
   final VoidCallback onMarkRead;
   final VoidCallback onInterrupt;
   final VoidCallback onKill;
+  final VoidCallback onShowChanges;
 
   Color _statusColor() {
     if (term.state != 'live') return const Color(0xFF475569);
@@ -2034,6 +2039,18 @@ class _SessionTile extends StatelessWidget {
                 onTap: () {
                   Navigator.of(ctx).pop();
                   onTogglePin();
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.difference_outlined, color: theme.accentColor),
+                title: const Text('Changes', style: TextStyle(color: Color(0xFFE6EAF0))),
+                subtitle: const Text(
+                  'Uncommitted work in its folder',
+                  style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  onShowChanges();
                 },
               ),
               ListTile(
