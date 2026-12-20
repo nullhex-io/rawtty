@@ -687,6 +687,47 @@ void main() {
     store.dispose();
   });
 
+  testWidgets('The Keep Screen On setting is saved and passed to the platform', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_app_test_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final calls = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      kRawttyVaultChannel,
+      (call) async {
+        if (call.method == 'setKeepScreenOn') calls.add(call.arguments);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        kRawttyVaultChannel,
+        null,
+      ),
+    );
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() => store.load());
+
+    await tester.pumpWidget(RawttyApp(stateStore: store));
+    await tester.pumpAndSettle();
+    expect(calls, isEmpty);
+
+    store.updatePrefs((p) => p.copyWith(keepScreenOn: true));
+    await tester.pump();
+    expect(calls, [
+      {'on': true},
+    ]);
+    expect(AppPreferences.fromJson(store.prefs.toJson()).keepScreenOn, isTrue);
+
+    store.updatePrefs((p) => p.copyWith(keepScreenOn: false));
+    await tester.pump();
+    expect(calls.last, {'on': false});
+    store.dispose();
+  });
+
   testWidgets(
     'ChatActivityView disables free-text composer and shows safe key controls when blocked or alt-screen',
     (tester) async {

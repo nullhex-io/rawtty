@@ -629,6 +629,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     (p) => p.copyWith(hapticsEnabled: v),
                                   ),
                                 ),
+                                Divider(height: 12, color: theme.borderColor),
+                                _SwitchRow(
+                                  title: 'Keep Screen On',
+                                  subtitle: 'No dimming or locking while rawtty is open',
+                                  value: prefs.keepScreenOn,
+                                  theme: theme,
+                                  onChanged: (v) => widget.store.updatePrefs(
+                                    (p) => p.copyWith(keepScreenOn: v),
+                                  ),
+                                ),
                               ],
                             ),
                           ),

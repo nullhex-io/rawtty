@@ -184,6 +184,9 @@ import UserNotifications
       readClipboardImage(result: result)
     case "pickImage":
       presentNativePhotoPicker(result: result)
+    case "setKeepScreenOn":
+      UIApplication.shared.isIdleTimerDisabled = (args?["on"] as? Bool) ?? false
+      result(nil)
     case "openExternalUrl":
       guard let raw = args?["url"] as? String,
             let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)),

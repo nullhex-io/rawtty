@@ -347,6 +347,11 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
+                "setKeepScreenOn" -> {
+                    val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    if (call.argument<Boolean>("on") == true) window.addFlags(flag) else window.clearFlags(flag)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
