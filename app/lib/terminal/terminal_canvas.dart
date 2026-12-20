@@ -784,7 +784,12 @@ class TerminalCanvasWidget extends StatefulWidget {
     this.transparentDefaultBg = false,
     this.hapticsEnabled = true,
     this.sessionKey,
+    this.fitWidth = false,
   });
+
+  /// Shrinks the cells until a grid wider than this view fits its width, as far as the
+  /// smallest cell allows. For a terminal watched at another device's size.
+  final bool fitWidth;
 
   final TerminalViewModel viewModel;
   final double fontSize;
@@ -904,7 +909,13 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
     );
   }
 
+  int _fitCols = 0;
+
   void _onViewModelChanged() {
+    if (widget.fitWidth && widget.viewModel.cols != _fitCols && mounted) {
+      // The cell size follows the grid's width here, so lay out again.
+      setState(() {});
+    }
     _reportCursorRect();
     final pending = _pendingCursorTap;
     if (pending != null) {
@@ -1055,16 +1066,31 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final resolvedTheme = widget.theme ?? RawttyThemePreset.all.first;
-    final metrics = _resolveMetrics(dpr);
+    final ownMetrics = _resolveMetrics(dpr);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final cols = (constraints.maxWidth / metrics.cellWidth)
+        // The size this view asks the host for is always that of its own font.
+        final cols = (constraints.maxWidth / ownMetrics.cellWidth)
             .floor()
             .clamp(20, 400);
-        final rows = (constraints.maxHeight / metrics.cellHeight)
+        final rows = (constraints.maxHeight / ownMetrics.cellHeight)
             .floor()
             .clamp(4, 200);
+        var metrics = ownMetrics;
+        _fitCols = widget.viewModel.cols;
+        if (widget.fitWidth && _fitCols * ownMetrics.cellWidth > constraints.maxWidth) {
+          final cellW = math.max(4.0, (constraints.maxWidth / _fitCols * dpr).floorToDouble() / dpr);
+          final k = cellW / ownMetrics.cellWidth;
+          metrics = TerminalCellMetrics(
+            fontSize: ownMetrics.fontSize * k,
+            lineHeight: ownMetrics.lineHeight,
+            rawCellWidth: ownMetrics.rawCellWidth * k,
+            cellWidth: cellW,
+            cellHeight: (ownMetrics.cellHeight * k * dpr).ceilToDouble() / dpr,
+            fontFamily: ownMetrics.fontFamily,
+          );
+        }
         // The grid has more rows than fit while the keyboard opens, and for as long as another
         // device owns the terminal's size: show the bottom rows then.
         const anchorBottom = true;

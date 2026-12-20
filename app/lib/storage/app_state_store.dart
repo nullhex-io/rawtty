@@ -144,6 +144,7 @@ class AppPreferences {
     this.showDuoRail = true,
     this.hapticsEnabled = true,
     this.keepScreenOn = false,
+    this.watchFirst = false,
     this.keyboardAutocorrect = 'chat',
     this.liveActivityEnabled = true,
     this.liveActivityScope = 'needs_input',
@@ -176,6 +177,9 @@ class AppPreferences {
   final bool showDuoRail;
   final bool hapticsEnabled;
   final bool keepScreenOn;
+
+  /// Open sessions watch-only, so the terminal keeps the size another device gave it.
+  final bool watchFirst;
   final String keyboardAutocorrect;
   final bool liveActivityEnabled;
   final String liveActivityScope;
@@ -209,6 +213,7 @@ class AppPreferences {
     bool? showDuoRail,
     bool? hapticsEnabled,
     bool? keepScreenOn,
+    bool? watchFirst,
     String? keyboardAutocorrect,
     bool? liveActivityEnabled,
     String? liveActivityScope,
@@ -242,6 +247,7 @@ class AppPreferences {
       showDuoRail: showDuoRail ?? this.showDuoRail,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
+      watchFirst: watchFirst ?? this.watchFirst,
       keyboardAutocorrect: keyboardAutocorrect ?? this.keyboardAutocorrect,
       liveActivityEnabled: liveActivityEnabled ?? this.liveActivityEnabled,
       liveActivityScope: liveActivityScope ?? this.liveActivityScope,
@@ -279,6 +285,7 @@ class AppPreferences {
     'show_duo_rail': showDuoRail,
     'haptics_enabled': hapticsEnabled,
     'keep_screen_on': keepScreenOn,
+    'watch_first': watchFirst,
     'keyboard_autocorrect': keyboardAutocorrect,
     'live_activity_enabled': liveActivityEnabled,
     'live_activity_scope': liveActivityScope,
@@ -394,6 +401,7 @@ class AppPreferences {
       showDuoRail: (json['show_duo_rail'] as bool?) ?? true,
       hapticsEnabled: (json['haptics_enabled'] as bool?) ?? true,
       keepScreenOn: (json['keep_screen_on'] as bool?) ?? false,
+      watchFirst: (json['watch_first'] as bool?) ?? false,
       keyboardAutocorrect: parseChoice(
         json['keyboard_autocorrect'],
         const {'off', 'chat', 'all'},

@@ -639,6 +639,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     (p) => p.copyWith(keepScreenOn: v),
                                   ),
                                 ),
+                                Divider(height: 12, color: theme.borderColor),
+                                _SwitchRow(
+                                  title: 'Watch Without Resizing',
+                                  subtitle:
+                                      'Open sessions at the size another device gave them; typing takes over',
+                                  value: prefs.watchFirst,
+                                  theme: theme,
+                                  onChanged: (v) => widget.store.updatePrefs(
+                                    (p) => p.copyWith(watchFirst: v),
+                                  ),
+                                ),
                               ],
                             ),
                           ),

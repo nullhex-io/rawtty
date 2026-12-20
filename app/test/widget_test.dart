@@ -1038,6 +1038,71 @@ void main() {
     expect(calls, equals([null, 't1']));
   });
 
+  test('A key pressed while watching takes the session over and is not typed', () async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_watch_test_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    const host = SavedHost(
+      id: 'h1',
+      name: 'dex',
+      routes: ['192.0.2.10:22'],
+      username: 'matt',
+      hostKeyPins: ['SHA256:abc'],
+      remoteCommand: 'herdr-core connect',
+      sshKeyRef: 'k1',
+    );
+    await store.load();
+    store.updatePrefs((p) => p.copyWith(watchFirst: true));
+    expect(AppPreferences.fromJson(store.prefs.toJson()).watchFirst, isTrue);
+    final controller = HostController(
+      store: store,
+      pushService: PushService(deepLinkRouter: DeepLinkRouter()),
+    );
+    final terminals = [_term(address: 't1', name: 'claude', statusState: 'idle')];
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: host,
+      selectedTerminalId: 't1',
+      activeAttachGen: BigInt.one,
+      terminals: terminals,
+    );
+    final attaches = <String?>[];
+    controller.attachOverride = attaches.add;
+    final typed = <String>[];
+    controller.hostSendInputOverride = (bytes) async => typed.add(utf8.decode(bytes));
+    HostEvent ready(int gen) => HostEvent(
+      kind: 'attach_ready',
+      terminals: const [],
+      spaces: const [],
+      terminalAddress: 't1',
+      attachGen: BigInt.from(gen),
+      turn: BigInt.zero,
+    );
+
+    // Back from hidden, as after a notification: the session is watched, not taken.
+    controller.onAppLifecycleChanged(foreground: false, hidden: true);
+    controller.onAppLifecycleChanged(foreground: true);
+    controller.debugHostEvent(ready(2));
+    expect(controller.watching, isTrue);
+    expect(controller.canSendInput, isFalse);
+    expect(attaches, equals([null, 't1']));
+
+    // The first key takes over with a second attach. It is not typed, then or later.
+    controller.sendRawBytes(utf8.encode('y'));
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.watching, isFalse);
+    expect(attaches, equals([null, 't1', 't1']));
+    controller.debugHostEvent(ready(3));
+    await Future<void>.delayed(Duration.zero);
+    expect(typed, isEmpty);
+
+    controller.sendRawBytes(utf8.encode('y'));
+    await Future<void>.delayed(Duration.zero);
+    expect(typed, equals(['y']));
+  });
+
   test('HostController keeps input order and keeps a refused chat prompt', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_input_order_test_');
     addTearDown(() {

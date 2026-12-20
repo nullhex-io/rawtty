@@ -887,6 +887,9 @@ class _SessionPaneState extends State<SessionPane> {
                                         cursorStyleOverride: prefs.cursorStyle,
                                         transparentDefaultBg: hasCustomBackdrop,
                                         hapticsEnabled: prefs.hapticsEnabled,
+                                        // Also once taken over: this device then leaves the
+                                        // size to another one that takes it back.
+                                        fitWidth: ctrl.watching || prefs.watchFirst,
                                         onCursorRect: _input.setCursorRect,
                                         onGridSizeChanged: (c, r) =>
                                             ctrl.updateViewportGrid(c, r),
@@ -905,6 +908,35 @@ class _SessionPaneState extends State<SessionPane> {
                                         tapOpensWithoutCursor: !prefs.showKeybar,
                                       ),
                                     ),
+                                    if (ctrl.watching)
+                                      Positioned(
+                                        top: 6,
+                                        right: 6,
+                                        child: Tooltip(
+                                          message: 'Take the terminal for this device',
+                                          child: GestureDetector(
+                                            onTap: ctrl.takeOver,
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 4,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: theme.surfaceBg,
+                                                borderRadius: BorderRadius.circular(6),
+                                                border: Border.all(color: theme.borderColor),
+                                              ),
+                                              child: Text(
+                                                'Watching · tap to take over',
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: theme.textMuted,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     if (_showNavOverlay)
                                       Positioned(
                                         right: clampedRight,

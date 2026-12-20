@@ -61,8 +61,9 @@ pub fn attach_host_terminal(
     cols: u16,
     rows: u16,
     resumed: bool,
+    observe: bool,
 ) -> Result<(), String> {
-    host::attach_host_terminal(&host_id, terminal_id, cols, rows, resumed)
+    host::attach_host_terminal(&host_id, terminal_id, cols, rows, resumed, observe)
 }
 
 pub fn detach_host_terminal(host_id: String) -> Result<(), String> {

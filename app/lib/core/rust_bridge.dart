@@ -100,6 +100,7 @@ class RawttyBridge {
     required int cols,
     required int rows,
     bool resumed = false,
+    bool observe = false,
   }) async {
     await ensureInitialized();
     return frb.attachHostTerminal(
@@ -108,6 +109,7 @@ class RawttyBridge {
       cols: cols,
       rows: rows,
       resumed: resumed,
+      observe: observe,
     );
   }
 

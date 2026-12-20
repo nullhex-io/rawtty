@@ -38,12 +38,14 @@ Future<void> attachHostTerminal({
   required int cols,
   required int rows,
   required bool resumed,
+  required bool observe,
 }) => RustLib.instance.api.crateApiAttachHostTerminal(
   hostId: hostId,
   terminalId: terminalId,
   cols: cols,
   rows: rows,
   resumed: resumed,
+  observe: observe,
 );
 
 Future<void> detachHostTerminal({required String hostId}) =>

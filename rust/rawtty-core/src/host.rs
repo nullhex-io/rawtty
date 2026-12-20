@@ -275,6 +275,7 @@ enum HostCmd {
         cols: u16,
         rows: u16,
         resumed: bool,
+        observe: bool,
     },
     Detach,
     Input {
@@ -398,6 +399,7 @@ pub fn attach_host_terminal(
     cols: u16,
     rows: u16,
     resumed: bool,
+    observe: bool,
 ) -> Result<(), String> {
     let entry = get_entry(host_id)?;
     entry
@@ -407,6 +409,7 @@ pub fn attach_host_terminal(
             cols: cols.max(10),
             rows: rows.max(4),
             resumed,
+            observe,
         })
         .map_err(|_| "Host command queue full".to_string())
 }
@@ -810,6 +813,8 @@ struct DesiredAttach {
     cols: u16,
     rows: u16,
     resumed: bool,
+    /// Watch only: the host neither takes this viewer's size nor its input.
+    observe: bool,
 }
 
 async fn run_host_supervisor<F>(
@@ -902,8 +907,8 @@ async fn run_host_supervisor<F>(
                                 backoff_ms = 1000;
                                 break;
                             }
-                            Some(HostCmd::Attach { terminal_id, cols, rows, resumed }) => {
-                                desired_attach = Some(DesiredAttach { terminal_id, cols, rows, resumed });
+                            Some(HostCmd::Attach { terminal_id, cols, rows, resumed, observe }) => {
+                                desired_attach = Some(DesiredAttach { terminal_id, cols, rows, resumed, observe });
                             }
                             Some(HostCmd::Detach) => {
                                 desired_attach = None;
@@ -931,8 +936,8 @@ async fn run_host_supervisor<F>(
                     let _ = emit(HostEvent::connection_state("disconnected", route, "Disconnected"));
                     return;
                 }
-                HostCmd::Attach { terminal_id, cols, rows, resumed } => {
-                    desired_attach = Some(DesiredAttach { terminal_id, cols, rows, resumed });
+                HostCmd::Attach { terminal_id, cols, rows, resumed, observe } => {
+                    desired_attach = Some(DesiredAttach { terminal_id, cols, rows, resumed, observe });
                 }
                 HostCmd::Detach => {
                     desired_attach = None;
@@ -995,8 +1000,8 @@ async fn run_host_supervisor<F>(
                                 backoff_ms = 1000;
                                 break;
                             }
-                            Some(HostCmd::Attach { terminal_id, cols, rows, resumed }) => {
-                                desired_attach = Some(DesiredAttach { terminal_id, cols, rows, resumed });
+                            Some(HostCmd::Attach { terminal_id, cols, rows, resumed, observe }) => {
+                                desired_attach = Some(DesiredAttach { terminal_id, cols, rows, resumed, observe });
                             }
                             Some(HostCmd::Detach) => {
                                 desired_attach = None;
@@ -1039,12 +1044,14 @@ async fn wait_for_manual_retry(
                 cols,
                 rows,
                 resumed,
+                observe,
             } => {
                 *desired_attach = Some(DesiredAttach {
                     terminal_id,
                     cols,
                     rows,
                     resumed,
+                    observe,
                 });
             }
             HostCmd::Detach => *desired_attach = None,
@@ -1396,6 +1403,7 @@ where
         cols: d.cols,
         rows: d.rows,
         resumed: true,
+        observe: d.observe,
     });
 
     // Armed only while there is something to flush (see the loop head), so an idle
@@ -1430,6 +1438,8 @@ where
                     "cols": req.cols,
                     "rows": req.rows,
                     "resumed": req.resumed,
+                    "observe": req.observe,
+                    "resize_notifications": req.observe,
                     "history": ATTACH_HISTORY_LINES,
                 }),
                 true,
@@ -1881,12 +1891,13 @@ where
                         }
                     });
                 }
-                Some(HostCmd::Attach { terminal_id, cols, rows, resumed }) => {
+                Some(HostCmd::Attach { terminal_id, cols, rows, resumed, observe }) => {
                     *desired_attach = Some(DesiredAttach {
                         terminal_id: terminal_id.clone(),
                         cols,
                         rows,
                         resumed,
+                        observe,
                     });
                     pending_resize = None;
                     // Close previous attach channel cleanly; never reuse its ID or VT state.
@@ -1902,6 +1913,10 @@ where
                             "cols": cols,
                             "rows": rows,
                             "resumed": resumed,
+                            // A watching viewer is told the size on its stream; the others
+                            // only get the `size` event.
+                            "observe": observe,
+                            "resize_notifications": observe,
                             "history": ATTACH_HISTORY_LINES,
                         }),
                         true,

@@ -90,6 +90,7 @@ abstract class RustLibApi extends BaseApi {
     required int cols,
     required int rows,
     required bool resumed,
+    required bool observe,
   });
 
   Future<String> crateApiComputePairingSas({
@@ -257,6 +258,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int cols,
     required int rows,
     required bool resumed,
+    required bool observe,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -267,6 +269,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_16(cols, serializer);
           sse_encode_u_16(rows, serializer);
           sse_encode_bool(resumed, serializer);
+          sse_encode_bool(observe, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -279,7 +282,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_String,
         ),
         constMeta: kCrateApiAttachHostTerminalConstMeta,
-        argValues: [hostId, terminalId, cols, rows, resumed],
+        argValues: [hostId, terminalId, cols, rows, resumed, observe],
         apiImpl: this,
       ),
     );
@@ -287,7 +290,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiAttachHostTerminalConstMeta => const TaskConstMeta(
     debugName: "attach_host_terminal",
-    argNames: ["hostId", "terminalId", "cols", "rows", "resumed"],
+    argNames: ["hostId", "terminalId", "cols", "rows", "resumed", "observe"],
   );
 
   @override

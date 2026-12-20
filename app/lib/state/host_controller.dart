@@ -419,6 +419,24 @@ class HostController extends ChangeNotifier {
     );
   }
 
+  /// True while the open session is attached watch-only: the host keeps the terminal at the
+  /// size another device gave it and takes no typing from this one until [takeOver].
+  bool get watching => _watching;
+  bool _watching = false;
+
+  /// Ends watching: attaches again as the viewer that types and owns the terminal's size.
+  /// A key pressed while watching does this and is itself not typed.
+  void takeOver() {
+    if (!_watching || _connectionState != 'connected') return;
+    _watching = false;
+    _activeAttachGen = BigInt.zero;
+    _attachInFlightTid = null;
+    notifyListeners();
+    _reattachSelected();
+  }
+
+  void _resetWatching() => _watching = store.prefs.watchFirst;
+
   /// True when [sendRawBytes] would send, not drop.
   bool get canSendInput =>
       sendRawBytesOverride != null ||
@@ -426,6 +444,7 @@ class HostController extends ChangeNotifier {
           _selectedTerminalId != null &&
           _connectionState == 'connected' &&
           _activeAttachGen != BigInt.zero &&
+          !_watching &&
           _terminalEndedReason == null);
   String? _attachInFlightTid;
   int _cols = 80;
@@ -676,6 +695,7 @@ class HostController extends ChangeNotifier {
     _connectionDetail = 'Connecting to ${host.name}...';
     if (initialTerminalId != null && initialTerminalId.isNotEmpty) {
       _selectedTerminalId = initialTerminalId;
+      _resetWatching();
     }
     notifyListeners();
 
@@ -761,6 +781,8 @@ class HostController extends ChangeNotifier {
     if (hidden && !wasHidden && h != null) {
       _activeAttachGen = BigInt.zero;
       _attachInFlightTid = null;
+      // Coming back, as after a notification, must not take the size from the device in use.
+      _resetWatching();
       final detach = attachOverride;
       if (detach != null) {
         detach(null);
@@ -785,8 +807,9 @@ class HostController extends ChangeNotifier {
       }
     }
     if (foreground) {
-      // Another device may have sized the terminal while this one was away.
-      _sendViewportGrid();
+      // Another device may have sized the terminal while this one was away. With watching
+      // switched on, this device takes the size back only by typing.
+      if (!store.prefs.watchFirst) _sendViewportGrid();
       _scheduleSeenMarkIfEligible();
       _syncLiveActivity();
     }
@@ -814,6 +837,7 @@ class HostController extends ChangeNotifier {
     _selectedTerminalId = terminalId;
     _activeAttachGen = BigInt.zero;
     _attachInFlightTid = null;
+    _resetWatching();
     _terminalEndedReason = null;
     _terminalEndedExitCode = null;
     terminalViewModel.reset();
@@ -854,6 +878,7 @@ class HostController extends ChangeNotifier {
           cols: _cols,
           rows: _rows,
           resumed: false,
+          observe: _watching,
         );
       } catch (_) {
         if (_attachInFlightTid == terminalId) {
@@ -921,6 +946,7 @@ class HostController extends ChangeNotifier {
         cols: _cols,
         rows: _rows,
         resumed: true,
+        observe: _watching,
       ).catchError((_) {
         if (_attachInFlightTid == targetTid) {
           _attachInFlightTid = null;
@@ -936,8 +962,8 @@ class HostController extends ChangeNotifier {
     final host = _activeHost;
     final tid = _selectedTerminalId;
     if (host == null || tid == null || _activeAttachGen == BigInt.zero) return;
-    // Chat mode never resizes the shared desktop terminal.
-    if (store.prefs.viewMode == SessionViewMode.chat) return;
+    // Chat mode never resizes the shared desktop terminal, and neither does watching.
+    if (store.prefs.viewMode == SessionViewMode.chat || _watching) return;
     unawaited(
       RawttyBridge.hostSendResize(
         hostId: host.id,
@@ -957,6 +983,12 @@ class HostController extends ChangeNotifier {
     }
     final host = _activeHost;
     final tid = _selectedTerminalId;
+    if (_watching) {
+      // The host types nothing from a watching viewer. A key ends watching; it is not
+      // held for later, when the screen it was meant for may have changed.
+      if (bytes.isNotEmpty) takeOver();
+      return;
+    }
     if (host == null ||
         tid == null ||
         _connectionState != 'connected' ||
@@ -1339,7 +1371,9 @@ class HostController extends ChangeNotifier {
           _terminalEndedReason = null;
           _terminalEndedExitCode = null;
           // Sync current viewport grid if device folded/rotated while attach was in flight.
-          if (_activeHost != null && store.prefs.viewMode != SessionViewMode.chat) {
+          if (_activeHost != null &&
+              store.prefs.viewMode != SessionViewMode.chat &&
+              !_watching) {
             unawaited(
               RawttyBridge.hostSendResize(
                 hostId: _activeHost!.id,

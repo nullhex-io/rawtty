@@ -74,6 +74,7 @@ fn wire__crate__api__attach_host_terminal_impl(
             let api_cols = <u16>::sse_decode(&mut deserializer);
             let api_rows = <u16>::sse_decode(&mut deserializer);
             let api_resumed = <bool>::sse_decode(&mut deserializer);
+            let api_observe = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -83,6 +84,7 @@ fn wire__crate__api__attach_host_terminal_impl(
                         api_cols,
                         api_rows,
                         api_resumed,
+                        api_observe,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
