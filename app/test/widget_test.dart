@@ -3614,6 +3614,78 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets('Search finds a session by its text and opens it', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_search_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() => store.load());
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      selectedTerminalId: 't1',
+      terminals: [
+        _term(address: 't1', name: 'alpha', reported: true),
+        _term(address: 't2', name: 'beta', reported: true),
+        _term(address: 't3', name: 'gamma', reported: true),
+      ],
+    );
+    controller.readTerminalTextOverride = (tid) async => switch (tid) {
+      't1' => 'cargo build\nall fine',
+      't2' => 'first line\n  error: Migration FAILED at step 3\nlast line',
+      _ => throw StateError('gone'),
+    };
+    String? opened;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            child: SessionSidebar(
+              store: store,
+              controller: controller,
+              onSelectTerminal: (tid) => opened = tid,
+              onOpenQrPair: () {},
+              onOpenManualHost: ([_]) {},
+              onOpenPushDrawer: () {},
+              onOpenSettings: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Search all sessions'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'migration failed');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+
+    // Case is ignored, the line is shown trimmed, and the unreadable session is reported.
+    expect(find.text('error: Migration FAILED at step 3'), findsOneWidget);
+    expect(find.text('1 session could not be read.'), findsOneWidget);
+    expect(find.text('all fine'), findsNothing);
+
+    await tester.tap(find.text('error: Migration FAILED at step 3'));
+    await tester.pumpAndSettle();
+    expect(opened, equals('t2'));
+    expect(find.byType(TextField), findsNothing);
+
+    // Without a host to read from, names still match and every text counts as unread.
+    controller.readTerminalTextOverride = null;
+    final offline = await controller.searchSessions('alpha');
+    expect(offline.hits.single.terminal.address, equals('t1'));
+    expect(offline.unread, equals(3));
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets('The header lists the subagents and background tasks a session reports', (
     tester,
   ) async {

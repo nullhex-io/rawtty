@@ -351,6 +351,16 @@ class SessionClassifier {
   }
 }
 
+/// A live session whose name, folder or recent text contains a search query.
+class SessionSearchHit {
+  const SessionSearchHit(this.terminal, this.lines);
+
+  final HostTerminalInfo terminal;
+
+  /// The matching lines of its text, oldest first; empty when only the name matched.
+  final List<String> lines;
+}
+
 /// Manages the active multiplexed host connection, live terminal/Space table,
 /// hoisted active terminal/chat state, composer drafts, and monotonic `herdr.seen`.
 class HostController extends ChangeNotifier {
@@ -1154,6 +1164,50 @@ class HostController extends ChangeNotifier {
       notifyListeners();
     }
     return accepted;
+  }
+
+  /// Test seam for [searchSessions]: stands in for reading a terminal's text from the host.
+  @visibleForTesting
+  Future<String> Function(String terminalId)? readTerminalTextOverride;
+
+  /// Looks for [query] as one phrase, ignoring case, in the name, folder and last 500
+  /// lines of every live session. `unread` counts the sessions whose text could not be read.
+  Future<({List<SessionSearchHit> hits, int unread})> searchSessions(String query) async {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return (hits: const <SessionSearchHit>[], unread: 0);
+    final host = _activeHost;
+    final read = readTerminalTextOverride;
+    // Without a connection the names are still searched and every text counts as unread.
+    final connected = host != null && _connectionState == 'connected';
+    var unread = 0;
+    final found = await Future.wait(
+      _terminals.where(SessionClassifier.isLive).map((t) async {
+        var text = '';
+        try {
+          if (read != null) {
+            text = await read(t.address);
+          } else if (connected) {
+            text = await RawttyBridge.hostReadTerminalText(
+              hostId: host.id,
+              terminalId: t.address,
+              lines: 500,
+            );
+          } else {
+            unread++;
+          }
+        } catch (_) {
+          unread++;
+        }
+        final lines = [
+          for (final line in text.split('\n'))
+            if (line.toLowerCase().contains(q)) line.trim(),
+        ];
+        final named = SessionClassifier.displayTitle(t).toLowerCase().contains(q) ||
+            t.cwd.toLowerCase().contains(q);
+        return named || lines.isNotEmpty ? SessionSearchHit(t, lines) : null;
+      }),
+    );
+    return (hits: found.nonNulls.toList(), unread: unread);
   }
 
   Future<bool> refreshBackfill(String terminalId, {int lines = 300}) async {

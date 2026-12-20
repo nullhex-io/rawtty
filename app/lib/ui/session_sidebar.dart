@@ -102,6 +102,23 @@ class SessionSidebar extends StatelessWidget {
                         (p) => p.copyWith(filterMode: SessionFilterMode.all),
                       ),
                     ),
+                    const Spacer(),
+                    Tooltip(
+                      message: 'Search all sessions',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => showSessionSearchSheet(
+                          context,
+                          store,
+                          controller,
+                          onSelectTerminal,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                          child: Icon(Icons.search, size: 17, color: theme.textMuted),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -635,6 +652,169 @@ class _NewSessionSheetBodyState extends State<_NewSessionSheetBody> {
             icon: const Icon(Icons.play_arrow),
             label: const Text('Start Session'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Search over the names and recent text of every live session; a tap on a result opens
+/// that session.
+Future<void> showSessionSearchSheet(
+  BuildContext context,
+  AppStateStore store,
+  HostController controller,
+  void Function(String terminalId) onSelectTerminal,
+) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => _SessionSearchSheet(
+      theme: RawttyThemePreset.byId(store.prefs.themeId),
+      controller: controller,
+      onSelectTerminal: onSelectTerminal,
+    ),
+  );
+}
+
+class _SessionSearchSheet extends StatefulWidget {
+  const _SessionSearchSheet({
+    required this.theme,
+    required this.controller,
+    required this.onSelectTerminal,
+  });
+
+  final RawttyThemePreset theme;
+  final HostController controller;
+  final void Function(String terminalId) onSelectTerminal;
+
+  @override
+  State<_SessionSearchSheet> createState() => _SessionSearchSheetState();
+}
+
+class _SessionSearchSheetState extends State<_SessionSearchSheet> {
+  ({List<SessionSearchHit> hits, int unread})? _result;
+  bool _searching = false;
+  int _run = 0;
+
+  Future<void> _search(String query) async {
+    if (query.trim().isEmpty) return;
+    final run = ++_run;
+    setState(() => _searching = true);
+    final result = await widget.controller.searchSessions(query);
+    // A newer search owns the list.
+    if (!mounted || run != _run) return;
+    setState(() {
+      _result = result;
+      _searching = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = widget.theme;
+    final result = _result;
+    final muted = TextStyle(fontSize: 12, color: theme.textMuted);
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.surfaceBg,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+        border: Border(top: BorderSide(color: theme.borderColor)),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        12 +
+            math.max(
+              MediaQuery.viewPaddingOf(context).bottom,
+              MediaQuery.viewInsetsOf(context).bottom,
+            ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onSubmitted: _search,
+            style: TextStyle(fontSize: 14, color: theme.textPrimary),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search names and recent text of all sessions',
+              hintStyle: TextStyle(fontSize: 13, color: theme.textMuted),
+              prefixIcon: Icon(Icons.search, size: 18, color: theme.textMuted),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_searching)
+            Text('Searching…', style: muted)
+          else if (result != null) ...[
+            if (result.hits.isEmpty) Text('No session matches.', style: muted),
+            if (result.unread > 0)
+              Text(
+                result.unread == 1
+                    ? '1 session could not be read.'
+                    : '${result.unread} sessions could not be read.',
+                style: muted,
+              ),
+          ],
+          if (!_searching && result != null)
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: result.hits.length,
+                itemBuilder: (_, i) {
+                  final hit = result.hits[i];
+                  // The most recent matches say the most about where the session is now.
+                  final shown = hit.lines.length > 3
+                      ? hit.lines.sublist(hit.lines.length - 3)
+                      : hit.lines;
+                  return InkWell(
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      widget.onSelectTerminal(hit.terminal.address);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  SessionClassifier.displayTitle(hit.terminal),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: theme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (hit.lines.length > 3)
+                                Text('${hit.lines.length} lines', style: muted),
+                            ],
+                          ),
+                          for (final line in shown)
+                            Text(
+                              line,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: muted,
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
         ],
       ),
     );
