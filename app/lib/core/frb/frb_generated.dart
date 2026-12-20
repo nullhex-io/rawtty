@@ -1530,11 +1530,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HostTaskInfo dco_decode_host_task_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return HostTaskInfo(
+      id: dco_decode_String(arr[0]),
+      state: dco_decode_String(arr[1]),
+      title: dco_decode_String(arr[2]),
+      msg: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
   HostTerminalInfo dco_decode_host_terminal_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 28)
-      throw Exception('unexpected arr length: expect 28 but see ${arr.length}');
+    if (arr.length != 29)
+      throw Exception('unexpected arr length: expect 29 but see ${arr.length}');
     return HostTerminalInfo(
       address: dco_decode_String(arr[0]),
       name: dco_decode_opt_String(arr[1]),
@@ -1564,6 +1578,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       parent: dco_decode_opt_String(arr[25]),
       template: dco_decode_opt_String(arr[26]),
       keep: dco_decode_bool(arr[27]),
+      tasks: dco_decode_list_host_task_info(arr[28]),
     );
   }
 
@@ -1589,6 +1604,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<HostSpaceInfo> dco_decode_list_host_space_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_host_space_info).toList();
+  }
+
+  @protected
+  List<HostTaskInfo> dco_decode_list_host_task_info(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_host_task_info).toList();
   }
 
   @protected
@@ -2048,6 +2069,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  HostTaskInfo sse_decode_host_task_info(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_state = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_msg = sse_decode_String(deserializer);
+    return HostTaskInfo(
+      id: var_id,
+      state: var_state,
+      title: var_title,
+      msg: var_msg,
+    );
+  }
+
+  @protected
   HostTerminalInfo sse_decode_host_terminal_info(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_address = sse_decode_String(deserializer);
@@ -2078,6 +2114,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_parent = sse_decode_opt_String(deserializer);
     var var_template = sse_decode_opt_String(deserializer);
     var var_keep = sse_decode_bool(deserializer);
+    var var_tasks = sse_decode_list_host_task_info(deserializer);
     return HostTerminalInfo(
       address: var_address,
       name: var_name,
@@ -2107,6 +2144,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       parent: var_parent,
       template: var_template,
       keep: var_keep,
+      tasks: var_tasks,
     );
   }
 
@@ -2150,6 +2188,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <HostSpaceInfo>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_host_space_info(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<HostTaskInfo> sse_decode_list_host_task_info(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <HostTaskInfo>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_host_task_info(deserializer));
     }
     return ans_;
   }
@@ -2713,6 +2765,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_host_task_info(HostTaskInfo self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_String(self.state, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.msg, serializer);
+  }
+
+  @protected
   void sse_encode_host_terminal_info(
     HostTerminalInfo self,
     SseSerializer serializer,
@@ -2746,6 +2807,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.parent, serializer);
     sse_encode_opt_String(self.template, serializer);
     sse_encode_bool(self.keep, serializer);
+    sse_encode_list_host_task_info(self.tasks, serializer);
   }
 
   @protected
@@ -2784,6 +2846,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_host_space_info(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_host_task_info(
+    List<HostTaskInfo> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_host_task_info(item, serializer);
     }
   }
 

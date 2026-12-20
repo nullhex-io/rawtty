@@ -93,6 +93,7 @@ class _Session {
     spaceId: space,
     foregroundName: null,
     keep: false,
+    tasks: const [],
   );
 }
 

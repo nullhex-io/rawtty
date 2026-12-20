@@ -108,6 +108,35 @@ class HostSpaceInfo {
           folder == other.folder;
 }
 
+/// One thing a program reports on besides itself: a subagent or a background task.
+class HostTaskInfo {
+  final String id;
+  final String state;
+  final String title;
+  final String msg;
+
+  const HostTaskInfo({
+    required this.id,
+    required this.state,
+    required this.title,
+    required this.msg,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ state.hashCode ^ title.hashCode ^ msg.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostTaskInfo &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          state == other.state &&
+          title == other.title &&
+          msg == other.msg;
+}
+
 class HostTerminalInfo {
   final String address;
   final String? name;
@@ -138,6 +167,9 @@ class HostTerminalInfo {
   final String? template;
   final bool keep;
 
+  /// Its subagents and background tasks, as the program reports them.
+  final List<HostTaskInfo> tasks;
+
   const HostTerminalInfo({
     required this.address,
     this.name,
@@ -167,6 +199,7 @@ class HostTerminalInfo {
     this.parent,
     this.template,
     required this.keep,
+    required this.tasks,
   });
 
   @override
@@ -198,7 +231,8 @@ class HostTerminalInfo {
       foregroundName.hashCode ^
       parent.hashCode ^
       template.hashCode ^
-      keep.hashCode;
+      keep.hashCode ^
+      tasks.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -232,7 +266,8 @@ class HostTerminalInfo {
           foregroundName == other.foregroundName &&
           parent == other.parent &&
           template == other.template &&
-          keep == other.keep;
+          keep == other.keep &&
+          tasks == other.tasks;
 }
 
 class PromptSendOutcome {

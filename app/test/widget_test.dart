@@ -45,6 +45,7 @@ HostTerminalInfo _term({
   int? statusMs,
   String? spaceId,
   String? foregroundName,
+  List<HostTaskInfo> tasks = const [],
 }) {
   return HostTerminalInfo(
     address: address,
@@ -66,6 +67,7 @@ HostTerminalInfo _term({
     spaceId: spaceId,
     foregroundName: foregroundName,
     keep: false,
+    tasks: tasks,
   );
 }
 
@@ -3611,6 +3613,93 @@ duplicate Telegram loop completely stopped.
       adapter.detach();
     },
   );
+
+  testWidgets('The header lists the subagents and background tasks a session reports', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_tasks_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    const host = SavedHost(
+      id: 'h1',
+      name: 'dex',
+      routes: ['192.0.2.10:22'],
+      username: 'matt',
+      hostKeyPins: ['SHA256:abc'],
+      remoteCommand: 'herdr-core connect',
+      sshKeyRef: 'k1',
+    );
+    await tester.runAsync(() async {
+      await store.load();
+      await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+    });
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    void seed(List<HostTaskInfo> tasks) => controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: host,
+      selectedTerminalId: 't1',
+      terminals: [
+        _term(
+          address: 't1',
+          name: 'claude',
+          reported: true,
+          statusState: 'working',
+          tasks: tasks,
+        ),
+      ],
+    );
+    seed(const []);
+
+    tester.view.physicalSize = const Size(951, 669);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(951, 669)),
+          child: RawttyShell(
+            store: store,
+            controller: controller,
+            pushService: push,
+            deepLinkRouter: router,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    // No button for a session that reports no tasks.
+    expect(find.byTooltip('Subagents and background tasks'), findsNothing);
+
+    seed(const [
+      HostTaskInfo(id: 'a1', state: 'working', title: 'Explore the parser', msg: 'Reading'),
+      HostTaskInfo(id: 'b2', state: 'done', title: '', msg: ''),
+    ]);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Subagents and background tasks'));
+    await tester.pumpAndSettle();
+    expect(find.text('Explore the parser'), findsOneWidget);
+    expect(find.text('Reading'), findsOneWidget);
+    // A task without a title is listed by its id.
+    expect(find.text('b2'), findsOneWidget);
+
+    // The open list follows the host.
+    seed(const []);
+    await tester.pump();
+    expect(find.text('Explore the parser'), findsNothing);
+    expect(find.text('None running now.'), findsOneWidget);
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
 
   testWidgets('Chat lists the prompts and jumps to the one picked', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_chat_jump_');

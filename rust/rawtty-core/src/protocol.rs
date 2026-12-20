@@ -366,6 +366,25 @@ where
     Ok(out)
 }
 
+/// Reads a records map. An entry that is not a status is skipped, so that one odd task
+/// record cannot hide its terminal.
+pub fn records_from_value(v: &Value) -> HashMap<String, TerminalStatusWire> {
+    v.as_object()
+        .map(|map| {
+            map.iter()
+                .filter_map(|(id, r)| Some((id.clone(), serde_json::from_value(r.clone()).ok()?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn deser_records_lenient<'de, D>(de: D) -> Result<HashMap<String, TerminalStatusWire>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(records_from_value(&Value::deserialize(de)?))
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct TerminalStatusWire {
     pub state: Option<String>,
@@ -416,6 +435,9 @@ pub struct TerminalRecordWire {
     pub reported: bool,
     #[serde(default)]
     pub status: Option<TerminalStatusWire>,
+    /// What else the program reports on, by id: its subagents and background tasks.
+    #[serde(default, deserialize_with = "deser_records_lenient")]
+    pub records: HashMap<String, TerminalStatusWire>,
     #[serde(default)]
     pub status_ms: Option<u64>,
     #[serde(default)]

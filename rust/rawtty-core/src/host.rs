@@ -14,7 +14,7 @@
 //!   network loss reconnects with exponential backoff and zero keystroke replay.
 
 use crate::protocol::{
-    handshake_framed, read_frame, write_frame, AttachInputGate, AttachResultWire,
+    handshake_framed, read_frame, records_from_value, write_frame, AttachInputGate, AttachResultWire,
     DocGetResultWire, Frame, FrameKind, JsonRpcRequest, JsonRpcResponse, ProtocolError,
     TemplateInfoWire, TemplatesResultWire, TerminalReadResultWire, TerminalRecordWire,
     TerminalStatusWire, CREDIT_BATCH_THRESHOLD,
@@ -82,6 +82,32 @@ pub struct HostTerminalInfo {
     pub parent: Option<String>,
     pub template: Option<String>,
     pub keep: bool,
+    /// Its subagents and background tasks, as the program reports them.
+    pub tasks: Vec<HostTaskInfo>,
+}
+
+/// One thing a program reports on besides itself: a subagent or a background task.
+#[derive(Debug, Clone)]
+pub struct HostTaskInfo {
+    pub id: String,
+    pub state: String,
+    pub title: String,
+    pub msg: String,
+}
+
+fn tasks_from_records(records: &HashMap<String, TerminalStatusWire>) -> Vec<HostTaskInfo> {
+    let mut tasks: Vec<HostTaskInfo> = records
+        .iter()
+        .map(|(id, r)| HostTaskInfo {
+            id: id.clone(),
+            state: r.state.clone().unwrap_or_default(),
+            title: r.title.clone().unwrap_or_default(),
+            msg: r.msg.clone().unwrap_or_default(),
+        })
+        .collect();
+    // The host sends a map; keep the order steady between updates.
+    tasks.sort_by(|a, b| a.id.cmp(&b.id));
+    tasks
 }
 
 impl From<&TerminalRecordWire> for HostTerminalInfo {
@@ -120,6 +146,7 @@ impl From<&TerminalRecordWire> for HostTerminalInfo {
             parent: t.parent.clone(),
             template: t.template.clone(),
             keep: t.keep,
+            tasks: tasks_from_records(&t.records),
         }
     }
 }
@@ -1579,6 +1606,11 @@ where
                                             }
                                             if let Some(turn) = data.get("turn").and_then(|v| v.as_u64()) {
                                                 t.turn = turn;
+                                            }
+                                            // Every status event carries all records; the map is empty
+                                            // once the last task has ended.
+                                            if let Some(recs) = data.get("records") {
+                                                t.tasks = tasks_from_records(&records_from_value(recs));
                                             }
                                             // Only update status fields if `status` key or explicit `state` field is present.
                                             let explicit_status = data.get("status").or_else(|| {

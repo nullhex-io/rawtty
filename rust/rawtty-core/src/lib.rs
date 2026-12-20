@@ -404,4 +404,21 @@ mod tests {
         vt.write_bytes(b"\x07");
         assert!(vt.take_snapshot(false).unwrap().is_none());
     }
+
+    #[test]
+    fn a_terminal_record_carries_its_tasks_in_a_steady_order() {
+        let wire: crate::protocol::TerminalRecordWire = serde_json::from_value(serde_json::json!({
+            "address": "t1",
+            "records": {
+                "b": {"state": "done"},
+                // Not a status: skipped, and the terminal is still read.
+                "c": {"state": "working", "msg": {"odd": 1}},
+                "a": {"app": "claude-code", "state": "working", "title": "Explore", "msg": "Reading"}
+            }
+        }))
+        .unwrap();
+        let info = crate::host::HostTerminalInfo::from(&wire);
+        let seen: Vec<_> = info.tasks.iter().map(|t| (t.id.as_str(), t.state.as_str(), t.title.as_str())).collect();
+        assert_eq!(seen, [("a", "working", "Explore"), ("b", "done", "")]);
+    }
 }

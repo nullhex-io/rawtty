@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../core/rust_bridge.dart';
 import '../core/screen_prompt.dart';
 import '../core/terminal_input_adapter.dart';
 import '../state/host_controller.dart';
@@ -357,6 +358,17 @@ class _SessionPaneState extends State<SessionPane> {
           theme: theme,
           columnWidth: columnWidth,
           onTap: widget.onOpenSettings,
+        ),
+      // Last, so that it comes and goes without moving the keys above.
+      if (ctrl.selectedTerminal?.tasks.isNotEmpty ?? false)
+        _KeyChip(
+          label: '',
+          icon: Icons.account_tree_outlined,
+          badge: '${ctrl.selectedTerminal!.tasks.length}',
+          tooltip: 'Subagents and background tasks',
+          theme: theme,
+          columnWidth: columnWidth,
+          onTap: () => _showTasksSheet(context, widget.store, ctrl),
         ),
     ];
   }
@@ -727,6 +739,38 @@ class _SessionPaneState extends State<SessionPane> {
                       ),
                     ),
                   ),
+                  if (term?.tasks.isNotEmpty ?? false)
+                    Tooltip(
+                      message: 'Subagents and background tasks',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _showTasksSheet(context, widget.store, ctrl),
+                        child: SizedBox(
+                          height: 34,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const SizedBox(width: 6),
+                              Icon(
+                                Icons.account_tree_outlined,
+                                size: 16,
+                                color: theme.textMuted,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '${term!.tasks.length}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.textMuted,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   const SizedBox(width: 2),
                   // 1-tap Raw VT | Chat mode pill
                   Container(
@@ -1024,6 +1068,107 @@ class _SessionPaneState extends State<SessionPane> {
       },
     );
   }
+}
+
+/// What the selected session's program reports on besides itself: its subagents and
+/// background tasks, in the program's own words. The list follows the host while open.
+void _showTasksSheet(BuildContext context, AppStateStore store, HostController ctrl) {
+  // The session it was opened for, also when another one is selected meanwhile.
+  final terminalId = ctrl.selectedTerminalId;
+  showModalBottomSheet<void>(
+    context: context,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (ctx) => ListenableBuilder(
+      listenable: ctrl,
+      builder: (ctx, _) {
+        final theme = RawttyThemePreset.byId(store.prefs.themeId);
+        final tasks = ctrl.terminals
+                .where((t) => t.address == terminalId)
+                .firstOrNull
+                ?.tasks ??
+            const <HostTaskInfo>[];
+        return Container(
+          decoration: BoxDecoration(
+            color: theme.surfaceBg,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
+            border: Border(top: BorderSide(color: theme.borderColor)),
+          ),
+          padding: EdgeInsets.fromLTRB(16, 14, 16, 16 + MediaQuery.viewPaddingOf(ctx).bottom),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Subagents and background tasks',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: theme.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (tasks.isEmpty)
+                Text(
+                  'None running now.',
+                  style: TextStyle(fontSize: 12.5, color: theme.textMuted),
+                ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: tasks.length,
+                  itemBuilder: (_, i) {
+                    final t = tasks[i];
+                    final name = t.title.isNotEmpty ? t.title : t.id;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  name,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 12.5, color: theme.textPrimary),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                t.state,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: switch (t.state) {
+                                    'working' => theme.accentColor,
+                                    'blocked' || 'error' => const Color(0xFFEF4444),
+                                    _ => theme.textMuted,
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (t.msg.isNotEmpty)
+                            Text(
+                              t.msg,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: theme.textMuted),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
 }
 
 class _ModeTab extends StatelessWidget {

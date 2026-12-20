@@ -1368,6 +1368,22 @@ impl SseDecode for crate::host::HostSpaceInfo {
     }
 }
 
+impl SseDecode for crate::host::HostTaskInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_state = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_msg = <String>::sse_decode(deserializer);
+        return crate::host::HostTaskInfo {
+            id: var_id,
+            state: var_state,
+            title: var_title,
+            msg: var_msg,
+        };
+    }
+}
+
 impl SseDecode for crate::host::HostTerminalInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1399,6 +1415,7 @@ impl SseDecode for crate::host::HostTerminalInfo {
         let mut var_parent = <Option<String>>::sse_decode(deserializer);
         let mut var_template = <Option<String>>::sse_decode(deserializer);
         let mut var_keep = <bool>::sse_decode(deserializer);
+        let mut var_tasks = <Vec<crate::host::HostTaskInfo>>::sse_decode(deserializer);
         return crate::host::HostTerminalInfo {
             address: var_address,
             name: var_name,
@@ -1428,6 +1445,7 @@ impl SseDecode for crate::host::HostTerminalInfo {
             parent: var_parent,
             template: var_template,
             keep: var_keep,
+            tasks: var_tasks,
         };
     }
 }
@@ -1470,6 +1488,18 @@ impl SseDecode for Vec<crate::host::HostSpaceInfo> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::host::HostSpaceInfo>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::host::HostTaskInfo> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::host::HostTaskInfo>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2041,6 +2071,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::host::HostSpaceInfo> for crate::ho
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::host::HostTaskInfo {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.state.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.msg.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::host::HostTaskInfo {}
+impl flutter_rust_bridge::IntoIntoDart<crate::host::HostTaskInfo> for crate::host::HostTaskInfo {
+    fn into_into_dart(self) -> crate::host::HostTaskInfo {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::host::HostTerminalInfo {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2072,6 +2120,7 @@ impl flutter_rust_bridge::IntoDart for crate::host::HostTerminalInfo {
             self.parent.into_into_dart().into_dart(),
             self.template.into_into_dart().into_dart(),
             self.keep.into_into_dart().into_dart(),
+            self.tasks.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2412,6 +2461,16 @@ impl SseEncode for crate::host::HostSpaceInfo {
     }
 }
 
+impl SseEncode for crate::host::HostTaskInfo {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.state, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.msg, serializer);
+    }
+}
+
 impl SseEncode for crate::host::HostTerminalInfo {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2443,6 +2502,7 @@ impl SseEncode for crate::host::HostTerminalInfo {
         <Option<String>>::sse_encode(self.parent, serializer);
         <Option<String>>::sse_encode(self.template, serializer);
         <bool>::sse_encode(self.keep, serializer);
+        <Vec<crate::host::HostTaskInfo>>::sse_encode(self.tasks, serializer);
     }
 }
 
@@ -2479,6 +2539,16 @@ impl SseEncode for Vec<crate::host::HostSpaceInfo> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::host::HostSpaceInfo>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::host::HostTaskInfo> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::host::HostTaskInfo>::sse_encode(item, serializer);
         }
     }
 }
