@@ -310,8 +310,10 @@ class SessionSidebar extends StatelessWidget {
           term: visible[i],
           selected: visible[i].address == controller.selectedTerminalId,
           pinned: controller.isTerminalPinned(visible[i].address),
+          swipe: !isInDrawer,
           onTap: () => onSelectTerminal(visible[i].address),
           onTogglePin: () => controller.togglePinTerminal(visible[i].address),
+          onMarkRead: () => controller.markTerminalRead(visible[i].address),
           onInterrupt: () => unawaited(
             controller.interruptTerminal(visible[i].address).catchError((_) => ''),
           ),
@@ -416,8 +418,10 @@ class SessionSidebar extends StatelessWidget {
                   term: t,
                   selected: t.address == controller.selectedTerminalId,
                   pinned: controller.isTerminalPinned(t.address),
+                  swipe: !isInDrawer,
                   onTap: () => onSelectTerminal(t.address),
                   onTogglePin: () => controller.togglePinTerminal(t.address),
+                  onMarkRead: () => controller.markTerminalRead(t.address),
                   onInterrupt: () => unawaited(
                     controller.interruptTerminal(t.address).catchError((_) => ''),
                   ),
@@ -1584,8 +1588,10 @@ class _SessionTile extends StatelessWidget {
     required this.term,
     required this.selected,
     required this.pinned,
+    required this.swipe,
     required this.onTap,
     required this.onTogglePin,
+    required this.onMarkRead,
     required this.onInterrupt,
     required this.onKill,
   });
@@ -1594,8 +1600,12 @@ class _SessionTile extends StatelessWidget {
   final HostTerminalInfo term;
   final bool selected;
   final bool pinned;
+
+  /// Whether the row takes swipes: right to mark read or pin, left to interrupt.
+  final bool swipe;
   final VoidCallback onTap;
   final VoidCallback onTogglePin;
+  final VoidCallback onMarkRead;
   final VoidCallback onInterrupt;
   final VoidCallback onKill;
 
@@ -1638,9 +1648,20 @@ class _SessionTile extends StatelessWidget {
             ? term.statusTitle!.trim()
             : (term.foregroundName ?? term.cwd);
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Material(
+    Widget hint(String label, IconData icon, Alignment align) => Container(
+      alignment: align,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: theme.textMuted),
+          const SizedBox(width: 6),
+          Text(label, style: TextStyle(fontSize: 12, color: theme.textMuted)),
+        ],
+      ),
+    );
+
+    final row = Material(
         color: selected
             ? theme.accentColor.withValues(alpha: 0.16)
             : (attention
@@ -1759,7 +1780,48 @@ class _SessionTile extends StatelessWidget {
             ),
           ),
         ),
-      ),
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      // Not in the drawer: a row's swipe would take the drag that closes it, in both
+      // directions.
+      child: !swipe
+          ? row
+          : Dismissible(
+              key: ValueKey('swipe-${term.address}'),
+              direction: term.state == 'live'
+                  ? DismissDirection.horizontal
+                  : DismissDirection.startToEnd,
+              dismissThresholds: const {
+                DismissDirection.startToEnd: 0.3,
+                DismissDirection.endToStart: 0.3,
+              },
+              // The row stays: a swipe only runs its action.
+              confirmDismiss: (direction) async {
+                if (direction == DismissDirection.endToStart) {
+                  onInterrupt();
+                } else if (unread) {
+                  onMarkRead();
+                } else {
+                  onTogglePin();
+                }
+                return false;
+              },
+              background: unread
+                  ? hint('Mark read', Icons.done, Alignment.centerLeft)
+                  : hint(
+                      pinned ? 'Unpin' : 'Pin',
+                      Icons.push_pin_outlined,
+                      Alignment.centerLeft,
+                    ),
+              secondaryBackground: hint(
+                'Interrupt',
+                Icons.stop_circle_outlined,
+                Alignment.centerRight,
+              ),
+              child: row,
+            ),
     );
   }
 

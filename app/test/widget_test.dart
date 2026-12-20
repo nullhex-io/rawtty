@@ -1690,6 +1690,94 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets('Swiping a session row to the right pins it and leaves the row in place', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_swipe_test_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(store.load);
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    const host = SavedHost(
+      id: 'h1',
+      name: 'dex',
+      routes: ['192.0.2.10:22'],
+      username: 'matt',
+      hostKeyPins: ['SHA256:abc'],
+      remoteCommand: 'herdr-core connect',
+      sshKeyRef: 'k1',
+    );
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: host,
+      terminals: [_term(address: 't1', name: 'claude', statusState: 'idle')],
+    );
+    await tester.runAsync(() => store.upsertHost(host));
+    final opened = <String>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SessionSidebar(
+            store: store,
+            controller: controller,
+            onSelectTerminal: opened.add,
+            onOpenQrPair: () {},
+            onOpenManualHost: ([_]) {},
+            onOpenPushDrawer: () {},
+            onOpenSettings: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.isTerminalPinned('t1'), isFalse);
+
+    await tester.drag(find.text('claude'), const Offset(400, 0));
+    await tester.pumpAndSettle();
+
+    expect(controller.isTerminalPinned('t1'), isTrue);
+    expect(find.text('claude'), findsOneWidget);
+    expect(opened, isEmpty);
+
+    // Inside the drawer a swipe to the left on a row still closes the drawer.
+    final scaffold = GlobalKey<ScaffoldState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          key: scaffold,
+          drawer: Drawer(
+            child: SessionSidebar(
+              store: store,
+              controller: controller,
+              isInDrawer: true,
+              onSelectTerminal: opened.add,
+              onOpenQrPair: () {},
+              onOpenManualHost: ([_]) {},
+              onOpenPushDrawer: () {},
+              onOpenSettings: () {},
+            ),
+          ),
+          body: const SizedBox.expand(),
+        ),
+      ),
+    );
+    scaffold.currentState!.openDrawer();
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('claude'), const Offset(-250, 0));
+    await tester.pumpAndSettle();
+    expect(scaffold.currentState!.isDrawerOpen, isFalse);
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets(
     'Sidebar usage row leaves out a provider hidden from its expanded panel',
     (tester) async {

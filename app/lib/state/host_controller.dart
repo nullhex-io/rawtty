@@ -1041,6 +1041,27 @@ class HostController extends ChangeNotifier {
     );
   }
 
+  /// Marks a session's finished turns as seen without opening it.
+  void markTerminalRead(String terminalId) {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') return;
+    for (final t in _terminals) {
+      if (t.address != terminalId) continue;
+      final turn = t.turn;
+      unawaited(
+        RawttyBridge.hostMarkSeen(
+          hostId: host.id,
+          terminalId: terminalId,
+          turn: turn,
+        ).then((_) {
+          final prev = _localHighWaterSeen[terminalId] ?? BigInt.zero;
+          if (turn > prev) _localHighWaterSeen[terminalId] = turn;
+        }).catchError((_) {}),
+      );
+      return;
+    }
+  }
+
   Future<String> interruptActiveTerminal() async {
     final tid = _selectedTerminalId;
     if (tid == null) return 'offline';
