@@ -184,6 +184,22 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     );
   }
 
+  /// The keyboard covers the lower part of the session list, so opening the list or picking a
+  /// session closes it. The next tap in the terminal or the Chat field brings it back.
+  void _closeKeyboard() {
+    _foldKeyboard.value++;
+    // Without this the Chat field takes focus, and the keyboard, back when the drawer closes.
+    // Raw VT keeps its focus: hardware keys arrive through it.
+    if (widget.store.prefs.viewMode == SessionViewMode.chat) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+  }
+
+  void _toggleWideSidebar() {
+    if (_sidebarCollapsed) _closeKeyboard();
+    setState(() => _sidebarCollapsed = !_sidebarCollapsed);
+  }
+
   void _openSessionsDrawer() {
     final st = _scaffoldKey.currentState;
     if (st != null && !st.isDrawerOpen) {
@@ -243,10 +259,12 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
             sideKeySpare: traits.sideKeySpare,
             isSidebarCollapsed: _sidebarCollapsed,
             onToggleSidebar: traits.isWideSplit
-                ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)
+                ? _toggleWideSidebar
                 : _toggleSessionsDrawer,
             onShowSessions: traits.isWideSplit
-                ? () => setState(() => _sidebarCollapsed = false)
+                ? () {
+                    if (_sidebarCollapsed) _toggleWideSidebar();
+                  }
                 : _openSessionsDrawer,
             onOpenRepairHost: () =>
                 _openManualHost(widget.controller.activeHost),
@@ -266,6 +284,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
             if (inDrawer) {
               _scaffoldKey.currentState?.closeDrawer();
             }
+            _closeKeyboard();
             unawaited(
               widget.controller.selectTerminal(tid, autoDefaultView: true),
             );
@@ -351,6 +370,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
               // The width is shared with the push drawer on the right: do not widen that one.
               endDrawerEnableOpenDragGesture: drawerEdgeDragWidth == null,
               onDrawerChanged: (open) {
+                if (open) _closeKeyboard();
                 if (_drawerOpen != open) {
                   setState(() => _drawerOpen = open);
                 }
@@ -425,7 +445,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                   peakUsagePercent: widget.controller.usageSnapshot
                       ?.peakUsedPercentShown(widget.store.prefs.hiddenUsageProviders),
                   onToggleSessions: traits.isWideSplit
-                      ? () => setState(() => _sidebarCollapsed = !_sidebarCollapsed)
+                      ? _toggleWideSidebar
                       : _toggleSessionsDrawer,
                   onJumpNext: () => unawaited(
                     widget.controller.selectNextAttentionOrLiveTerminal(),

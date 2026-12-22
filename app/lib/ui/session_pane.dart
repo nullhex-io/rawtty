@@ -51,7 +51,7 @@ class SessionPane extends StatefulWidget {
   final VoidCallback onOpenRepairHost;
   final VoidCallback onOpenSettings;
 
-  /// Notifies when the Raw VT keyboard should close (Settings is opening).
+  /// Notifies when the Raw VT keyboard should close (Settings or the session list is opening).
   final Listenable foldKeyboard;
 
   @override

@@ -1692,6 +1692,114 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets('Opening the session list or picking a session closes the keyboard', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_tabs_kb_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() async {
+      await store.load();
+      await store.upsertHost(
+        const SavedHost(
+          id: 'h1',
+          name: 'dex',
+          routes: ['192.0.2.10:22'],
+          username: 'matt',
+          hostKeyPins: ['SHA256:abc'],
+          remoteCommand: 'herdr-core connect',
+          sshKeyRef: 'k1',
+        ),
+        sshPrivateKeyPem: 'TEST-PEM',
+      );
+    });
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    void seed(String connectionState) => controller.debugSeedSession(
+      connectionState: connectionState,
+      activeHost: store.hosts.first,
+      selectedTerminalId: 't1',
+      terminals: [
+        _term(address: 't1', name: 'agent-1', reported: true, statusState: 'idle'),
+        _term(address: 't2', name: 'agent-2', reported: true, statusState: 'idle'),
+      ],
+    );
+    seed('connected');
+    addTearDown(tester.view.reset);
+
+    Future<void> pumpShell(Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: size,
+              viewPadding: const EdgeInsets.only(right: 84, bottom: 20),
+              viewInsets: const EdgeInsets.only(bottom: 304),
+            ),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openAndCloseTabs() async {
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(find.text('Tabs'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Drawer), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.tap(find.text('Tabs'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Drawer), findsNothing);
+      expect(tester.testTextInput.isVisible, isFalse);
+    }
+
+    // Folded cover, Raw VT.
+    store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt));
+    await pumpShell(const Size(466, 678));
+    await tester.ensureVisible(find.text('KB▲'));
+    await tester.tap(find.text('KB▲'));
+    await tester.pumpAndSettle();
+    await openAndCloseTabs();
+
+    // Folded cover, Chat: the message field must not take the keyboard back either.
+    store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.chat));
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(find.byType(TextField).last);
+    await tester.pumpAndSettle();
+    await openAndCloseTabs();
+
+    // Unfolded, with the list beside the pane.
+    store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt));
+    await pumpShell(const Size(951, 669));
+    await tester.ensureVisible(find.text('KB▲'));
+    await tester.tap(find.text('KB▲'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    // Offline, so that picking a session does not reach for the native core.
+    seed('disconnected');
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(find.text('agent-2').first);
+    await tester.pumpAndSettle();
+    expect(controller.selectedTerminalId, 't2');
+    expect(tester.testTextInput.isVisible, isFalse);
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets('Swiping a session row to the right pins it and leaves the row in place', (
     tester,
   ) async {
