@@ -704,8 +704,9 @@ class HostController extends ChangeNotifier {
     _connectionState = 'connecting';
     _connectionDetail = 'Connecting to ${host.name}...';
     if (initialTerminalId != null && initialTerminalId.isNotEmpty) {
+      // A retry of the open session keeps it taken over.
+      if (_selectedTerminalId != initialTerminalId) _resetWatching();
       _selectedTerminalId = initialTerminalId;
-      _resetWatching();
     }
     notifyListeners();
 
@@ -1452,6 +1453,9 @@ class HostController extends ChangeNotifier {
         notifyListeners();
 
       case 'attach_ready':
+        // A watch-only attach that was still on its way when this device took over: the
+        // attach that types follows it.
+        if (!_watching && ev.detail == 'observe') break;
         if (ev.terminalAddress == _selectedTerminalId && !_hidden) {
           _activeAttachGen = ev.attachGen;
           // A fresh attach starts at the live screen, once its first snapshot replaces the grid.

@@ -67,6 +67,7 @@ class _SessionPaneState extends State<SessionPane> {
   double _navRight = 10.0;
   double _navBottom = 10.0;
   String? _lastInputTerminalId;
+  bool _wasWatching = false;
   SessionViewMode? _lastViewMode;
 
   @override
@@ -110,6 +111,14 @@ class _SessionPaneState extends State<SessionPane> {
     final tid = widget.controller.selectedTerminalId;
     if (tid != _lastInputTerminalId) {
       _lastInputTerminalId = tid;
+      _input.resetInputState();
+    }
+    if (widget.controller.watching) {
+      _wasWatching = true;
+    } else if (_wasWatching && widget.controller.canSendInput) {
+      // Keys pressed up to now were not typed. The keyboard must not count them as text on
+      // the host, or a later correction would delete what is really there.
+      _wasWatching = false;
       _input.resetInputState();
     }
   }
@@ -184,6 +193,8 @@ class _SessionPaneState extends State<SessionPane> {
     final targetTid = widget.controller.selectedTerminalId;
     if (targetTid == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
+    // Pasting is typing: take over now, so the session is ready when the upload is done.
+    widget.controller.takeOver();
     try {
       final remotePath = await widget.controller.putImageToActiveTerminal(
         name: img.name,
@@ -196,6 +207,12 @@ class _SessionPaneState extends State<SessionPane> {
             duration: const Duration(seconds: 3),
             content: Text('Uploaded ${img.name} for $targetTid (switched session; not pasted)'),
           ),
+        );
+        return;
+      }
+      if (!widget.controller.canSendInput) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text('Uploaded ${img.name}, but the session was not ready; not pasted')),
         );
         return;
       }
@@ -1328,6 +1345,9 @@ class _PromptBarState extends State<_PromptBar> {
         final now = _read();
         if (now == null) {
           _clearQuestion();
+          if (_blockedOnPrompt && ctrl.watching) {
+            return _bar('Watching', [_button('Take over to answer', ctrl.takeOver, primary: true)]);
+          }
           return _blockedOnPrompt && ctrl.canSendInput && ctrl.viewScrolled
               ? _bar('Scrolled back. Answer with the keyboard.', const [])
               : const SizedBox.shrink();

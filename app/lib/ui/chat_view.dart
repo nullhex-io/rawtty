@@ -990,6 +990,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
             else if (blockedOrAlt)
               _SafePromptControlBar(
                 isAltScreen: vm.altScreen,
+                onTakeOver: ctrl.watching ? ctrl.takeOver : null,
                 onSendBytes: ctrl.sendRawBytes,
                 onScrollLines: ctrl.scrollTerminal,
                 onInterrupt: () => unawaited(ctrl.interruptActiveTerminal()),
@@ -1895,6 +1896,7 @@ class _StatusBadge extends StatelessWidget {
 class _SafePromptControlBar extends StatelessWidget {
   const _SafePromptControlBar({
     required this.isAltScreen,
+    required this.onTakeOver,
     required this.onSendBytes,
     required this.onScrollLines,
     required this.onInterrupt,
@@ -1902,6 +1904,9 @@ class _SafePromptControlBar extends StatelessWidget {
   });
 
   final bool isAltScreen;
+
+  /// Set while the session is only watched: its keys would not be typed.
+  final VoidCallback? onTakeOver;
   final void Function(List<int> bytes) onSendBytes;
   final void Function(int deltaLines) onScrollLines;
   final VoidCallback onInterrupt;
@@ -1950,17 +1955,23 @@ class _SafePromptControlBar extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                _RawKeyBtn('↑', () => onSendBytes(const [0x1b, 0x5b, 0x41])),
-                _RawKeyBtn('↓', () => onSendBytes(const [0x1b, 0x5b, 0x42])),
-                if (isAltScreen) ...[
+                if (onTakeOver != null)
+                  _RawKeyBtn('Take over to answer', onTakeOver!)
+                else ...[
+                  _RawKeyBtn('↑', () => onSendBytes(const [0x1b, 0x5b, 0x41])),
+                  _RawKeyBtn('↓', () => onSendBytes(const [0x1b, 0x5b, 0x42])),
+                ],
+                if (isAltScreen && onTakeOver == null) ...[
                   _RawKeyBtn('PgUp', () => onScrollLines(-6)),
                   _RawKeyBtn('PgDn', () => onScrollLines(6)),
                 ],
-                _RawKeyBtn('Enter', () => onSendBytes(const [0x0d])),
-                _RawKeyBtn('Esc', () => onSendBytes(const [0x1b])),
-                _RawKeyBtn('Tab', () => onSendBytes(const [0x09])),
-                _RawKeyBtn('y', () => onSendBytes(utf8.encode('y'))),
-                _RawKeyBtn('n', () => onSendBytes(utf8.encode('n'))),
+                if (onTakeOver == null) ...[
+                  _RawKeyBtn('Enter', () => onSendBytes(const [0x0d])),
+                  _RawKeyBtn('Esc', () => onSendBytes(const [0x1b])),
+                  _RawKeyBtn('Tab', () => onSendBytes(const [0x09])),
+                  _RawKeyBtn('y', () => onSendBytes(utf8.encode('y'))),
+                  _RawKeyBtn('n', () => onSendBytes(utf8.encode('n'))),
+                ],
                 _RawKeyBtn(
                   'Stop ^C',
                   onInterrupt,

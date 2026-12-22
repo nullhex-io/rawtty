@@ -242,10 +242,12 @@ impl HostEvent {
         e
     }
 
-    pub fn attach_ready(terminal_address: String, attach_gen: u64) -> Self {
+    /// `detail` is "observe" for a watch-only attach, on which the host types nothing.
+    pub fn attach_ready(terminal_address: String, attach_gen: u64, observe: bool) -> Self {
         let mut e = Self::base("attach_ready");
         e.terminal_address = Some(terminal_address);
         e.attach_gen = attach_gen;
+        e.detail = observe.then(|| "observe".to_string());
         e
     }
 
@@ -1556,7 +1558,7 @@ where
                             Ok(vt) => {
                                 let _ = high_tx.try_send(Frame::focus(att.channel, true));
                                 input_gate.mark_attach_ready(ep, gen);
-                                let _ = emit(HostEvent::attach_ready(req.terminal_id.clone(), gen));
+                                let _ = emit(HostEvent::attach_ready(req.terminal_id.clone(), gen, req.observe));
                                 active_attach = Some(ActiveAttach {
                                     terminal_id: req.terminal_id,
                                     channel: att.channel,
@@ -2059,7 +2061,7 @@ where
                                     Ok(vt) => {
                                         let _ = high_tx.try_send(Frame::focus(att.channel, true));
                                         input_gate.mark_attach_ready(ep, gen);
-                                        let _ = emit(HostEvent::attach_ready(terminal_id.clone(), gen));
+                                        let _ = emit(HostEvent::attach_ready(terminal_id.clone(), gen, observe));
                                         active_attach = Some(ActiveAttach {
                                             terminal_id,
                                             channel: att.channel,

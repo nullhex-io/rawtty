@@ -1074,19 +1074,20 @@ void main() {
     controller.attachOverride = attaches.add;
     final typed = <String>[];
     controller.hostSendInputOverride = (bytes) async => typed.add(utf8.decode(bytes));
-    HostEvent ready(int gen) => HostEvent(
+    HostEvent ready(int gen, {bool observe = false}) => HostEvent(
       kind: 'attach_ready',
       terminals: const [],
       spaces: const [],
       terminalAddress: 't1',
       attachGen: BigInt.from(gen),
       turn: BigInt.zero,
+      detail: observe ? 'observe' : null,
     );
 
     // Back from hidden, as after a notification: the session is watched, not taken.
     controller.onAppLifecycleChanged(foreground: false, hidden: true);
     controller.onAppLifecycleChanged(foreground: true);
-    controller.debugHostEvent(ready(2));
+    controller.debugHostEvent(ready(2, observe: true));
     expect(controller.watching, isTrue);
     expect(controller.canSendInput, isFalse);
     expect(attaches, equals([null, 't1']));
@@ -1096,7 +1097,10 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(controller.watching, isFalse);
     expect(attaches, equals([null, 't1', 't1']));
-    controller.debugHostEvent(ready(3));
+    // A watch-only attach still on its way is not mistaken for the one that types.
+    controller.debugHostEvent(ready(3, observe: true));
+    expect(controller.canSendInput, isFalse);
+    controller.debugHostEvent(ready(4));
     await Future<void>.delayed(Duration.zero);
     expect(typed, isEmpty);
 
@@ -2538,6 +2542,151 @@ duplicate Telegram loop completely stopped.
       expect(privateSummary.headlineDetail, isNot(contains('Bash')));
     },
   );
+
+  testWidgets('A watched session offers to take over before it answers a prompt', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_watch_ui_test_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    const host = SavedHost(
+      id: 'h1',
+      name: 'dex',
+      routes: ['192.0.2.10:22'],
+      username: 'user',
+      hostKeyPins: ['SHA256:abc'],
+      remoteCommand: 'herdr-core connect',
+      sshKeyRef: 'k1',
+    );
+    await tester.runAsync(() async {
+      await store.load();
+      await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+    });
+    store.updatePrefs(
+      (p) => p.copyWith(
+        watchFirst: true,
+        viewMode: SessionViewMode.chat,
+        keyboardAutocorrect: 'all',
+      ),
+    );
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    controller.attachOverride = (_) {};
+    final typed = <String>[];
+    controller.hostSendInputOverride = (bytes) async => typed.add(utf8.decode(bytes));
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: host,
+      selectedTerminalId: 't1',
+      terminals: [
+        _term(
+          address: 't1',
+          name: 'claude',
+          reported: true,
+          statusState: 'blocked',
+          statusKind: 'permission',
+          statusApp: 'claude-code',
+        ),
+      ],
+    );
+    void ready(int gen, {required bool observe}) => controller.debugHostEvent(
+      HostEvent(
+        kind: 'attach_ready',
+        terminals: const [],
+        spaces: const [],
+        terminalAddress: 't1',
+        attachGen: BigInt.from(gen),
+        turn: BigInt.zero,
+        detail: observe ? 'observe' : null,
+      ),
+    );
+    void watchAgain(int gen) {
+      controller.onAppLifecycleChanged(foreground: false, hidden: true);
+      controller.onAppLifecycleChanged(foreground: true);
+      ready(gen, observe: true);
+    }
+
+    tester.view.physicalSize = const Size(951, 669);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(size: Size(951, 669)),
+          child: RawttyShell(
+            store: store,
+            controller: controller,
+            pushService: push,
+            deepLinkRouter: router,
+          ),
+        ),
+      ),
+    );
+    watchAgain(1);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    void showScreen({required bool altScreen}) => controller.terminalViewModel.applySnapshot(
+      TerminalSnapshot(
+        fullRedraw: true,
+        cols: 80,
+        rows: 24,
+        defaultFgArgb: 0xFFE6EAF0,
+        defaultBgArgb: 0xFF0C0E12,
+        cursor: const CursorSnapshot(x: 0, y: 0, visible: false, style: 1),
+        dirtyRows: const [],
+        title: '',
+        altScreen: altScreen,
+        bracketedPaste: false,
+        appCursorKeys: false,
+      ),
+    );
+
+    // Chat: no answer or scroll keys until this device has taken over.
+    expect(controller.watching, isTrue);
+    showScreen(altScreen: true);
+    await tester.pump();
+    expect(find.textContaining('Full-screen TUI'), findsOneWidget);
+    expect(find.text('y'), findsNothing);
+    expect(find.text('PgDn'), findsNothing);
+    showScreen(altScreen: false);
+    await tester.pump();
+    await tester.tap(find.text('Take over to answer'));
+    ready(2, observe: false);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.watching, isFalse);
+    await tester.tap(find.text('y'));
+    await tester.pump();
+    expect(typed, ['y']);
+    typed.clear();
+
+    // Raw VT: the same offer, and what was typed while watching is forgotten.
+    store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt));
+    watchAgain(3);
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('Take over to answer'), findsOneWidget);
+    await tester.tap(find.text('KB▲'));
+    await tester.pump();
+    Future<void> type(String word) async {
+      final text = '${' ' * 16}$word';
+      tester.testTextInput.updateEditingValue(
+        TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await type('teh');
+    ready(4, observe: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    await type('the');
+    expect(typed.join(), 'the');
+
+    await tester.pump(const Duration(seconds: 5));
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
 
   testWidgets(
     'Prompt bar answers a recognised Claude Code dialog once and only on the live screen',
