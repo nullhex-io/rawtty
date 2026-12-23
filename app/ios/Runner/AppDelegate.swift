@@ -5,6 +5,7 @@ import AVFoundation
 import CryptoKit
 import Flutter
 import PhotosUI
+import SafariServices
 import Security
 import UIKit
 import UniformTypeIdentifiers
@@ -26,11 +27,13 @@ import UserNotifications
   private var pendingTerminalId: String?
   private var dartPushReady = false
   private var activePhotoPickerDelegate: RawttyPhotoPickerDelegate?
+  private var hostPage: RawttyHostPage?
 
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    try? FileManager.default.removeItem(at: Self.shareFolder)
     UNUserNotificationCenter.current().delegate = self
     WatchButtonTest.shared.registerCategory()
     UNUserNotificationCenter.current().getNotificationSettings { settings in
@@ -189,6 +192,13 @@ import UserNotifications
       readClipboardImage(result: result)
     case "pickImage":
       presentNativePhotoPicker(result: result)
+    case "shareFile":
+      guard let name = args?["name"] as? String, !name.isEmpty,
+            let bytes = args?["bytes"] as? FlutterStandardTypedData else {
+        result(FlutterError(code: "BAD_ARGS", message: "name and bytes required", details: nil))
+        return
+      }
+      presentShareSheet(name: name, data: bytes.data, result: result)
     case "setKeepScreenOn":
       UIApplication.shared.isIdleTimerDisabled = (args?["on"] as? Bool) ?? false
       result(nil)
@@ -206,9 +216,66 @@ import UserNotifications
           result(opened)
         }
       }
+    case "openHostPage":
+      guard UIApplication.shared.applicationState != .background else {
+        result(true)
+        return
+      }
+      guard let raw = args?["url"] as? String, let url = URL(string: raw),
+            let rootVc = topViewController() else {
+        result(FlutterError(code: "NO_UI", message: "The page could not be shown", details: nil))
+        return
+      }
+      let page = RawttyHostPage(url: url) { [weak self] leftApp in
+        self?.hostPage = nil
+        result(leftApp)
+      }
+      hostPage = page
+      rootVc.present(page.safari, animated: true)
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// Holds the one file being shared.
+  private static let shareFolder = FileManager.default.temporaryDirectory
+    .appendingPathComponent("share", isDirectory: true)
+
+  private func presentShareSheet(name: String, data: Data, result: @escaping FlutterResult) {
+    guard let top = topViewController() else {
+      result(FlutterError(code: "NO_UI", message: "No active view controller", details: nil))
+      return
+    }
+    // A second tap while the sheet opens: its file is still needed.
+    if top is UIActivityViewController {
+      result(nil)
+      return
+    }
+    let files = FileManager.default
+    let url = Self.shareFolder.appendingPathComponent(name, isDirectory: false)
+    do {
+      try? files.removeItem(at: Self.shareFolder)
+      try files.createDirectory(at: Self.shareFolder, withIntermediateDirectories: true)
+      try data.write(to: url)
+    } catch {
+      result(FlutterError(code: "SHARE_FAILED", message: error.localizedDescription, details: nil))
+      return
+    }
+    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    // Backing out of one app's own screen returns to the sheet, which still needs the file.
+    sheet.completionWithItemsHandler = { activity, completed, _, _ in
+      if completed || activity == nil {
+        try? FileManager.default.removeItem(at: Self.shareFolder)
+      }
+    }
+    // Without a source UIKit throws where it shows the sheet as a popover.
+    if let popover = sheet.popoverPresentationController {
+      popover.sourceView = top.view
+      popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+      popover.permittedArrowDirections = []
+    }
+    top.present(sheet, animated: true)
+    result(nil)
   }
 
   private func appPrivateAccessGroup() -> String {
@@ -909,6 +976,50 @@ private final class RawttyQrScannerViewController: UIViewController, AVCaptureMe
     dismiss(animated: true) {
       self.onFinish(value, denied)
     }
+  }
+}
+
+/// Shows one page of a dev server on the host, through the tunnel on this phone's loopback. It
+/// closes itself when the app goes to the background, because the tunnel closes then.
+private final class RawttyHostPage: NSObject, SFSafariViewControllerDelegate {
+  let safari: SFSafariViewController
+  private let onClosed: (Bool) -> Void
+  private var closed = false
+
+  /// `onClosed` runs once; its value: the app went to the background.
+  init(url: URL, onClosed: @escaping (Bool) -> Void) {
+    safari = SFSafariViewController(url: url)
+    self.onClosed = onClosed
+    super.init()
+    // A `.fullScreen` page takes Flutter's view away, and Flutter then reports `paused`, the same
+    // as when the user leaves the app.
+    safari.modalPresentationStyle = .overFullScreen
+    safari.modalPresentationCapturesStatusBarAppearance = true
+    safari.delegate = self
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(appDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification,
+      object: nil
+    )
+  }
+
+  func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+    close(leftApp: false)
+  }
+
+  @objc private func appDidEnterBackground() {
+    safari.presentingViewController?.dismiss(animated: false)
+    close(leftApp: true)
+  }
+
+  private func close(leftApp: Bool) {
+    guard !closed else { return }
+    closed = true
+    if #available(iOS 16.0, *) {
+      SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil)
+    }
+    onClosed(leftApp)
   }
 }
 

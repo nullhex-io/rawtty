@@ -11,6 +11,8 @@ pub const GHOSTTY_OUT_OF_SPACE: GhosttyResult = -3;
 pub const GHOSTTY_NO_VALUE: GhosttyResult = -4;
 
 pub type GhosttyTerminal = *mut c_void;
+pub type GhosttyTrackedGridRef = *mut c_void;
+pub type GhosttyFormatter = *mut c_void;
 pub type GhosttyRenderState = *mut c_void;
 pub type GhosttyRenderStateRowIterator = *mut c_void;
 pub type GhosttyRenderStateRowCells = *mut c_void;
@@ -23,12 +25,21 @@ pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: i32 = 2;
 pub const GHOSTTY_TERMINAL_OPT_TITLE_CHANGED: i32 = 6;
 pub const GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND: i32 = 12;
 pub const GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND: i32 = 13;
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE: i32 = 27;
 pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: i32 = 28;
 pub const GHOSTTY_TERMINAL_OPT_RENDER_HOLD: i32 = 42;
 pub const GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS: i32 = 47;
 
+// GhosttyFormatterOption
+pub const GHOSTTY_FORMATTER_OPT_UNWRAP: i32 = 2;
+pub const GHOSTTY_FORMATTER_OPT_TRIM: i32 = 3;
+pub const GHOSTTY_FORMATTER_OPT_SELECTION: i32 = 4;
+
 // GhosttyTerminalData
+pub const GHOSTTY_TERMINAL_DATA_COLS: i32 = 1;
 pub const GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN: i32 = 6;
+pub const GHOSTTY_TERMINAL_DATA_SCROLLBAR: i32 = 9;
+pub const GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING: i32 = 11;
 pub const GHOSTTY_TERMINAL_DATA_TITLE: i32 = 12;
 pub const GHOSTTY_TERMINAL_DATA_MODE: i32 = 37;
 
@@ -63,6 +74,7 @@ pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8: i32 = 9;
 pub const GHOSTTY_CELL_DATA_WIDE: i32 = 3;
 pub const GHOSTTY_CELL_DATA_HAS_HYPERLINK: i32 = 7;
 pub const GHOSTTY_POINT_TAG_VIEWPORT: i32 = 1;
+pub const GHOSTTY_POINT_TAG_SCREEN: i32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -90,6 +102,25 @@ pub struct GhosttyGridRef {
     pub node: *mut c_void,
     pub x: u16,
     pub y: u16,
+}
+
+/// Layout frozen by libghostty-vt: 40 bytes on 64-bit targets.
+#[repr(C)]
+pub struct GhosttySelection {
+    pub start: GhosttyGridRef,
+    pub end: GhosttyGridRef,
+    pub rectangle: bool,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<GhosttySelection>() == 40);
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GhosttyTerminalScrollbar {
+    pub total: u64,
+    pub offset: u64,
+    pub len: u64,
 }
 
 // GhosttyCellWide
@@ -277,6 +308,45 @@ pub struct GhosttyTerminalProgramStatus {
     pub message: GhosttyString,
 }
 
+pub const GHOSTTY_CLIPBOARD_LOCATION_STANDARD: i32 = 0;
+pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS: i32 = 0;
+pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED: i32 = 1;
+
+#[repr(C)]
+pub struct GhosttyClipboardContent {
+    pub mime: GhosttyString,
+    pub data: GhosttyString,
+}
+
+#[repr(C)]
+pub struct GhosttyClipboardWriteReply {
+    pub size: usize,
+    pub result: i32,
+    pub remember: bool,
+}
+
+/// Layout frozen by libghostty-vt: 64 bytes on 64-bit targets.
+#[repr(C)]
+pub struct GhosttyClipboardWrite {
+    pub location: i32,
+    pub contents: *const GhosttyClipboardContent,
+    pub contents_len: usize,
+    pub name: GhosttyString,
+    pub granted: bool,
+    pub can_remember: bool,
+    pub ctx: *const c_void,
+    pub reply: extern "C" fn(*const GhosttyClipboardWrite, *const GhosttyClipboardWriteReply),
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<GhosttyClipboardWrite>() == 64);
+
+pub type GhosttyTerminalClipboardWriteFn = extern "C" fn(
+    terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const GhosttyClipboardWrite,
+);
+
 pub type GhosttyTerminalWritePtyFn =
     extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void, data: *const u8, len: usize);
 
@@ -298,6 +368,39 @@ extern "C" {
         point: GhosttyPoint,
         out_ref: *mut GhosttyGridRef,
     ) -> GhosttyResult;
+    pub fn ghostty_terminal_grid_ref_track(
+        terminal: GhosttyTerminal,
+        point: GhosttyPoint,
+        out_ref: *mut GhosttyTrackedGridRef,
+    ) -> GhosttyResult;
+    pub fn ghostty_tracked_grid_ref_free(grid_ref: GhosttyTrackedGridRef);
+    pub fn ghostty_tracked_grid_ref_point(
+        grid_ref: GhosttyTrackedGridRef,
+        tag: i32,
+        out_point: *mut GhosttyPointCoordinate,
+    ) -> GhosttyResult;
+    pub fn ghostty_tracked_grid_ref_set(
+        grid_ref: GhosttyTrackedGridRef,
+        terminal: GhosttyTerminal,
+        point: GhosttyPoint,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_terminal_new(
+        allocator: *const c_void,
+        formatter: *mut GhosttyFormatter,
+        terminal: GhosttyTerminal,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_set(
+        formatter: GhosttyFormatter,
+        option: i32,
+        value: *const c_void,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_format_buf(
+        formatter: GhosttyFormatter,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> GhosttyResult;
+    pub fn ghostty_formatter_free(formatter: GhosttyFormatter);
     pub fn ghostty_grid_ref_hyperlink_uri(
         grid_ref: *const GhosttyGridRef,
         buf: *mut u8,

@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart' show ChangeNotifier, StringCharacters;
 
 import '../core/rust_bridge.dart';
 
-/// Immutable `(row, col)` cell coordinate in the visible terminal grid.
+/// Immutable `(row, col)` cell coordinate, counted from the top of the visible terminal grid.
+/// The end of a selection may lie outside it: a negative row is above the view.
 class TerminalCellPos {
   const TerminalCellPos(this.row, this.col);
 
@@ -21,7 +24,7 @@ class TerminalCellPos {
   int get hashCode => Object.hash(row, col);
 }
 
-/// Inclusive cell selection range (`start`..`end`) on the visible terminal grid.
+/// Inclusive cell selection range (`start`..`end`).
 class TerminalSelection {
   const TerminalSelection({required this.anchor, required this.extent});
 
@@ -30,6 +33,14 @@ class TerminalSelection {
 
   TerminalCellPos get start => anchor <= extent ? anchor : extent;
   TerminalCellPos get end => anchor <= extent ? extent : anchor;
+
+  /// The same cells once their text has moved [rows] down the view (up when negative).
+  TerminalSelection movedBy(int rows) => rows == 0
+      ? this
+      : TerminalSelection(
+          anchor: TerminalCellPos(anchor.row + rows, anchor.col),
+          extent: TerminalCellPos(extent.row + rows, extent.col),
+        );
 
   @override
   bool operator ==(Object other) =>
@@ -90,7 +101,7 @@ class RawttyUrlDetector {
     var s = raw;
     while (s.isNotEmpty) {
       final last = s[s.length - 1];
-      if (const {'.', ',', ';', ':', '!', '?', "'", '"', '…', '—', '–'}
+      if (const {'.', ',', ';', ':', '!', '?', "'", '"', '`', '…', '—', '–'}
           .contains(last)) {
         s = s.substring(0, s.length - 1);
         continue;
@@ -141,6 +152,26 @@ class RawttyUrlDetector {
   }
 }
 
+final _fileExtension = RegExp(r'\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,12}(:\d+){0,2}$');
+final _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// Whether selected [text] could be the path of a file on the host, perhaps with `:line` or
+/// `:line:column` after it. Only the host can say whether there is such a file.
+bool looksLikeFilePath(String text) {
+  return text == text.trim() &&
+      !text.contains(RegExp(r'[\x00-\x1f\x7f]')) &&
+      !text.contains('://') &&
+      !text.startsWith('www.') &&
+      text.contains(_letterOrDigit) &&
+      (text.contains('/') || _fileExtension.hasMatch(text));
+}
+
+/// What can stand right before a path: quotes, brackets, or a call as in `Update(lib/a.dart)`.
+final _pathOpener = RegExp(r"""^(\w*\(|["'`])+""");
+
+/// [TerminalRun.flags] bit of faint text.
+const int kRunFlagFaint = 1 << 2;
+
 /// Incremental dirty-row view model fed by `rawtty-core` FRB snapshots.
 class TerminalViewModel extends ChangeNotifier {
   int cols = 80;
@@ -168,6 +199,10 @@ class TerminalViewModel extends ChangeNotifier {
   bool altScreen = false;
   bool bracketedPaste = false;
   bool appCursorKeys = false;
+
+  /// See [TerminalSnapshot.historyTop] and [TerminalSnapshot.historyEpoch].
+  int historyTop = 0;
+  int historyEpoch = 0;
   int paintVersion = 0;
   int contentVersion = 0;
   int _cachedUrlVersion = -1;
@@ -187,6 +222,8 @@ class TerminalViewModel extends ChangeNotifier {
     altScreen = false;
     bracketedPaste = false;
     appCursorKeys = false;
+    historyTop = 0;
+    historyEpoch = 0;
     paintVersion = nextVer;
     contentVersion++;
     notifyListeners();
@@ -229,6 +266,8 @@ class TerminalViewModel extends ChangeNotifier {
     altScreen = snap.altScreen;
     bracketedPaste = snap.bracketedPaste;
     appCursorKeys = snap.appCursorKeys;
+    historyTop = snap.historyTop;
+    historyEpoch = snap.historyEpoch;
 
     final gridReplaced = resized || snap.fullRedraw || gridRows.length != rows;
     if (gridReplaced) {
@@ -262,7 +301,7 @@ class TerminalViewModel extends ChangeNotifier {
 
   /// Reconstructs column-indexed cells (`List<String>` of length `cols`) for a visible row.
   /// Wide glyphs occupy their starting column while their trailing continuation cell is empty.
-  List<String> _rowCells(int row) {
+  List<String> _rowCells(int row, {bool skipFaint = false}) {
     final width = cols > 0 ? cols : 80;
     final cells = List<String>.filled(width, ' ');
     if (row < 0 || row >= gridRows.length) return cells;
@@ -270,6 +309,7 @@ class TerminalViewModel extends ChangeNotifier {
     for (final run in gridRows[row]) {
       final start = run.startCol;
       if (start >= width || run.text.isEmpty) continue;
+      if (skipFaint && (run.flags & kRunFlagFaint) != 0) continue;
       if (run.isWide) {
         if (start >= 0 && start < width) {
           cells[start] = run.text;
@@ -301,7 +341,8 @@ class TerminalViewModel extends ChangeNotifier {
   }
 
   /// Finds the contiguous non-whitespace token covering `(row, col)` so a single
-  /// long-press selects a URL, path, command, or word cleanly.
+  /// long-press selects a URL, path, command, or word cleanly. Quotes, brackets and
+  /// punctuation around a path with a folder in it are left out.
   (int startCol, int endCol) wordBoundsAt(int row, int col) {
     final cells = _rowCells(row);
     if (cells.isEmpty) return (0, 0);
@@ -320,24 +361,33 @@ class TerminalViewModel extends ChangeNotifier {
     while (end + 1 < cells.length && isWord(end + 1)) {
       end++;
     }
+    final token = cells.sublist(start, end + 1).join();
+    var from = _pathOpener.stringMatch(token)?.length ?? 0;
+    var path = RawttyUrlDetector.trimTrailingPunctuation(token.substring(from));
+    if (')'.allMatches(path).length > '('.allMatches(path).length) {
+      // The bracket belongs to the path, as in `(app)/page.tsx`.
+      from = 0;
+      path = RawttyUrlDetector.trimTrailingPunctuation(token);
+    }
+    // Everything left out takes one cell a character.
+    final to = end - (token.length - from - path.length);
+    from += start;
+    if (path.contains('/') && looksLikeFilePath(path) && c >= from && c <= to) {
+      return (from, to);
+    }
     return (start, end);
   }
 
-  /// Extracts exact selected text across `[sel.start..sel.end]` inclusive.
-  String extractText(TerminalSelection sel) {
-    if (gridRows.isEmpty) return '';
-    final sRow = sel.start.row.clamp(0, gridRows.length - 1);
-    final eRow = sel.end.row.clamp(0, gridRows.length - 1);
-    final lines = <String>[];
-    for (var r = sRow; r <= eRow; r++) {
+  /// The selected text of each row of the view that [sel] covers, by row.
+  Map<int, String> selectedRows(TerminalSelection sel) {
+    final out = <int, String>{};
+    final last = math.min(sel.end.row, gridRows.length - 1);
+    for (var r = math.max(sel.start.row, 0); r <= last; r++) {
       final cells = _rowCells(r);
-      if (cells.isEmpty) {
-        lines.add('');
-        continue;
-      }
-      final fromCol = (r == sRow ? sel.start.col : 0).clamp(0, cells.length - 1);
-      final toCol =
-          (r == eRow ? sel.end.col : cells.length - 1).clamp(fromCol, cells.length - 1);
+      final fromCol =
+          (r == sel.start.row ? sel.start.col : 0).clamp(0, cells.length - 1);
+      final toCol = (r == sel.end.row ? sel.end.col : cells.length - 1)
+          .clamp(fromCol, cells.length - 1);
       // If selection starts on the trailing half of a wide glyph, include the glyph itself.
       final adjFrom =
           (cells[fromCol].isEmpty && fromCol > 0) ? fromCol - 1 : fromCol;
@@ -345,10 +395,13 @@ class TerminalViewModel extends ChangeNotifier {
       for (var c = adjFrom; c <= toCol; c++) {
         buf.write(cells[c]);
       }
-      lines.add(buf.toString().trimRight());
+      out[r] = buf.toString().trimRight();
     }
-    return lines.join('\n');
+    return out;
   }
+
+  /// Extracts the selected text in view across `[sel.start..sel.end]` inclusive.
+  String extractText(TerminalSelection sel) => selectedRows(sel).values.join('\n');
 
   /// Extracts all visible screen lines cleanly (trimming trailing blank rows).
   String extractVisibleScreen() {
@@ -393,6 +446,11 @@ class TerminalViewModel extends ChangeNotifier {
     return above != null && below != null ? (above, below) : null;
   }
 
+  // A gutter, an indent, a box's side border or the prompt's mark is not text the cursor can
+  // stand in. In Claude Code a left key at the start of an empty prompt opens another screen.
+  static bool _isTypedText(String c) =>
+      c.trim().isNotEmpty && c != '❯' && !_isBoxDrawingGlyph(c);
+
   /// Rows the cursor has to go down (up when negative) to reach [row] after a tap there, or
   /// null where a tap must not move it. Another row counts only inside an agent's ruled prompt
   /// box: anywhere else an up or down key would recall history, not move through the text.
@@ -401,6 +459,11 @@ class TerminalViewModel extends ChangeNotifier {
     if (row == cursor.y) return 0;
     final box = _promptBoxRules();
     if (box == null || row <= box.$1 || row >= box.$2) return null;
+    // The rest of a suggestion that wrapped, see [cursorStepsTo].
+    if (_rowCells(row).any(_isTypedText) &&
+        !_rowCells(row, skipFaint: true).any(_isTypedText)) {
+      return null;
+    }
     return row - cursor.y;
   }
 
@@ -414,12 +477,14 @@ class TerminalViewModel extends ChangeNotifier {
 
   /// Characters the cursor has to go right (left when negative) to reach [col] on its own
   /// row. A tap beside the text goes to its nearer end; a wide character is one step.
+  ///
+  /// Faint text is not the user's yet: it is a suggestion, and in Claude Code a right key
+  /// into it accepts all of it.
   int cursorStepsTo(int col) {
     final cells = _rowCells(cursor.y);
-    // A gutter, an indent or a box's side border is not text the cursor can stand in.
-    bool isText(String c) => c.trim().isNotEmpty && !_isBoxDrawingGlyph(c);
-    final first = cells.indexWhere(isText);
-    final end = cells.lastIndexWhere(isText) + 1;
+    final typed = _rowCells(cursor.y, skipFaint: true);
+    final first = typed.indexWhere(_isTypedText);
+    final end = typed.lastIndexWhere(_isTypedText) + 1;
     final from = cursor.x.clamp(0, cells.length);
     // The cursor may already sit outside the text (after a typed space): never pull it in.
     final lowest = first < 0 || first > from ? from : first;

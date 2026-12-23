@@ -25,6 +25,7 @@ import 'package:rawtty/theme/rawtty_theme.dart';
 import 'package:rawtty/ui/chat_transcript_parser.dart';
 import 'package:rawtty/ui/chat_view.dart';
 import 'package:rawtty/ui/layout_traits.dart';
+import 'package:rawtty/ui/open_link.dart';
 import 'package:rawtty/ui/session_sidebar.dart';
 import 'package:rawtty/ui/rawtty_shell.dart';
 import 'package:rawtty/ui/settings_sheet.dart';
@@ -79,6 +80,18 @@ TextEditingValue _acv(String body, {bool ios = false, int? caret}) {
     text: '$pad$body${ios ? '' : pad}',
     selection: TextSelection.collapsed(offset: caret ?? 16 + body.length),
   );
+}
+
+/// The store saves in the background, and a file written during the delete makes it fail.
+void deleteTemp(Directory dir) {
+  for (var tries = 1; dir.existsSync(); tries++) {
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      if (tries == 20) rethrow;
+      sleep(const Duration(milliseconds: 10));
+    }
+  }
 }
 
 void main() {
@@ -255,7 +268,7 @@ void main() {
     () async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_store_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
 
       final vault = InMemoryNativeVault(tmp.path);
@@ -676,7 +689,7 @@ void main() {
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_app_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() => store.load());
@@ -694,7 +707,7 @@ void main() {
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_app_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final calls = <Object?>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -735,7 +748,7 @@ void main() {
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
@@ -819,7 +832,7 @@ void main() {
 
       final tmp = Directory.systemTemp.createTempSync('rawtty_img_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path)
         ..nextClipboardImage = NativeImagePayload(
@@ -925,7 +938,7 @@ void main() {
 
       final tmp = Directory.systemTemp.createTempSync('rawtty_settings_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path)
         ..nextPickedImage = NativeImagePayload(
@@ -987,7 +1000,7 @@ void main() {
   test('A hidden app gives up its terminal and takes it back when shown', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_hidden_release_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -1043,7 +1056,7 @@ void main() {
   test('A key pressed while watching takes the session over and is not typed', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_watch_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -1109,10 +1122,62 @@ void main() {
     expect(typed, equals(['y']));
   });
 
+  test('A copy from the host is applied only right after typing in the session on screen', () async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_host_copy_test_');
+    addTearDown(() {
+      deleteTemp(tmp);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await store.load();
+    final controller = HostController(
+      store: store,
+      pushService: PushService(deepLinkRouter: DeepLinkRouter()),
+    );
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: const SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'matt',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      ),
+      selectedTerminalId: 't1',
+      activeAttachGen: BigInt.one,
+      terminals: [_term(address: 't1', name: 'claude', statusState: 'idle')],
+    );
+    controller.hostSendInputOverride = (_) async {};
+    final copies = <(String?, bool)>[];
+    controller.onHostCopy = (text, {required apply}) => copies.add((text, apply));
+    void copy(String text, {String terminal = 't1'}) => controller.debugHostEvent(
+      HostEvent(
+        kind: 'clipboard',
+        terminals: const [],
+        spaces: const [],
+        terminalAddress: terminal,
+        attachGen: BigInt.one,
+        turn: BigInt.zero,
+        detail: text,
+      ),
+    );
+
+    copy('from a log');
+    controller.sendRawBytes(utf8.encode('y'));
+    copy('asked for');
+    copy('asked for');
+    copy('straight after');
+    copy('other session', terminal: 't2');
+    controller.onAppLifecycleChanged(foreground: false);
+    copy('in the background');
+    expect(copies, [('from a log', false), ('asked for', true), ('straight after', false)]);
+  });
+
   test('HostController keeps input order and keeps a refused chat prompt', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_input_order_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -1426,7 +1491,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_rail_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path);
       final store = AppStateStore(vault: vault);
@@ -1636,7 +1701,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_usage_sheet_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(store.load);
@@ -1696,10 +1761,125 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets('Opening the keyboard does not resize the session and keeps the cursor in view', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_kb_size_');
+    addTearDown(() {
+      deleteTemp(tmp);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() async {
+      await store.load();
+      await store.upsertHost(
+        const SavedHost(
+          id: 'h1',
+          name: 'dex',
+          routes: ['192.0.2.10:22'],
+          username: 'matt',
+          hostKeyPins: ['SHA256:abc'],
+          remoteCommand: 'herdr-core connect',
+          sshKeyRef: 'k1',
+        ),
+        sshPrivateKeyPem: 'TEST-PEM',
+      );
+    });
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = _SizeLogController(store: store, pushService: push);
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: store.hosts.first,
+      selectedTerminalId: 't1',
+      terminals: [_term(address: 't1', name: 'agent-1', reported: true, statusState: 'idle')],
+    );
+
+    Future<void> pump(double keyboard) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(800, 600),
+              viewPadding: const EdgeInsets.only(top: 40, bottom: 34),
+              viewInsets: EdgeInsets.only(bottom: keyboard),
+            ),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final keybar in [true, false]) {
+      store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt, showKeybar: keybar));
+      await pump(0);
+      expect(controller.sizes, hasLength(1));
+      // Partly open as well: the size must hold through the keyboard's animation.
+      for (final keyboard in [20.0, 120.0, 300.0, 0.0]) {
+        await pump(keyboard);
+      }
+      expect(controller.sizes, hasLength(1));
+      controller.sizes.clear();
+    }
+
+    // An editor with its cursor on row 3 and text down to row 39, 12 rows visible.
+    final vm = TerminalViewModel()
+      ..applySnapshot(
+        TerminalSnapshot(
+          cols: 60,
+          rows: 40,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 3, visible: true, style: 1),
+          dirtyRows: [
+            for (var r = 0; r < 40; r++)
+              DirtyRow(
+                y: r,
+                runs: [
+                  TerminalRun(
+                    startCol: 0,
+                    colSpan: 7,
+                    text: 'line $r',
+                    fgArgb: 0xFFE6EAF0,
+                    bgArgb: 0xFF0C0E12,
+                    flags: 0,
+                    isWide: false,
+                  ),
+                ],
+              ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: true,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+    expect(
+      TerminalPainter.computeVisibleRowOffset(
+        viewModel: vm,
+        cellHeight: 16,
+        viewportHeight: 192,
+        anchorBottomOnOverflow: true,
+      ),
+      3,
+    );
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets('Opening the session list or picking a session closes the keyboard', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_tabs_kb_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() async {
@@ -1809,7 +1989,7 @@ duplicate Telegram loop completely stopped.
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_swipe_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(store.load);
@@ -1897,7 +2077,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_usage_pick_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(store.load);
@@ -1972,7 +2152,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_pin_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path);
       final store = AppStateStore(vault: vault);
@@ -2080,7 +2260,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_edge_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -2161,7 +2341,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_strip_header_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -2270,7 +2450,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_nav_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -2546,7 +2726,7 @@ duplicate Telegram loop completely stopped.
   testWidgets('A watched session offers to take over before it answers a prompt', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_watch_ui_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -2693,7 +2873,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_prompt_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -3325,7 +3505,7 @@ duplicate Telegram loop completely stopped.
 
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_copy_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
@@ -3575,6 +3755,53 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  test('Selected text that looks like a file path, and a long press that picks one out', () {
+    for (final path in [
+      'app/lib/ui/x.dart:12:5', '~/dev/a-b_c.md', '/etc/hosts', 'main.rs:7', '.gitignore',
+      'my notes/to do.txt', 'app/(group)/page.tsx', 'song.mp3', 'docs/überblick',
+    ]) {
+      expect(looksLikeFilePath(path), isTrue, reason: path);
+    }
+    for (final other in [
+      '', 'word', ' a/b', 'a/b ', 'a/b\nc/d', 'https://example.com/a.html', 'www.example.com/a',
+      'v1.2.3', '12:30', '//', 'done.', 'main.rs:7:',
+    ]) {
+      expect(looksLikeFilePath(other), isFalse, reason: other);
+    }
+
+    // What a long press on the marked cell takes in: a path without what surrounds it, and
+    // any other word whole, as before.
+    for (final (line, at, selected) in [
+      ('see app/lib/ui/x.dart:12:5 now', 10, 'app/lib/ui/x.dart:12:5'),
+      ('⏺ Update(lib/a.dart)', 12, 'lib/a.dart'),
+      ('⏺ Update(lib/a.dart)', 4, 'Update(lib/a.dart)'),
+      ('(in ~/dev/a-b_c.md:3).', 8, '~/dev/a-b_c.md:3'),
+      ('open "app/(group)/page.tsx",', 8, 'app/(group)/page.tsx'),
+      ('see (`src/parse.rs`).', 8, 'src/parse.rs'),
+      ('(group)/page.tsx', 9, '(group)/page.tsx'),
+      ('print(self.name),', 8, 'print(self.name),'),
+      ('</div>', 3, '</div>'),
+    ]) {
+      final vm = TerminalViewModel()
+        ..gridRows = [
+          [
+            TerminalRun(
+              startCol: 0,
+              colSpan: line.length,
+              text: line,
+              fgArgb: 0,
+              bgArgb: 0,
+              flags: 0,
+              isWide: false,
+            ),
+          ],
+        ];
+      final (from, to) = vm.wordBoundsAt(0, at);
+      expect(line.substring(from, to + 1), selected);
+      vm.dispose();
+    }
+  });
+
   testWidgets(
     'TerminalCanvasWidget supports inertial fling scroll, tap-to-stop, and tap-to-open hyperlinks',
     (tester) async {
@@ -3682,7 +3909,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_links_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path);
       final store = AppStateStore(vault: vault);
@@ -3874,7 +4101,7 @@ duplicate Telegram loop completely stopped.
   testWidgets("A session row's menu shows the changes in its folder", (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_changes_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -3955,7 +4182,7 @@ duplicate Telegram loop completely stopped.
   testWidgets('Search finds a session by its text and opens it', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_search_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() => store.load());
@@ -4029,7 +4256,7 @@ duplicate Telegram loop completely stopped.
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_tasks_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -4114,7 +4341,7 @@ duplicate Telegram loop completely stopped.
   testWidgets('Chat lists the prompts and jumps to the one picked', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_chat_jump_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() => store.load());
@@ -4207,7 +4434,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_bottom_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
@@ -4444,6 +4671,34 @@ duplicate Telegram loop completely stopped.
       await tapCell(0, 2);
       await tapCell(5, 2);
       expect(keys, isEmpty);
+      // Faint text after the cursor is a suggestion, and a right key into it would accept it.
+      TerminalRun run(int col, String text, int flags) => TerminalRun(
+            startCol: col,
+            colSpan: text.length,
+            text: text,
+            fgArgb: 0xFFE6EAF0,
+            bgArgb: 0xFF0C0E12,
+            flags: flags,
+            isWide: false,
+          );
+      vm.applySnapshot(snap(['answer', rule, '> one', '', rule, 'status'], 5, 2));
+      vm.gridRows[2] = [run(0, '> one', 0), run(5, ' and two', kRunFlagFaint)];
+      vm.gridRows[3] = [run(2, 'three', kRunFlagFaint)];
+      await tapCell(2, 9);
+      await tapCell(2, 20);
+      await tapCell(3, 4);
+      expect(keys, isEmpty);
+      await tapCell(2, 3);
+      expect(keys, [(-2, 0)]);
+      // Nor does a tap on the mark of an empty prompt press a left key.
+      keys.clear();
+      vm.applySnapshot(snap(['answer', rule, '❯ ', rule, 'status'], 2, 2));
+      await tapCell(2, 0);
+      expect(keys, isEmpty);
+      // An empty first line is still a line of the text.
+      vm.applySnapshot(snap(['answer', rule, '❯ ', '  two', rule, 'status'], 5, 3));
+      await tapCell(2, 4);
+      expect(keys, [(0, -1)]);
     },
   );
 
@@ -4744,7 +4999,7 @@ duplicate Telegram loop completely stopped.
       // 2) Chat View: scroll up into history, then open keyboard (viewInsets.bottom rises) -> auto-scrolls to 0.0!
       final tmp = Directory.systemTemp.createTempSync('rawtty_kb_scroll_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
@@ -5508,6 +5763,201 @@ duplicate Telegram loop completely stopped.
       ios.detach();
     },
   );
+
+  group('selection past the edge of the screen', () {
+    // A view of 20 rows onto a history of 100 numbered lines.
+    TerminalSnapshot at(int top, {int epoch = 7, String Function(int)? text}) => TerminalSnapshot(
+          cols: 40,
+          rows: 20,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 0, visible: false, style: 1),
+          dirtyRows: [
+            for (var y = 0; y < 20; y++)
+              DirtyRow(
+                y: y,
+                runs: [
+                  TerminalRun(
+                    startCol: 0,
+                    colSpan: 8,
+                    text: text?.call(top + y) ?? 'line ${100 + top + y}',
+                    fgArgb: 0xFFE6EAF0,
+                    bgArgb: 0xFF0C0E12,
+                    flags: 0,
+                    isWide: false,
+                  ),
+                ],
+              ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+          historyTop: top,
+          historyEpoch: epoch,
+        );
+
+    Future<(Offset, double)> pumpCanvas(
+      WidgetTester tester,
+      TerminalViewModel vm, {
+      required void Function(int) onScrollHistory,
+      List<List<int>>? copies,
+      double height = 400,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 360,
+                height: height,
+                child: TerminalCanvasWidget(
+                  viewModel: vm,
+                  fontSize: 12,
+                  onGridSizeChanged: (_, _) {},
+                  onTap: () {},
+                  onScrollLines: (_) {},
+                  onScrollHistory: onScrollHistory,
+                  onSelectionText: copies == null
+                      ? null
+                      : (epoch, startRow, startCol, endRow, endCol) async {
+                          copies.add([epoch, startRow, startCol, endRow, endCol]);
+                          throw 'too long';
+                        },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final dpr = tester.view.devicePixelRatio;
+      final cell = TerminalCellMetrics.measure(fontSize: 12, devicePixelRatio: dpr);
+      return (tester.getTopLeft(find.byType(TerminalCanvasWidget)), cell.cellHeight);
+    }
+
+    testWidgets('dragging to the edge scrolls and extends until the finger lifts', (tester) async {
+      final vm = TerminalViewModel()..applySnapshot(at(50));
+      final scrolls = <int>[];
+      final copies = <List<int>>[];
+      // Shorter than the 20 rows, as with the keyboard open: rows 10 to 19 show.
+      final cellH = TerminalCellMetrics.measure(
+        fontSize: 12,
+        devicePixelRatio: tester.view.devicePixelRatio,
+      ).cellHeight;
+      final (origin, _) = await pumpCanvas(
+        tester,
+        vm,
+        height: cellH * 10,
+        copies: copies,
+        onScrollHistory: (n) {
+          scrolls.add(n);
+          vm.applySnapshot(at((vm.historyTop + n).clamp(0, 80)));
+        },
+      );
+
+      // From "line" of number 65 (view row 5) up into the top row.
+      final drag = await tester.startGesture(origin + Offset(4, cellH * 5.5));
+      await tester.pump(const Duration(milliseconds: 600));
+      await drag.moveTo(origin + Offset(4, cellH * 0.9));
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(scrolls, isNotEmpty);
+      expect(scrolls.every((n) => n == -1), isTrue);
+      // Deeper is faster.
+      await drag.moveTo(origin + Offset(4, -cellH * 2));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(scrolls.last, lessThan(-1));
+
+      await drag.up();
+      final steps = scrolls.length;
+      final top = vm.historyTop;
+      await tester.pump(const Duration(seconds: 1));
+      expect(scrolls, hasLength(steps));
+
+      // The start is under the finger, the end is where the drag began, now off screen.
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copies, [
+        [7, top + 10, 0, 65, 0],
+      ]);
+      expect(find.text('too long'), findsOneWidget);
+      vm.dispose();
+    });
+
+    testWidgets('a selection follows its text and goes when the text does', (tester) async {
+      final vm = TerminalViewModel()..applySnapshot(at(50));
+      final copies = <List<int>>[];
+      final (origin, cellH) =
+          await pumpCanvas(tester, vm, copies: copies, onScrollHistory: (_) {});
+
+      await tester.longPressAt(origin + Offset(4, cellH * 5.5));
+      await tester.pump();
+      vm.applySnapshot(at(53));
+      await tester.pump();
+      vm.applySnapshot(at(70));
+      await tester.pump();
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copies, [
+        [7, 55, 0, 55, 3],
+      ]);
+
+      vm.applySnapshot(at(50));
+      await tester.pump();
+      expect(find.text('Copy'), findsOneWidget);
+      vm.applySnapshot(at(50, text: (n) => n == 55 ? 'other' : 'line ${100 + n}'));
+      await tester.pump();
+      expect(find.text('Copy'), findsNothing);
+
+      await tester.longPressAt(origin + Offset(4, cellH * 7.5));
+      await tester.pump();
+      expect(find.text('Copy'), findsOneWidget);
+      vm.applySnapshot(at(50, epoch: 8));
+      await tester.pump();
+      expect(find.text('Copy'), findsNothing);
+
+      // Where only the lines in view can be copied, it does not follow them out of it.
+      await pumpCanvas(tester, vm, onScrollHistory: (_) {});
+      await tester.longPressAt(origin + Offset(4, cellH * 5.5));
+      await tester.pump();
+      expect(find.text('Copy'), findsOneWidget);
+      vm.applySnapshot(at(53, epoch: 8));
+      await tester.pump();
+      expect(find.text('Copy'), findsNothing);
+      vm.dispose();
+    });
+  });
+
+  test('Only http links to a port on the host itself open through the tunnel', () {
+    for (final url in [
+      'http://localhost:3000',
+      'http://localhost:5173/a/b?q=1#top',
+      'HTTP://LOCALHOST:3000/',
+      'http://127.0.0.1:1024/',
+      'http://[::1]:65535/',
+    ]) {
+      expect(hostPageUri(url), isNotNull, reason: url);
+    }
+    for (final url in [
+      'http://localhost.example.com:3000/',
+      'http://localhost.:3000/',
+      'http://127.0.0.1.example.com:3000/',
+      'http://127.0.0.10:3000/',
+      'http://0.0.0.0:3000/',
+      'http://user@localhost:3000/',
+      'http://localhost:3000@example.com/',
+      'http://example.com:3000/localhost:3000',
+      'http://localhost/',
+      'http://localhost:80/',
+      'http://localhost:1023/',
+      'http://localhost:65536/',
+      'https://localhost:3000/',
+      'localhost:3000',
+    ]) {
+      expect(hostPageUri(url), isNull, reason: url);
+    }
+  });
 }
 
 int _absSum(List<int> lines) => lines.fold(0, (a, b) => a + b.abs());
@@ -5552,4 +6002,11 @@ Future<void> _pumpScrollCanvas(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+class _SizeLogController extends HostController {
+  _SizeLogController({required super.store, required super.pushService});
+  final List<(int, int)> sizes = [];
+  @override
+  void updateViewportGrid(int cols, int rows) => sizes.add((cols, rows));
 }

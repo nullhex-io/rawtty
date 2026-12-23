@@ -1,8 +1,10 @@
 //! Safe wrapper around `libghostty-vt` producing compact run-batched dirty-row snapshots.
 
 use crate::vt_ffi::*;
+use flutter_rust_bridge::frb;
 use std::ffi::c_void;
 use std::ptr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Upper bound on how long DEC mode 2026 synchronized output may defer a repaint.
@@ -59,6 +61,8 @@ pub struct ProgramStatusSnapshot {
     pub title: String,
 }
 
+/// The defaults keep snapshots built in Dart (tests) free of the row numbers.
+#[frb]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalSnapshot {
     pub full_redraw: bool,
@@ -73,7 +77,18 @@ pub struct TerminalSnapshot {
     pub alt_screen: bool,
     pub bracketed_paste: bool,
     pub app_cursor_keys: bool,
+    /// The number of the main-screen row at the top of the view. A line of text keeps its
+    /// number (this plus its row in the view) through output, scrolling and the loss of old
+    /// history, for as long as `history_epoch` stays the same.
+    #[frb(default = 0)]
+    pub history_top: u32,
+    /// Changes whenever row numbers from before cannot be compared with those after. No two
+    /// engines share a value, so numbers from an earlier attach never match by chance.
+    #[frb(default = 0)]
+    pub history_epoch: u32,
 }
+
+static NEXT_HISTORY_EPOCH: AtomicU32 = AtomicU32::new(1);
 
 struct CallbackState {
     pty_replies: Vec<u8>,
@@ -82,6 +97,77 @@ struct CallbackState {
     title_dirty: bool,
     meta_dirty: bool,
     program_status: Option<ProgramStatusSnapshot>,
+    clipboard: Option<ClipboardText>,
+}
+
+/// Text a program asked to put on the clipboard (OSC 52 and the like).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardText {
+    Text(String),
+    /// More than [`MAX_CLIPBOARD_BYTES`]; the text is not kept.
+    TooLarge,
+}
+
+/// Android passes the clipboard between processes in about 1 MB, as UTF-16.
+const MAX_CLIPBOARD_BYTES: usize = 256 * 1024;
+
+/// Takes plain text for the standard clipboard. Anything else, clearing it included, is
+/// denied. Reads by the host have no callback, so they are never answered.
+extern "C" fn on_clipboard_write(
+    _terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const GhosttyClipboardWrite,
+) {
+    if userdata.is_null() || write.is_null() {
+        return;
+    }
+    let state = unsafe { &mut *(userdata as *mut CallbackState) };
+    let write_ref = unsafe { &*write };
+    let taken = clipboard_text(write_ref);
+    let result = match taken {
+        Some(ClipboardText::Text(_)) => GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS,
+        _ => GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED,
+    };
+    if taken.is_some() {
+        state.clipboard = taken;
+    }
+    let reply = GhosttyClipboardWriteReply {
+        size: std::mem::size_of::<GhosttyClipboardWriteReply>(),
+        result,
+        remember: false,
+    };
+    (write_ref.reply)(write, &reply);
+}
+
+fn clipboard_text(write: &GhosttyClipboardWrite) -> Option<ClipboardText> {
+    if write.location != GHOSTTY_CLIPBOARD_LOCATION_STANDARD
+        || write.contents.is_null()
+        || write.contents_len == 0
+    {
+        return None;
+    }
+    let bytes_of = |s: &GhosttyString| -> &[u8] {
+        if s.ptr.is_null() || s.len == 0 {
+            return &[];
+        }
+        unsafe { std::slice::from_raw_parts(s.ptr, s.len) }
+    };
+    let contents = unsafe { std::slice::from_raw_parts(write.contents, write.contents_len) };
+    let data = contents
+        .iter()
+        .find(|c| bytes_of(&c.mime).starts_with(b"text/plain"))
+        .map(|c| bytes_of(&c.data))?;
+    if data.len() > MAX_CLIPBOARD_BYTES {
+        return Some(ClipboardText::TooLarge);
+    }
+    // Control characters could end a bracketed paste early and run the rest of the text when
+    // it is pasted into a terminal.
+    let text: String = std::str::from_utf8(data)
+        .ok()?
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .collect();
+    (!text.is_empty()).then_some(ClipboardText::Text(text))
 }
 
 extern "C" fn on_write_pty(
@@ -173,6 +259,54 @@ extern "C" fn on_program_status(
     });
 }
 
+fn screen_point(x: u16, y: u32) -> GhosttyPoint {
+    GhosttyPoint {
+        tag: GHOSTTY_POINT_TAG_SCREEN,
+        value: GhosttyPointValue { coordinate: GhosttyPointCoordinate { x, y } },
+    }
+}
+
+fn format_selection(
+    formatter: GhosttyFormatter,
+    selection: &GhosttySelection,
+) -> Result<String, String> {
+    let failed = |rc: GhosttyResult| Err(format!("Could not read the selected text ({rc})"));
+    let yes = true;
+    let options = [
+        (GHOSTTY_FORMATTER_OPT_UNWRAP, (&yes as *const bool).cast()),
+        (GHOSTTY_FORMATTER_OPT_TRIM, (&yes as *const bool).cast()),
+        (GHOSTTY_FORMATTER_OPT_SELECTION, (selection as *const GhosttySelection).cast()),
+    ];
+    for (option, value) in options {
+        let rc = unsafe { ghostty_formatter_set(formatter, option, value) };
+        if rc != GHOSTTY_SUCCESS {
+            return failed(rc);
+        }
+    }
+    let mut len: usize = 0;
+    // Asks for the size only. Success here means there is no text.
+    let rc = unsafe { ghostty_formatter_format_buf(formatter, ptr::null_mut(), 0, &mut len) };
+    if rc == GHOSTTY_SUCCESS {
+        return Ok(String::new());
+    }
+    if rc != GHOSTTY_OUT_OF_SPACE {
+        return failed(rc);
+    }
+    if len > MAX_CLIPBOARD_BYTES {
+        return Err(format!(
+            "The selection is too long to copy (the limit is {} KB)",
+            MAX_CLIPBOARD_BYTES / 1024
+        ));
+    }
+    let mut buf = vec![0u8; len];
+    let rc = unsafe { ghostty_formatter_format_buf(formatter, buf.as_mut_ptr(), len, &mut len) };
+    if rc != GHOSTTY_SUCCESS {
+        return failed(rc);
+    }
+    buf.truncate(len);
+    String::from_utf8(buf).map_err(|_| "Could not read the selected text".into())
+}
+
 #[inline]
 fn rgb_to_argb(c: GhosttyColorRgb) -> u32 {
     0xFF00_0000 | ((c.r as u32) << 16) | ((c.g as u32) << 8) | (c.b as u32)
@@ -194,6 +328,16 @@ pub struct VtEngine {
     utf8_buf: Vec<u8>,
     /// Sub-tick remainder of finger-drag lines while the TUI owns mouse wheel input.
     wheel_accum: i32,
+    /// Follows one main-screen row between calls of `sync_history`, to see how many rows
+    /// were thrown away above it.
+    tracked_row: GhosttyTrackedGridRef,
+    tracked_y: u32,
+    /// The number of the oldest row still kept.
+    first_row: u32,
+    history_epoch: u32,
+    numbered_cols: u16,
+    numbered_alt: bool,
+    last_history: (u32, u32),
 }
 
 /// Drag lines per wheel event sent to a TUI that owns the mouse. Claude Code 2.1.341 scrolls
@@ -251,6 +395,7 @@ impl VtEngine {
             title_dirty: false,
             meta_dirty: false,
             program_status: None,
+            clipboard: None,
         }));
 
         let default_bg = GhosttyColorRgb { r: 12, g: 14, b: 18 };
@@ -268,6 +413,7 @@ impl VtEngine {
                 ("RENDER_HOLD", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, on_render_hold as *const c_void)),
                 ("TITLE_CHANGED", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, on_title_changed as *const c_void)),
                 ("PROGRAM_STATUS", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, on_program_status as *const c_void)),
+                ("CLIPBOARD_WRITE", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, on_clipboard_write as *const c_void)),
             ];
             for (name, rc) in checks {
                 if rc != GHOSTTY_SUCCESS {
@@ -309,6 +455,13 @@ impl VtEngine {
             last_cursor: None,
             utf8_buf: vec![0u8; 64],
             wheel_accum: 0,
+            tracked_row: ptr::null_mut(),
+            tracked_y: 0,
+            first_row: 0,
+            history_epoch: 0,
+            numbered_cols: 0,
+            numbered_alt: false,
+            last_history: (0, 0),
         })
     }
 
@@ -368,7 +521,95 @@ impl VtEngine {
         }
         self.cols = cols.max(1);
         self.rows = rows.max(1);
+        self.sync_history();
         Ok(())
+    }
+
+    /// Brings the row numbers up to date with the terminal and returns the view's place in
+    /// it: the row at `offset` has the number `first_row + offset`.
+    fn sync_history(&mut self) -> GhosttyTerminalScrollbar {
+        let mut bar = GhosttyTerminalScrollbar::default();
+        let mut cols: u16 = 0;
+        let mut at = GhosttyPointCoordinate { x: 0, y: 0 };
+        let alt = self.is_alt_screen();
+        let followed = unsafe {
+            let _ = ghostty_terminal_get(
+                self.terminal,
+                GHOSTTY_TERMINAL_DATA_SCROLLBAR,
+                (&mut bar as *mut GhosttyTerminalScrollbar).cast(),
+            );
+            let _ = ghostty_terminal_get(
+                self.terminal,
+                GHOSTTY_TERMINAL_DATA_COLS,
+                (&mut cols as *mut u16).cast(),
+            );
+            // Fails when the row was thrown away, erased or reset.
+            ghostty_tracked_grid_ref_point(self.tracked_row, GHOSTTY_POINT_TAG_SCREEN, &mut at)
+                == GHOSTTY_SUCCESS
+        };
+        let same_screen = cols == self.numbered_cols && alt == self.numbered_alt;
+        if same_screen && alt {
+            // No history here: the rows keep the numbers they have.
+        } else if same_screen && followed {
+            self.first_row = self.first_row.wrapping_add(self.tracked_y.saturating_sub(at.y));
+        } else {
+            self.first_row = 0;
+            self.history_epoch = NEXT_HISTORY_EPOCH.fetch_add(1, Ordering::Relaxed);
+        }
+        self.numbered_cols = cols;
+        self.numbered_alt = alt;
+        if !alt {
+            self.tracked_y = at.y;
+            // The newest row of the history: the last one there to be thrown away, and unlike
+            // a row of the live screen no scroll region can move it.
+            let y = bar.total.saturating_sub(bar.len).saturating_sub(1) as u32;
+            let point = screen_point(0, y);
+            let rc = unsafe {
+                if self.tracked_row.is_null() {
+                    ghostty_terminal_grid_ref_track(self.terminal, point, &mut self.tracked_row)
+                } else {
+                    ghostty_tracked_grid_ref_set(self.tracked_row, self.terminal, point)
+                }
+            };
+            if rc == GHOSTTY_SUCCESS {
+                self.tracked_y = y;
+            }
+        }
+        bar
+    }
+
+    /// The text from one cell to another, both included, with the rows given by number (see
+    /// [`TerminalSnapshot::history_top`]). Lines the terminal wrapped are joined. Never
+    /// answers with other or less text than asked for: that is an error.
+    pub fn selection_text(
+        &mut self,
+        epoch: u32,
+        start: (u32, u16),
+        end: (u32, u16),
+    ) -> Result<String, String> {
+        const GONE: &str = "The selected text is no longer in the history";
+        self.sync_history();
+        if epoch != self.history_epoch || self.numbered_alt {
+            return Err(GONE.into());
+        }
+        let cell = |(row, col): (u32, u16)| {
+            let mut grid_ref = GhosttyGridRef { node: ptr::null_mut(), x: 0, y: 0 };
+            let y = row.checked_sub(self.first_row).ok_or(GONE)?;
+            let rc = unsafe {
+                ghostty_terminal_grid_ref(self.terminal, screen_point(col, y), &mut grid_ref)
+            };
+            if rc == GHOSTTY_SUCCESS { Ok(grid_ref) } else { Err(GONE) }
+        };
+        let selection = GhosttySelection { start: cell(start)?, end: cell(end)?, rectangle: false };
+
+        let mut formatter: GhosttyFormatter = ptr::null_mut();
+        let rc = unsafe { ghostty_formatter_terminal_new(ptr::null(), &mut formatter, self.terminal) };
+        if rc != GHOSTTY_SUCCESS {
+            return Err(format!("Could not read the selected text ({rc})"));
+        }
+        let text = format_selection(formatter, &selection);
+        unsafe { ghostty_formatter_free(formatter) };
+        text
     }
 
     /// Encodes remote scroll input when the running TUI (e.g. Claude Code, tmux, vim, less)
@@ -451,6 +692,24 @@ impl VtEngine {
         }
     }
 
+    /// Scrolls the local history only. Returns false, having done nothing, where scrolling is
+    /// the program's business: on the alternate screen and while it tracks the mouse.
+    pub fn scroll_history(&mut self, delta: isize) -> bool {
+        let mut mouse_tracking = false;
+        unsafe {
+            let _ = ghostty_terminal_get(
+                self.terminal,
+                GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING,
+                (&mut mouse_tracking as *mut bool).cast(),
+            );
+        }
+        if mouse_tracking || self.is_alt_screen() {
+            return false;
+        }
+        self.scroll_viewport(delta);
+        true
+    }
+
     pub fn scroll_to_bottom(&mut self) {
         let behavior = GhosttyTerminalScrollViewport {
             tag: GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM,
@@ -463,6 +722,11 @@ impl VtEngine {
 
     pub fn drain_pty_replies(&mut self) -> Vec<u8> {
         unsafe { std::mem::take(&mut (*self.cb_state).pty_replies) }
+    }
+
+    /// The last clipboard write since the previous call.
+    pub fn take_clipboard(&mut self) -> Option<ClipboardText> {
+        unsafe { (*self.cb_state).clipboard.take() }
     }
 
     pub fn clear_pending_replies(&mut self) {
@@ -644,6 +908,9 @@ impl VtEngine {
             }
         };
 
+        let bar = self.sync_history();
+        let history = (self.first_row.wrapping_add(bar.offset as u32), self.history_epoch);
+
         // libghostty-vt leaves GHOSTTY_RENDER_STATE_DATA_DIRTY == FALSE for pure cursor
         // moves/visibility/style changes (e.g. diff-based TUIs emitting CUP/CUF on Space
         // or CUB/BS on Left/Right arrows).
@@ -651,6 +918,7 @@ impl VtEngine {
             && dirty == GHOSTTY_RENDER_STATE_DIRTY_FALSE
             && !meta_changed
             && !cursor_changed
+            && history == self.last_history
         {
             return Ok(None);
         }
@@ -910,6 +1178,7 @@ impl VtEngine {
         }
         self.last_modes = modes;
         self.last_cursor = Some(cursor_snap.clone());
+        self.last_history = history;
 
         let program_status = unsafe { (*self.cb_state).program_status.clone() };
 
@@ -926,6 +1195,8 @@ impl VtEngine {
             alt_screen,
             bracketed_paste,
             app_cursor_keys,
+            history_top: history.0,
+            history_epoch: history.1,
         }))
     }
 }
@@ -945,10 +1216,16 @@ impl Drop for VtEngine {
                 GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
                 ptr::null(),
             );
+            ghostty_terminal_set(
+                self.terminal,
+                GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
+                ptr::null(),
+            );
             ghostty_terminal_set(self.terminal, GHOSTTY_TERMINAL_OPT_USERDATA, ptr::null());
             ghostty_render_state_row_cells_free(self.row_cells);
             ghostty_render_state_row_iterator_free(self.row_iter);
             ghostty_render_state_free(self.render_state);
+            ghostty_tracked_grid_ref_free(self.tracked_row);
             ghostty_terminal_free(self.terminal);
             drop(Box::from_raw(self.cb_state));
         }

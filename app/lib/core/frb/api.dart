@@ -85,6 +85,34 @@ Future<void> hostScrollTerminal({
   deltaLines: deltaLines,
 );
 
+/// Scrolls the history kept on the phone. Does nothing where the program does its own
+/// scrolling, and never sends anything to the host.
+Future<void> hostScrollHistory({
+  required String hostId,
+  required int deltaLines,
+}) => RustLib.instance.api.crateApiHostScrollHistory(
+  hostId: hostId,
+  deltaLines: deltaLines,
+);
+
+/// The text of the attached terminal between two cells, both included. Rows are the numbers
+/// of `TerminalSnapshot::history_top`, valid for `epoch` only.
+Future<String> hostSelectionText({
+  required String hostId,
+  required int epoch,
+  required int startRow,
+  required int startCol,
+  required int endRow,
+  required int endCol,
+}) => RustLib.instance.api.crateApiHostSelectionText(
+  hostId: hostId,
+  epoch: epoch,
+  startRow: startRow,
+  startCol: startCol,
+  endRow: endRow,
+  endCol: endCol,
+);
+
 Future<PromptSendOutcome> hostSendPrompt({
   required String hostId,
   required String terminalId,
@@ -128,6 +156,17 @@ Future<HostGitChanges> hostGitChanges({
   required String hostId,
   required String cwd,
 }) => RustLib.instance.api.crateApiHostGitChanges(hostId: hostId, cwd: cwd);
+
+/// Reads a file on the host, at most 8 MB. `cwd` is the folder a relative `path` starts from.
+Future<HostFile> hostReadFile({
+  required String hostId,
+  required String cwd,
+  required String path,
+}) => RustLib.instance.api.crateApiHostReadFile(
+  hostId: hostId,
+  cwd: cwd,
+  path: path,
+);
 
 Future<List<RemoteTemplateInfo>> hostListTemplates({required String hostId}) =>
     RustLib.instance.api.crateApiHostListTemplates(hostId: hostId);
@@ -218,6 +257,15 @@ Future<String> updatePushOverSsh({
   config: config,
   updateJson: updateJson,
 );
+
+/// Serves `port` of the host's loopback on the same port of this phone's, until
+/// `close_host_tunnel` or the loss of the SSH connection. Replaces an open tunnel.
+Future<void> openHostTunnel({required HostConfig config, required int port}) =>
+    RustLib.instance.api.crateApiOpenHostTunnel(config: config, port: port);
+
+/// Also ends an `open_host_tunnel` that is still waiting; that call then returns an error.
+Future<void> closeHostTunnel() =>
+    RustLib.instance.api.crateApiCloseHostTunnel();
 
 /// Lists live terminals from `herdr-core` over direct SSH with Happy Eyeballs route racing.
 Future<List<RemoteTerminalInfo>> listRemoteTerminals({

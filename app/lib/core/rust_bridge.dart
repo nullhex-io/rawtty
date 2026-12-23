@@ -155,6 +155,30 @@ class RawttyBridge {
     return frb.hostScrollTerminal(hostId: hostId, deltaLines: deltaLines);
   }
 
+  static Future<void> hostScrollHistory(String hostId, int deltaLines) async {
+    await ensureInitialized();
+    return frb.hostScrollHistory(hostId: hostId, deltaLines: deltaLines);
+  }
+
+  static Future<String> hostSelectionText({
+    required String hostId,
+    required int epoch,
+    required int startRow,
+    required int startCol,
+    required int endRow,
+    required int endCol,
+  }) async {
+    await ensureInitialized();
+    return frb.hostSelectionText(
+      hostId: hostId,
+      epoch: epoch,
+      startRow: startRow,
+      startCol: startCol,
+      endRow: endRow,
+      endCol: endCol,
+    );
+  }
+
   static Future<PromptSendOutcome> hostSendPrompt({
     required String hostId,
     required String terminalId,
@@ -204,6 +228,15 @@ class RawttyBridge {
   }) async {
     await ensureInitialized();
     return frb.hostGitChanges(hostId: hostId, cwd: cwd);
+  }
+
+  static Future<HostFile> hostReadFile({
+    required String hostId,
+    required String cwd,
+    required String path,
+  }) async {
+    await ensureInitialized();
+    return frb.hostReadFile(hostId: hostId, cwd: cwd, path: path);
   }
 
   static Future<List<RemoteTemplateInfo>> hostListTemplates(
@@ -311,6 +344,19 @@ class RawttyBridge {
   }) async {
     await ensureInitialized();
     return frb.updatePushOverSsh(config: config, updateJson: updateJson);
+  }
+
+  static Future<void> openHostTunnel({
+    required HostConfig config,
+    required int port,
+  }) async {
+    await ensureInitialized();
+    return frb.openHostTunnel(config: config, port: port);
+  }
+
+  static Future<void> closeHostTunnel() async {
+    await ensureInitialized();
+    return frb.closeHostTunnel();
   }
 
   // ===========================================================================

@@ -11,6 +11,9 @@ import '../terminal/terminal_view_model.dart';
 
 enum PromptDeliveryState { sending, waitingForDraft, delivered, unknown, failed }
 
+/// Where a page from the host is, from the tap to its closing.
+enum _HostPageState { none, opening, cancelled, shown }
+
 class ActivityEntry {
   const ActivityEntry({
     required this.id,
@@ -785,6 +788,13 @@ class HostController extends ChangeNotifier {
 
   /// [hidden] is false while the app has only lost focus and is still on screen.
   void onAppLifecycleChanged({required bool foreground, bool hidden = false}) {
+    if (_hostPageState == _HostPageState.shown) {
+      // On Android the page is an activity of its own, so Flutter reports `paused` behind it
+      // although the app was not left. The page itself reports when the app is.
+      foreground = false;
+      hidden = false;
+    }
+    if (hidden) cancelHostPageOpening();
     _isForeground = foreground;
     final wasHidden = _hidden;
     _hidden = hidden;
@@ -902,6 +912,45 @@ class HostController extends ChangeNotifier {
     }
   }
 
+  /// Shows, and when [apply] is true also puts on the clipboard, text that a program in the
+  /// session on screen copied. The text is null when it was too large to take.
+  void Function(String? text, {required bool apply})? onHostCopy;
+  String? _lastTypedTid;
+  DateTime _lastTypedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCopyAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCopyAppliedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  String? _lastCopyText;
+
+  void _noteTyping() {
+    _lastTypedTid = _selectedTerminalId;
+    _lastTypedAt = DateTime.now();
+  }
+
+  /// Any output can ask for a copy, a printed log included. Only one that follows the user's
+  /// own typing here replaces the clipboard by itself; others wait for a tap.
+  void _onHostCopy(HostEvent ev) {
+    if (!_isForeground ||
+        !canSendInput ||
+        ev.terminalAddress != _selectedTerminalId ||
+        ev.attachGen != _activeAttachGen) {
+      return;
+    }
+    final now = DateTime.now();
+    // Some programs send the same copy in more than one form.
+    if (ev.detail == _lastCopyText &&
+        now.difference(_lastCopyAt) < const Duration(seconds: 1)) {
+      return;
+    }
+    _lastCopyAt = now;
+    _lastCopyText = ev.detail;
+    final apply = ev.detail != null &&
+        _lastTypedTid == _selectedTerminalId &&
+        now.difference(_lastTypedAt) <= const Duration(seconds: 3) &&
+        now.difference(_lastCopyAppliedAt) >= const Duration(seconds: 1);
+    if (apply) _lastCopyAppliedAt = now;
+    onHostCopy?.call(ev.detail, apply: apply);
+  }
+
   void updateViewportGrid(int cols, int rows) {
     // Sent even when unchanged: a terminal view that comes back takes the size for this device.
     _cols = cols;
@@ -1012,6 +1061,7 @@ class HostController extends ChangeNotifier {
       _viewScrolled = false;
       _awaitingSnapshot = true;
     }
+    if (bytes.isNotEmpty) _noteTyping();
     final hostId = host.id;
     final attachGen = _activeAttachGen;
     final send = hostSendInputOverride;
@@ -1038,6 +1088,42 @@ class HostController extends ChangeNotifier {
     }
     unawaited(
       RawttyBridge.hostScrollTerminal(host.id, deltaLines).catchError((_) {}),
+    );
+  }
+
+  /// Scrolls the history kept on this phone, never the program. For a selection dragged to
+  /// the edge of the screen.
+  void scrollHistory(int deltaLines) {
+    final host = _activeHost;
+    if (host == null) return;
+    // Only up: scrolling down cannot leave the live screen.
+    if (deltaLines < 0 && !_viewScrolled) {
+      _viewScrolled = true;
+      notifyListeners();
+    }
+    unawaited(
+      RawttyBridge.hostScrollHistory(host.id, deltaLines).catchError((_) {}),
+    );
+  }
+
+  /// Text of the open session between two cells, both included, with the rows numbered as in
+  /// [TerminalSnapshot.historyTop]. Throws a message to show when it cannot be read.
+  Future<String> selectionText(
+    int epoch,
+    int startRow,
+    int startCol,
+    int endRow,
+    int endCol,
+  ) async {
+    final host = _activeHost;
+    if (host == null) throw 'The session is not connected';
+    return RawttyBridge.hostSelectionText(
+      hostId: host.id,
+      epoch: epoch,
+      startRow: startRow,
+      startCol: startCol,
+      endRow: endRow,
+      endCol: endCol,
     );
   }
 
@@ -1102,6 +1188,7 @@ class HostController extends ChangeNotifier {
       return false;
     }
 
+    _noteTyping();
     _sendingPrompt = true;
     _composerDrafts[tid] = '';
     final entryId = 'u-${DateTime.now().microsecondsSinceEpoch}';
@@ -1180,6 +1267,19 @@ class HostController extends ChangeNotifier {
       throw StateError('Not connected to the host.');
     }
     return RawttyBridge.hostGitChanges(hostId: host.id, cwd: term.cwd);
+  }
+
+  /// The file at [path] on the host; a relative one is looked for in [term]'s folder.
+  Future<HostFile> readFile(HostTerminalInfo? term, String path) async {
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') {
+      throw 'Not connected to the host.';
+    }
+    return RawttyBridge.hostReadFile(
+      hostId: host.id,
+      cwd: term?.cwd ?? '',
+      path: path,
+    );
   }
 
   /// Test seam for [searchSessions]: stands in for reading a terminal's text from the host.
@@ -1396,6 +1496,63 @@ class HostController extends ChangeNotifier {
     return false;
   }
 
+  _HostPageState _hostPageState = _HostPageState.none;
+
+  /// Shows [page], served on the active host's loopback, and completes when it has closed. The
+  /// tunnel to it exists only in between. Throws a message for the user if it cannot open.
+  /// [onReady] runs just before the page covers the app.
+  Future<void> openHostPage(Uri page, {required VoidCallback onReady}) async {
+    final host = _activeHost;
+    if (host == null || _hostPageState != _HostPageState.none) return;
+    if (host.deviceId.isEmpty) {
+      // A key added by hand may run the tunnel command in a shell instead of the gate.
+      throw 'Pages open only on a host that was paired with `rawtty pair`.';
+    }
+    _hostPageState = _HostPageState.opening;
+    try {
+      final privPem = await store.loadHostPrivateKey(host);
+      if (privPem == null || privPem.isEmpty) {
+        throw 'SSH key unavailable in secure vault. Re-pair this host.';
+      }
+      if (_hostPageState == _HostPageState.cancelled) return;
+      await RawttyBridge.openHostTunnel(
+        config: HostConfig(
+          routes: host.routes,
+          username: host.username,
+          privateKeyPem: privPem,
+          passphrase: null,
+          expectedHostKeySha256: host.hostKeyPins.join(','),
+          remoteCommand: '',
+        ),
+        port: page.port,
+      );
+      if (_hostPageState == _HostPageState.cancelled) return;
+      _hostPageState = _HostPageState.shown;
+      onAppLifecycleChanged(foreground: false);
+      onReady();
+      // The tunnel always listens on 127.0.0.1, but not on every phone on ::1.
+      final address = page.host == '::1' ? page.replace(host: '127.0.0.1') : page;
+      var leftApp = false;
+      try {
+        leftApp = await store.vault.openHostPage('$address');
+      } finally {
+        _hostPageState = _HostPageState.none;
+        onAppLifecycleChanged(foreground: !leftApp, hidden: leftApp);
+      }
+    } catch (_) {
+      if (_hostPageState != _HostPageState.cancelled) rethrow;
+    } finally {
+      await RawttyBridge.closeHostTunnel().catchError((_) {});
+      _hostPageState = _HostPageState.none;
+    }
+  }
+
+  void cancelHostPageOpening() {
+    if (_hostPageState != _HostPageState.opening) return;
+    _hostPageState = _HostPageState.cancelled;
+    unawaited(RawttyBridge.closeHostTunnel().catchError((_) {}));
+  }
+
   void _onHostEvent(HostEvent ev) {
     switch (ev.kind) {
       case 'connection_state':
@@ -1490,6 +1647,9 @@ class HostController extends ChangeNotifier {
             TerminalEvent(kind: 'snapshot', snapshot: ev.snapshot),
           );
         }
+
+      case 'clipboard':
+        _onHostCopy(ev);
 
       case 'terminal_ended':
         if (ev.terminalAddress == _selectedTerminalId) {

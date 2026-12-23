@@ -6,6 +6,7 @@ use crate::session::{self, RemoteTerminalInfo, TerminalEvent};
 use crate::ssh::{
     self, GeneratedSshKeypair, HostConfig, ProbedRouteKey,
 };
+use crate::tunnel;
 use crate::vt;
 use std::time::Duration;
 
@@ -90,7 +91,26 @@ pub fn host_send_resize(
 }
 
 pub fn host_scroll_terminal(host_id: String, delta_lines: i32) -> Result<(), String> {
-    host::host_scroll_terminal(&host_id, delta_lines)
+    host::host_scroll_terminal(&host_id, delta_lines, false)
+}
+
+/// Scrolls the history kept on the phone. Does nothing where the program does its own
+/// scrolling, and never sends anything to the host.
+pub fn host_scroll_history(host_id: String, delta_lines: i32) -> Result<(), String> {
+    host::host_scroll_terminal(&host_id, delta_lines, true)
+}
+
+/// The text of the attached terminal between two cells, both included. Rows are the numbers
+/// of `TerminalSnapshot::history_top`, valid for `epoch` only.
+pub fn host_selection_text(
+    host_id: String,
+    epoch: u32,
+    start_row: u32,
+    start_col: u16,
+    end_row: u32,
+    end_col: u16,
+) -> Result<String, String> {
+    host::host_selection_text(&host_id, epoch, (start_row, start_col), (end_row, end_col))
 }
 
 pub fn host_send_prompt(
@@ -120,6 +140,11 @@ pub fn host_read_terminal_text(
 /// The uncommitted work in `cwd` on the host: `git status --short` and `git diff HEAD`.
 pub fn host_git_changes(host_id: String, cwd: String) -> Result<host::HostGitChanges, String> {
     host::host_git_changes(&host_id, &cwd)
+}
+
+/// Reads a file on the host, at most 8 MB. `cwd` is the folder a relative `path` starts from.
+pub fn host_read_file(host_id: String, cwd: String, path: String) -> Result<host::HostFile, String> {
+    host::host_read_file(&host_id, &cwd, &path)
 }
 
 pub fn host_list_templates(host_id: String) -> Result<Vec<RemoteTemplateInfo>, String> {
@@ -210,6 +235,17 @@ pub fn update_push_over_ssh(config: HostConfig, update_json: String) -> Result<S
             Duration::from_secs(15),
         ))
         .map_err(|e| e.to_string())
+}
+
+/// Serves `port` of the host's loopback on the same port of this phone's, until
+/// `close_host_tunnel` or the loss of the SSH connection. Replaces an open tunnel.
+pub fn open_host_tunnel(config: HostConfig, port: u16) -> Result<(), String> {
+    tunnel::open_host_tunnel(config, port)
+}
+
+/// Also ends an `open_host_tunnel` that is still waiting; that call then returns an error.
+pub fn close_host_tunnel() {
+    tunnel::close_host_tunnel()
 }
 
 // =============================================================================

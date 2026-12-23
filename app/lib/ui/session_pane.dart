@@ -12,6 +12,8 @@ import '../storage/native_vault.dart';
 import '../terminal/terminal_canvas.dart';
 import '../theme/rawtty_theme.dart';
 import 'chat_view.dart';
+import 'file_viewer.dart';
+import 'open_link.dart';
 
 /// Hoisted dual-mode active session viewport (Raw VT | Chat Activity) with:
 /// - Ultra-dense 28dp 1-line header starting flush at `y = 0` (zero wasted top chrome)
@@ -32,6 +34,7 @@ class SessionPane extends StatefulWidget {
     required this.onOpenRepairHost,
     required this.onOpenSettings,
     required this.foldKeyboard,
+    this.keyboardCover = 0,
   });
 
   final AppStateStore store;
@@ -53,6 +56,9 @@ class SessionPane extends StatefulWidget {
 
   /// Notifies when the Raw VT keyboard should close (Settings or the session list is opening).
   final Listenable foldKeyboard;
+
+  /// [TerminalCanvasWidget.keyboardCover].
+  final double keyboardCover;
 
   @override
   State<SessionPane> createState() => _SessionPaneState();
@@ -89,6 +95,49 @@ class _SessionPaneState extends State<SessionPane> {
     _syncAutocorrect();
     widget.store.addListener(_syncAutocorrect);
     widget.controller.addListener(_onControllerChanged);
+    widget.controller.onHostCopy = _showHostCopy;
+  }
+
+  void _showHostCopy(String? text, {required bool apply}) {
+    // Settings or a sheet covers the session, so it is not what the user is looking at.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final term = widget.controller.selectedTerminal;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (term == null || messenger == null) return;
+    final name = SessionClassifier.displayTitle(term);
+    // The start alone could pass for all of it, a line end can run a command when pasted, and
+    // invisible or direction-changing characters could make the text read as something else.
+    final raw = text ?? '';
+    final visible =
+        raw.replaceAll(RegExp('[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]'), '');
+    final flat = visible.replaceAll('\n', ' ⏎ ').trim().replaceAll(RegExp(r'\s+'), ' ').characters;
+    final cut = flat.length > 40;
+    final lines = '\n'.allMatches(raw.trimRight()).length + 1;
+    final size = lines > 1 ? '$lines lines' : '${raw.runes.length} characters';
+    final preview = '${flat.take(40)}${cut ? '…' : ''}'
+        '${cut || visible.length != raw.length ? ' ($size)' : ''}';
+    if (text != null && apply) unawaited(Clipboard.setData(ClipboardData(text: text)));
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: Duration(seconds: text != null && !apply ? 6 : 2),
+          persist: false,
+          content: Text(
+            text == null
+                ? 'The text $name copied is too large for the phone'
+                : apply
+                ? 'Copied from $name: $preview'
+                : '$name wants to copy: $preview',
+          ),
+          action: text == null || apply
+              ? null
+              : SnackBarAction(
+                  label: 'Copy',
+                  onPressed: () => unawaited(Clipboard.setData(ClipboardData(text: text))),
+                ),
+        ),
+      );
   }
 
   void _syncAutocorrect() {
@@ -133,7 +182,9 @@ class _SessionPaneState extends State<SessionPane> {
     }
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_onControllerChanged);
+      oldWidget.controller.onHostCopy = null;
       widget.controller.addListener(_onControllerChanged);
+      widget.controller.onHostCopy = _showHostCopy;
       _lastInputTerminalId = widget.controller.selectedTerminalId;
       _input.resetInputState();
     }
@@ -143,6 +194,7 @@ class _SessionPaneState extends State<SessionPane> {
   void dispose() {
     widget.store.removeListener(_syncAutocorrect);
     widget.controller.removeListener(_onControllerChanged);
+    if (widget.controller.onHostCopy == _showHostCopy) widget.controller.onHostCopy = null;
     widget.foldKeyboard.removeListener(_foldKeyboard);
     _input.detach();
     _focusNode.dispose();
@@ -253,6 +305,8 @@ class _SessionPaneState extends State<SessionPane> {
 
   /// A link shown as a label hides where it goes: show the address and ask first.
   Future<void> _confirmOpenUrl(String url) async {
+    // Asks by itself, with the address.
+    if (hostPageUri(url) != null) return _openUrl(url);
     final theme = RawttyThemePreset.byId(widget.store.prefs.themeId);
     final ok = await showDialog<bool>(
       context: context,
@@ -278,22 +332,15 @@ class _SessionPaneState extends State<SessionPane> {
         ],
       ),
     );
-    if (ok == true && mounted) await _openExternalUrl(url);
+    if (ok == true && mounted) await _openUrl(url);
   }
 
-  Future<void> _openExternalUrl(String url) async {
-    final opened = await widget.store.vault.openExternalUrl(url);
-    if (!opened && mounted) {
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 2),
-            content: Text('Could not open link: $url'),
-          ),
-        );
-    }
-  }
+  Future<void> _openUrl(String url) => openTappedLink(
+    context,
+    store: widget.store,
+    controller: widget.controller,
+    url: url,
+  );
 
   Color _connDot(String state) {
     switch (state) {
@@ -951,6 +998,7 @@ class _SessionPaneState extends State<SessionPane> {
                                         // Also once taken over: this device then leaves the
                                         // size to another one that takes it back.
                                         fitWidth: ctrl.watching || prefs.watchFirst,
+                                        keyboardCover: widget.keyboardCover,
                                         onCursorRect: _input.setCursorRect,
                                         onGridSizeChanged: (c, r) =>
                                             ctrl.updateViewportGrid(c, r),
@@ -960,10 +1008,18 @@ class _SessionPaneState extends State<SessionPane> {
                                         },
                                         onArrowKeys: _pressArrowKeys,
                                         onScrollLines: ctrl.scrollTerminal,
+                                        onScrollHistory: ctrl.scrollHistory,
+                                        onSelectionText: ctrl.selectionText,
                                         onOpenUrl: (url) =>
-                                            unawaited(_openExternalUrl(url)),
+                                            unawaited(_openUrl(url)),
                                         onOpenLabelLink: (url) =>
                                             unawaited(_confirmOpenUrl(url)),
+                                        onOpenPath: (path) {
+                                          _foldKeyboard();
+                                          unawaited(
+                                            showFileViewer(context, theme, ctrl, path),
+                                          );
+                                        },
                                         // With the key bar hidden a tap is the only way to
                                         // the keyboard, so it stays when no cursor shows.
                                         tapOpensWithoutCursor: !prefs.showKeybar,

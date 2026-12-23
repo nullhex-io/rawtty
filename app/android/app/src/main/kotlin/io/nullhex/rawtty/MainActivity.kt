@@ -2,6 +2,7 @@ package io.nullhex.rawtty
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -54,6 +55,19 @@ class MainActivity : FlutterActivity() {
         var isAppForeground: Boolean = false
             private set
 
+        fun openInBrowser(context: Context, uri: Uri): Boolean {
+            val scheme = uri.scheme?.lowercase()
+            if ((scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) return false
+            return try {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun onFcmTokenUpdated(token: String) {
             latestFcmToken = token
             mainHandler.post {
@@ -69,6 +83,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         extractTerminalId(intent)?.let { pendingTerminalId = it }
+        // Not when the system only recreates the screen, perhaps under an open share sheet.
+        if (savedInstanceState == null) ShareFileProvider.clear(applicationContext)
     }
 
     override fun onResume() {
@@ -333,19 +349,26 @@ class MainActivity : FlutterActivity() {
                 }
                 "openExternalUrl" -> {
                     val raw = call.argument<String>("url")?.trim().orEmpty()
-                    val uri = try { Uri.parse(raw) } catch (_: Exception) { null }
-                    val scheme = uri?.scheme?.lowercase()
-                    if (uri == null || (scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) {
-                        result.success(false)
+                    result.success(openInBrowser(this, Uri.parse(raw)))
+                }
+                "openHostPage" -> {
+                    if (isAppForeground) {
+                        HostPageActivity.open(this, call.argument<String>("url").orEmpty()) {
+                            result.success(it)
+                        }
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "shareFile" -> {
+                    val name = call.argument<String>("name")
+                    val mime = call.argument<String>("mime")
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (name.isNullOrEmpty() || mime.isNullOrEmpty() || bytes == null) {
+                        result.error("BAD_ARGS", "name, mime and bytes required", null)
                         return@setMethodCallHandler
                     }
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(intent)
-                        result.success(true)
-                    } catch (_: Exception) {
-                        result.success(false)
-                    }
+                    shareFile(name, mime, bytes, result)
                 }
                 "setKeepScreenOn" -> {
                     val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -363,6 +386,22 @@ class MainActivity : FlutterActivity() {
         pendingImagePickResult?.success(null)
         pendingImagePickResult = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun shareFile(name: String, mime: String, bytes: ByteArray, result: MethodChannel.Result) {
+        try {
+            val uri = ShareFileProvider.put(applicationContext, name, mime, bytes)
+            val send = Intent(Intent.ACTION_SEND)
+                .setType(mime)
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // The read grant covers the clip, which also gives the sheet its preview.
+            send.clipData = ClipData.newRawUri(null, uri)
+            startActivity(Intent.createChooser(send, null))
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("SHARE_FAILED", e.message ?: "Could not share the file", null)
+        }
     }
 
     private fun handleGetClipboardImage(result: MethodChannel.Result) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,7 +13,6 @@ import 'terminal_view_model.dart';
 
 const int _kRunFlagBold = 1 << 0;
 const int _kRunFlagItalic = 1 << 1;
-const int _kRunFlagFaint = 1 << 2;
 const int _kRunFlagUnderline = 1 << 3;
 const int _kRunFlagStrikethrough = 1 << 4;
 
@@ -277,7 +277,7 @@ class TerminalRowRenderCache {
           baseFg = TerminalPainter._adaptLightFg(baseFg);
         }
       }
-      final fgColor = (run.flags & _kRunFlagFaint) != 0
+      final fgColor = (run.flags & kRunFlagFaint) != 0
           ? baseFg.withValues(alpha: 0.6)
           : baseFg;
 
@@ -565,7 +565,10 @@ class TerminalPainter extends CustomPainter {
       }
     }
     if (anchorRow < visibleRows) return 0;
-    return (anchorRow - visibleRows + 1).clamp(0, rowCount - visibleRows);
+    final offset = (anchorRow - visibleRows + 1).clamp(0, rowCount - visibleRows);
+    // Where the user types stays on screen, even with rows below it (an editor, a menu).
+    final cursor = viewModel.cursor;
+    return cursor.visible && cursor.y < offset ? cursor.y : offset;
   }
 
   @override
@@ -681,16 +684,15 @@ class TerminalPainter extends CustomPainter {
     // Pass 2.5: Touch selection highlight overlay (zero TextPainter cache invalidation)
     final sel = selection;
     if (sel != null && viewModel.rows > 0 && viewModel.cols > 0) {
-      final sRow = sel.start.row.clamp(0, viewModel.rows - 1);
-      final eRow = sel.end.row.clamp(0, viewModel.rows - 1);
+      final firstRow = math.max(sel.start.row, rowOffset);
+      final lastRow = math.min(sel.end.row, viewModel.rows - 1);
       final selPaint = Paint()
         ..color = theme.accentColor.withValues(alpha: 0.32);
-      for (var r = sRow; r <= eRow; r++) {
-        if (r < rowOffset) continue;
+      for (var r = firstRow; r <= lastRow; r++) {
         final top = (r - rowOffset) * cellH;
         if (top >= size.height) break;
-        final c0 = (r == sRow ? sel.start.col : 0).clamp(0, viewModel.cols - 1);
-        final c1 = (r == eRow ? sel.end.col : viewModel.cols - 1)
+        final c0 = (r == sel.start.row ? sel.start.col : 0).clamp(0, viewModel.cols - 1);
+        final c1 = (r == sel.end.row ? sel.end.col : viewModel.cols - 1)
             .clamp(c0, viewModel.cols - 1);
         canvas.drawRect(
           Rect.fromLTWH(c0 * cellW, top, (c1 - c0 + 1) * cellW, cellH),
@@ -772,11 +774,14 @@ class TerminalCanvasWidget extends StatefulWidget {
     required this.onGridSizeChanged,
     required this.onTap,
     required this.onScrollLines,
+    this.onScrollHistory,
+    this.onSelectionText,
     this.onCursorRect,
     this.onOpenLabelLink,
     this.tapOpensWithoutCursor = true,
     this.onArrowKeys,
     this.onOpenUrl,
+    this.onOpenPath,
     this.fontFamily,
     this.lineHeight = 1.15,
     this.theme,
@@ -785,7 +790,12 @@ class TerminalCanvasWidget extends StatefulWidget {
     this.hapticsEnabled = true,
     this.sessionKey,
     this.fitWidth = false,
+    this.keyboardCover = 0,
   });
+
+  /// How much taller this view is with the keyboard closed. The size asked of the host is that
+  /// of the closed-keyboard view, so opening the keyboard never resizes a shared session.
+  final double keyboardCover;
 
   /// Shrinks the cells until a grid wider than this view fits its width, as far as the
   /// smallest cell allows. For a terminal watched at another device's size.
@@ -803,7 +813,25 @@ class TerminalCanvasWidget extends StatefulWidget {
   final void Function(int cols, int rows) onGridSizeChanged;
   final VoidCallback onTap;
   final void Function(int deltaLines) onScrollLines;
+
+  /// Scrolls the local history only, while a selection is dragged at the edge of the view.
+  /// Null where a selection cannot go past the edge.
+  final void Function(int deltaLines)? onScrollHistory;
+
+  /// Reads the text between two cells, both included, with the rows numbered as in
+  /// [TerminalSnapshot.historyTop]. What it throws is shown to the user. Without it a copy
+  /// takes only the text in view.
+  final Future<String> Function(
+    int epoch,
+    int startRow,
+    int startCol,
+    int endRow,
+    int endCol,
+  )? onSelectionText;
   final void Function(String url)? onOpenUrl;
+
+  /// `Open` on a selection that looks like the path of a file.
+  final void Function(String path)? onOpenPath;
 
   /// Whether any tap calls [onTap] while no cursor is on screen. Pass false when the keyboard
   /// can be opened another way, so a tap on scrolled-back text does not bring it up.
@@ -840,8 +868,16 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
   double _flingCellHeight = 16.0;
   bool _suppressedTapByFlingStop = false;
   TerminalSelection? _selection;
-  String? _selectionExpectedText;
-  TerminalCellPos? _handleDragAnchor;
+  // What the view showed when the selection was last set or moved.
+  Map<int, String> _selectionRows = const {};
+  int _selectionTop = 0;
+  int _selectionEpoch = 0;
+
+  // A selection being dragged: where the drag began, and the finger, both in this view.
+  Offset _dragFrom = Offset.zero;
+  Offset? _finger;
+  Timer? _edgeTimer;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
@@ -849,6 +885,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
     _flingCtrl = AnimationController.unbounded(vsync: this)
       ..addListener(_onFlingTick);
     widget.viewModel.addListener(_onViewModelChanged);
+    _lifecycle = AppLifecycleListener(onInactive: _stopEdgeScroll);
   }
 
   TerminalCellMetrics? _layoutMetrics;
@@ -861,12 +898,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return;
     final vm = widget.viewModel;
-    final rowOffset = TerminalPainter.computeVisibleRowOffset(
-      viewModel: vm,
-      cellHeight: metrics.cellHeight,
-      viewportHeight: _layoutHeight,
-      anchorBottomOnOverflow: true,
-    );
+    final rowOffset = _rowOffset();
     final cur = vm.cursor;
     final top = (cur.y - rowOffset) * metrics.cellHeight;
     // A hidden cursor is parked wherever the program left it, not where the user types.
@@ -930,23 +962,88 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
     }
     final sel = _selection;
     if (sel == null || !mounted) return;
-    final currentText = widget.viewModel.extractText(sel);
-    if (_selectionExpectedText != null && currentText != _selectionExpectedText) {
-      // Output shifted under the selected cells -> dismiss stale selection rather than copying wrong text.
-      setState(() {
-        _selection = null;
-        _selectionExpectedText = null;
-        _handleDragAnchor = null;
+    final vm = widget.viewModel;
+    if (vm.historyEpoch != _selectionEpoch) {
+      _setSelection(null);
+      return;
+    }
+    final down = _selectionTop - vm.historyTop;
+    if (down != 0 && widget.onSelectionText == null) {
+      // Nothing here can read the lines that leave the view: a copy would miss them.
+      _setSelection(null);
+      return;
+    }
+    final moved = sel.movedBy(down);
+    final rows = vm.selectedRows(moved);
+    // Selected text that changed in place: drop the selection rather than copy other text.
+    if (_selectionRows.entries.any((e) => (rows[e.key + down] ?? e.value) != e.value)) {
+      _setSelection(null);
+      return;
+    }
+    _setSelection(
+      _edgeTimer == null
+          ? moved
+          : TerminalSelection(anchor: moved.anchor, extent: _cellFromLocal(_finger!)),
+    );
+  }
+
+  void _setSelection(TerminalSelection? next) {
+    final vm = widget.viewModel;
+    if (next == null) _stopEdgeScroll();
+    setState(() {
+      _selection = next;
+      _selectionRows = next == null ? const {} : vm.selectedRows(next);
+      _selectionTop = vm.historyTop;
+      _selectionEpoch = vm.historyEpoch;
+    });
+  }
+
+  void _dragTo(Offset local) {
+    final sel = _selection;
+    if (sel == null) return;
+    _finger = local;
+    final cell = _cellFromLocal(local);
+    if (cell != sel.extent) {
+      _setSelection(TerminalSelection(anchor: sel.anchor, extent: cell));
+    }
+    if (_edgeLines() == 0) {
+      _edgeTimer?.cancel();
+      _edgeTimer = null;
+    } else {
+      _edgeTimer ??= Timer.periodic(const Duration(milliseconds: 80), (_) {
+        // The selection grows when the scrolled view arrives (_onViewModelChanged).
+        final lines = _edgeLines();
+        if (lines != 0) widget.onScrollHistory?.call(lines);
       });
     }
   }
 
-  void _setSelection(TerminalSelection? next) {
-    setState(() {
-      _selection = next;
-      _selectionExpectedText =
-          next == null ? null : widget.viewModel.extractText(next);
-    });
+  /// Lines to scroll per step for the finger's place in the top or bottom edge zone, more the
+  /// deeper it is (up when negative), or 0 outside both.
+  int _edgeLines() {
+    final finger = _finger;
+    final metrics = _layoutMetrics;
+    final vm = widget.viewModel;
+    if (finger == null ||
+        metrics == null ||
+        widget.onScrollHistory == null ||
+        vm.altScreen ||
+        // A press on a word that is itself in the zone must not scroll it away.
+        (finger - _dragFrom).distance < kTouchSlop) {
+      return 0;
+    }
+    final height = math.min(_layoutHeight, (vm.rows - _rowOffset()) * metrics.cellHeight);
+    final zone = math.min(metrics.cellHeight * 1.5, height / 3);
+    int lines(double depth) => (1 + depth ~/ metrics.cellHeight).clamp(1, 6);
+    if (finger.dy < zone) return -lines(zone - finger.dy);
+    if (finger.dy > height - zone) return lines(finger.dy - (height - zone));
+    return 0;
+  }
+
+  void _stopEdgeScroll() {
+    _edgeTimer?.cancel();
+    _edgeTimer = null;
+    _finger = null;
   }
 
   void _stopFling() {
@@ -984,9 +1081,8 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
         oldWidget.sessionKey != widget.sessionKey) {
       _stopFling();
       _dragAccumPx = 0;
+      _stopEdgeScroll();
       _selection = null;
-      _selectionExpectedText = null;
-      _handleDragAnchor = null;
       _pendingCursorTap = null;
     }
   }
@@ -994,30 +1090,57 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
   @override
   void dispose() {
     widget.viewModel.removeListener(_onViewModelChanged);
+    _stopEdgeScroll();
+    _lifecycle.dispose();
     _flingCtrl.removeListener(_onFlingTick);
     _flingCtrl.dispose();
     _rowCache.dispose();
     super.dispose();
   }
 
-  TerminalCellPos _cellFromLocal(
-    Offset local,
-    TerminalCellMetrics metrics,
-    double viewportHeight,
-    bool anchorBottom,
-  ) {
+  /// The grid row at the top of the view.
+  int _rowOffset() => TerminalPainter.computeVisibleRowOffset(
+        viewModel: widget.viewModel,
+        cellHeight: _layoutMetrics!.cellHeight,
+        viewportHeight: _layoutHeight,
+        anchorBottomOnOverflow: true,
+      );
+
+  /// The visible cell under [local], or the nearest one to it.
+  TerminalCellPos _cellFromLocal(Offset local) {
+    final metrics = _layoutMetrics!;
     final maxRow = widget.viewModel.rows > 0 ? widget.viewModel.rows - 1 : 0;
     final maxCol = widget.viewModel.cols > 0 ? widget.viewModel.cols - 1 : 0;
-    final rowOffset = TerminalPainter.computeVisibleRowOffset(
-      viewModel: widget.viewModel,
-      cellHeight: metrics.cellHeight,
-      viewportHeight: viewportHeight,
-      anchorBottomOnOverflow: anchorBottom,
-    );
-    final row =
-        ((local.dy / metrics.cellHeight).floor() + rowOffset).clamp(0, maxRow);
+    final dy = local.dy.clamp(0.0, math.max(0.0, _layoutHeight - 1));
+    final row = ((dy / metrics.cellHeight).floor() + _rowOffset()).clamp(0, maxRow);
     final col = (local.dx / metrics.cellWidth).floor().clamp(0, maxCol);
     return TerminalCellPos(row, col);
+  }
+
+  /// Copies the text of [sel], from the core where lines can be off screen or wrapped.
+  Future<void> _copyRange(TerminalSelection sel, {required String label}) async {
+    final vm = widget.viewModel;
+    final read = widget.onSelectionText;
+    if (vm.altScreen || read == null) {
+      return _copyText(vm.extractText(sel), label: label);
+    }
+    final String text;
+    try {
+      text = await read(
+        vm.historyEpoch,
+        vm.historyTop + sel.start.row,
+        sel.start.col,
+        vm.historyTop + sel.end.row,
+        sel.end.col,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$e')));
+      return;
+    }
+    return _copyText(text, label: label);
   }
 
   Future<void> _copyText(String text, {required String label}) async {
@@ -1074,7 +1197,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
         final cols = (constraints.maxWidth / ownMetrics.cellWidth)
             .floor()
             .clamp(20, 400);
-        final rows = (constraints.maxHeight / ownMetrics.cellHeight)
+        final rows = ((constraints.maxHeight + widget.keyboardCover) / ownMetrics.cellHeight)
             .floor()
             .clamp(4, 200);
         var metrics = ownMetrics;
@@ -1091,13 +1214,13 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
             fontFamily: ownMetrics.fontFamily,
           );
         }
-        // The grid has more rows than fit while the keyboard opens, and for as long as another
+        // The grid has more rows than fit while the keyboard is open, and for as long as another
         // device owns the terminal's size: show the bottom rows then.
         const anchorBottom = true;
 
+        _layoutMetrics = metrics;
+        _layoutHeight = constraints.maxHeight;
         if (widget.onCursorRect != null) {
-          _layoutMetrics = metrics;
-          _layoutHeight = constraints.maxHeight;
           // After layout: the canvas moves when the keyboard opens or the pane resizes.
           WidgetsBinding.instance.addPostFrameCallback((_) => _reportCursorRect());
         }
@@ -1135,12 +1258,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               _setSelection(null);
               return;
             }
-            final cell = _cellFromLocal(
-              details.localPosition,
-              metrics,
-              constraints.maxHeight,
-              anchorBottom,
-            );
+            final cell = _cellFromLocal(details.localPosition);
             if (widget.onOpenUrl != null || widget.onOpenLabelLink != null) {
               final urlMatch = widget.viewModel.urlAt(cell.row, cell.col);
               final open = urlMatch == null
@@ -1166,12 +1284,8 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
           onLongPressStart: (details) {
             _stopFling();
             _dragAccumPx = 0;
-            final cell = _cellFromLocal(
-              details.localPosition,
-              metrics,
-              constraints.maxHeight,
-              anchorBottom,
-            );
+            _dragFrom = details.localPosition;
+            final cell = _cellFromLocal(details.localPosition);
             final bounds = widget.viewModel.wordBoundsAt(cell.row, cell.col);
             if (widget.hapticsEnabled) {
               unawaited(HapticFeedback.selectionClick());
@@ -1183,23 +1297,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
               ),
             );
           },
-          onLongPressMoveUpdate: (details) {
-            if (_selection == null) return;
-            final cell = _cellFromLocal(
-              details.localPosition,
-              metrics,
-              constraints.maxHeight,
-              anchorBottom,
-            );
-            if (cell != _selection!.extent) {
-              _setSelection(
-                TerminalSelection(
-                  anchor: _selection!.anchor,
-                  extent: cell,
-                ),
-              );
-            }
-          },
+          onLongPressMoveUpdate: (details) => _dragTo(details.localPosition),
           onVerticalDragStart: (_) {
             _stopFling();
             _dragAccumPx = 0;
@@ -1277,14 +1375,9 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
 
         // Always return Stack with canvasCore as child 0 so toggling `_selection` in
         // `onLongPressStart` never unmounts/recreates the GestureDetector mid-drag!
-        final rowOffset = TerminalPainter.computeVisibleRowOffset(
-          viewModel: widget.viewModel,
-          cellHeight: metrics.cellHeight,
-          viewportHeight: constraints.maxHeight,
-          anchorBottomOnOverflow: anchorBottom,
-        );
+        final rowOffset = _rowOffset();
         final List<Widget> overlayWidgets;
-        if (sel == null || sel.end.row < rowOffset) {
+        if (sel == null) {
           overlayWidgets = const [];
         } else {
           final startX = (sel.start.col * metrics.cellWidth)
@@ -1298,15 +1391,23 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
 
           const barHeight = 36.0;
           final preferAbove = startY >= barHeight + 12.0;
+          final lowestTop =
+              (constraints.maxHeight - barHeight - 6.0).clamp(6.0, double.infinity);
+          // With no room above the start or below the end, inside the selection: over the end
+          // the bar would cover the handle there.
           final barTop = preferAbove
               ? (startY - barHeight - 8.0)
-              : (endY + 10.0).clamp(
-                  6.0,
-                  (constraints.maxHeight - barHeight - 6.0)
-                      .clamp(6.0, double.infinity),
-                );
+              : endY + 10.0 <= lowestTop
+                  ? endY + 10.0
+                  : (endY - metrics.cellHeight - barHeight - 18.0).clamp(6.0, lowestTop);
           final midX = (startX + endX) / 2.0;
-          const barEstWidth = 228.0;
+          final path = widget.viewModel.extractText(sel).trim();
+          // Only a path that is all in view: the text of the rest is not known here.
+          final canOpen = widget.onOpenPath != null &&
+              sel.start.row >= 0 &&
+              sel.end.row < widget.viewModel.rows &&
+              looksLikeFilePath(path);
+          final barEstWidth = canOpen ? 282.0 : 228.0;
           final barLeft = (midX - barEstWidth / 2.0).clamp(
             8.0,
             (constraints.maxWidth - barEstWidth - 8.0)
@@ -1318,90 +1419,71 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
           final maxHandleTop =
               (constraints.maxHeight - 26.0).clamp(-10.0, double.infinity);
 
+          // A handle whose end is off screen is hidden, not removed: removing the one under
+          // the finger would end the drag.
+          // The callbacks below read `_selection`, not `sel`: the text may have moved since
+          // this build.
+          Widget handle({required bool isStart}) {
+            final end = isStart ? sel.start : sel.end;
+            final top = (end.row - rowOffset) * metrics.cellHeight;
+            final visible = end.row < widget.viewModel.rows &&
+                top >= 0 &&
+                top < constraints.maxHeight;
+            Offset local(Offset global) =>
+                (context.findRenderObject()! as RenderBox).globalToLocal(global);
+            return IgnorePointer(
+              ignoring: !visible,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (d) {
+                  final now = _selection;
+                  if (now == null) return;
+                  _dragFrom = local(d.globalPosition);
+                  _setSelection(
+                    isStart
+                        ? TerminalSelection(anchor: now.end, extent: now.start)
+                        : TerminalSelection(anchor: now.start, extent: now.end),
+                  );
+                },
+                onPanUpdate: (d) => _dragTo(local(d.globalPosition)),
+                child: SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: !visible
+                      ? null
+                      : Center(
+                          child: Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: resolvedTheme.accentColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                              boxShadow: const [
+                                BoxShadow(color: Color(0x66000000), blurRadius: 4),
+                              ],
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+            );
+          }
+
           overlayWidgets = [
             // Start handle (top-left of selection)
             Positioned(
               left: (startX - 18.0).clamp(-10.0, maxHandleLeft),
               top: (startY - 18.0).clamp(-10.0, maxHandleTop),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanStart: (_) => _handleDragAnchor = sel.end,
-                onPanUpdate: (d) {
-                  final box = context.findRenderObject() as RenderBox?;
-                  if (box == null) return;
-                  final local = box.globalToLocal(d.globalPosition);
-                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, anchorBottom);
-                  _setSelection(
-                    TerminalSelection(
-                      anchor: _handleDragAnchor ?? sel.end,
-                      extent: cell,
-                    ),
-                  );
-                },
-                onPanEnd: (_) => _handleDragAnchor = null,
-                onPanCancel: () => _handleDragAnchor = null,
-                child: SizedBox(
-                  width: 36,
-                  height: 36,
-                  child: Center(
-                    child: Container(
-                      width: 14,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        color: resolvedTheme.accentColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2),
-                        boxShadow: const [
-                          BoxShadow(color: Color(0x66000000), blurRadius: 4),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: handle(isStart: true),
             ),
             // End handle (bottom-right of selection)
             Positioned(
               left: (endX - 18.0).clamp(-10.0, maxHandleLeft),
               top: (endY - 18.0).clamp(-10.0, maxHandleTop),
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onPanStart: (_) => _handleDragAnchor = sel.start,
-                onPanUpdate: (d) {
-                  final box = context.findRenderObject() as RenderBox?;
-                  if (box == null) return;
-                  final local = box.globalToLocal(d.globalPosition);
-                  final cell = _cellFromLocal(local, metrics, constraints.maxHeight, anchorBottom);
-                  _setSelection(
-                    TerminalSelection(
-                      anchor: _handleDragAnchor ?? sel.start,
-                      extent: cell,
-                    ),
-                  );
-                },
-                onPanEnd: (_) => _handleDragAnchor = null,
-                onPanCancel: () => _handleDragAnchor = null,
-                child: SizedBox(
-                  width: 36,
-                  height: 36,
-                  child: Center(
-                    child: Container(
-                      width: 14,
-                      height: 14,
-                      decoration: BoxDecoration(
-                        color: resolvedTheme.accentColor,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2),
-                        boxShadow: const [
-                          BoxShadow(color: Color(0x66000000), blurRadius: 4),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: handle(isStart: false),
             ),
-            // Floating Copy / Line / Screen toolbar
+            // Floating Copy / Open / Line / Screen toolbar
             Positioned(
               left: barLeft,
               top: barTop,
@@ -1425,18 +1507,40 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                         label: 'Copy',
                         accent: resolvedTheme.accentColor,
                         primary: true,
-                        onTap: () => _copyText(
-                          widget.viewModel.extractText(sel),
-                          label: 'Copied selection',
-                        ),
+                        onTap: () {
+                          final now = _selection;
+                          if (now != null) _copyRange(now, label: 'Copied selection');
+                        },
                       ),
+                      if (canOpen)
+                        _SelActionBtn(
+                          label: 'Open',
+                          accent: resolvedTheme.accentColor,
+                          primary: true,
+                          onTap: () {
+                            _setSelection(null);
+                            widget.onOpenPath!(path);
+                          },
+                        ),
                       _SelActionBtn(
                         label: 'Line',
                         accent: resolvedTheme.textPrimary,
-                        onTap: () => _copyText(
-                          widget.viewModel.extractLine(sel.start.row),
-                          label: 'Copied line',
-                        ),
+                        onTap: () {
+                          final vm = widget.viewModel;
+                          final row = _selection?.start.row;
+                          if (row == null) return;
+                          if (row >= 0 && row < vm.rows) {
+                            _copyText(vm.extractLine(row), label: 'Copied line');
+                          } else {
+                            _copyRange(
+                              TerminalSelection(
+                                anchor: TerminalCellPos(row, 0),
+                                extent: TerminalCellPos(row, vm.cols - 1),
+                              ),
+                              label: 'Copied line',
+                            );
+                          }
+                        },
                       ),
                       _SelActionBtn(
                         label: 'Screen',
@@ -1468,12 +1572,18 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
           ];
         }
 
-        return Stack(
-          clipBehavior: Clip.none,
-          children: [
-            canvasCore,
-            ...overlayWidgets,
-          ],
+        // Around the handles too, and for any finger: a recognizer is not told of every way a
+        // drag can end.
+        return Listener(
+          onPointerUp: (_) => _stopEdgeScroll(),
+          onPointerCancel: (_) => _stopEdgeScroll(),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              canvasCore,
+              ...overlayWidgets,
+            ],
+          ),
         );
       },
     );

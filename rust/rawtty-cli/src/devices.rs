@@ -268,6 +268,9 @@ pub struct SessionLease {
     pub pid: i32,
     #[serde(default)]
     pub child_pgid: Option<i32>,
+    /// A `tunnel` rather than a `connect` session. Leases written before tunnels lack it.
+    #[serde(default)]
+    pub tunnel: bool,
     pub started_at: u64,
 }
 
@@ -275,6 +278,7 @@ pub fn write_session_lease(
     device_id: &str,
     pid: i32,
     child_pgid: Option<i32>,
+    tunnel: bool,
 ) -> Result<PathBuf, String> {
     let dir = sessions_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
@@ -284,6 +288,7 @@ pub fn write_session_lease(
         device_id: device_id.to_string(),
         pid,
         child_pgid,
+        tunnel,
         started_at: now_unix_secs(),
     };
     let bytes = serde_json::to_vec(&lease).map_err(|e| e.to_string())?;
@@ -295,8 +300,17 @@ fn pid_looks_like_rawtty_session(pid: i32) -> bool {
     if pid <= 1 {
         return false;
     }
-    // On Linux, verify /proc/<pid>/exe or /proc/<pid>/cmdline matches rawtty-gate or herdr-core
-    // so a stale lease whose PID was recycled never signals an unrelated process.
+    // Verify the program behind the PID is rawtty-gate or herdr-core, so a stale lease whose PID
+    // was recycled never signals an unrelated process. macOS has no /proc.
+    #[cfg(target_os = "macos")]
+    {
+        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let len = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        let path = String::from_utf8_lossy(&path[..len.max(0) as usize]);
+        if path.ends_with("/rawtty-gate") || path.ends_with("/herdr-core") {
+            return true;
+        }
+    }
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     if !proc_dir.exists() {
         return false;
@@ -314,6 +328,19 @@ fn pid_looks_like_rawtty_session(pid: i32) -> bool {
         }
     }
     false
+}
+
+/// Tunnels of this device whose process is still running, the caller's own included.
+pub fn live_tunnel_count(device_id: &str) -> usize {
+    let Ok(entries) = fs::read_dir(sessions_dir()) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| fs::read_to_string(entry.path()).ok())
+        .filter_map(|raw| serde_json::from_str::<SessionLease>(&raw).ok())
+        .filter(|l| l.tunnel && l.device_id == device_id && pid_looks_like_rawtty_session(l.pid))
+        .count()
 }
 
 pub fn terminate_device_sessions(device_id: &str) -> usize {

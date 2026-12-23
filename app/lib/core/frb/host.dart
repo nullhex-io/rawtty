@@ -15,6 +15,8 @@ class HostEvent {
   /// - "state_sync" (`core_id`, `core_name`, `terminals`, `spaces`)
   /// - "attach_ready" (`terminal_address`, `attach_gen`)
   /// - "terminal_snapshot" (`terminal_address`, `attach_gen`, `snapshot`)
+  /// - "clipboard" (`terminal_address`, `attach_gen`, `detail`: the text a program copied,
+  ///   or none when it was too large to take)
   /// - "terminal_ended" (`terminal_address`, `attach_gen`, `exit_code`, `detail`)
   /// - "activity" (`terminal_address`, `state`, `detail`, `turn`)
   /// - "error" (`detail`)
@@ -82,6 +84,30 @@ class HostEvent {
           snapshot == other.snapshot &&
           exitCode == other.exitCode &&
           turn == other.turn;
+}
+
+/// A file read from the host.
+class HostFile {
+  /// The absolute path with every symbolic link followed.
+  final String path;
+  final Uint8List data;
+
+  /// The line number, if one was taken off the end of the path that was asked for.
+  final int? line;
+
+  const HostFile({required this.path, required this.data, this.line});
+
+  @override
+  int get hashCode => path.hashCode ^ data.hashCode ^ line.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostFile &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          data == other.data &&
+          line == other.line;
 }
 
 /// The uncommitted work in a session's folder, as git on the host reports it.
