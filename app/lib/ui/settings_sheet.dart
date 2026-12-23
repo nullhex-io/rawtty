@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../storage/app_state_store.dart';
 import '../theme/rawtty_theme.dart';
 import 'duo_rail.dart';
+import 'keybar_editor.dart';
 import 'layout_traits.dart';
 
 /// Full-featured Appearance & Terminal Settings screen with live preview:
@@ -602,13 +603,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 Divider(height: 18, color: theme.borderColor),
                                 _SwitchRow(
                                   title: 'Bottom Terminal Keybar',
-                                  subtitle: 'Esc, Tab, Ctrl, arrows, Paste, Img strip',
+                                  subtitle: 'Esc, Tab, Ctrl, arrows, Paste and other keys',
                                   value: prefs.showKeybar,
                                   theme: theme,
                                   onChanged: (v) => widget.store.updatePrefs(
                                     (p) => p.copyWith(showKeybar: v),
                                   ),
                                 ),
+                                if (prefs.showKeybar)
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: _ChoicePill(
+                                      label: 'Choose keys',
+                                      selected: false,
+                                      theme: theme,
+                                      onTap: () => Navigator.of(context).push(
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              KeybarEditorScreen(store: widget.store),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 Divider(height: 12, color: theme.borderColor),
                                 _SwitchRow(
                                   title: 'iPhone Duo Quick Rail',

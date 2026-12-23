@@ -16,6 +16,7 @@ import '../terminal/terminal_canvas.dart';
 import '../theme/rawtty_theme.dart';
 import 'chat_view.dart';
 import 'file_viewer.dart';
+import 'keybar_keys.dart';
 import 'message_composer.dart';
 import 'open_link.dart';
 
@@ -71,7 +72,7 @@ class SessionPane extends StatefulWidget {
 class _SessionPaneState extends State<SessionPane> {
   final FocusNode _focusNode = FocusNode();
   late final TerminalInputAdapter _input;
-  bool _pickingImage = false;
+  bool _picking = false;
   bool _showNavOverlay = false;
   final OverlayPortalController _sideKeysPortal = OverlayPortalController();
   double _navRight = 10.0;
@@ -255,7 +256,7 @@ class _SessionPaneState extends State<SessionPane> {
     try {
       final img = await widget.store.vault.getClipboardImage();
       if (img != null) {
-        await _uploadAndPasteImage(img);
+        await _uploadAndPaste(img);
         return;
       }
     } catch (e) {
@@ -272,25 +273,25 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
-  Future<void> _pickAndPasteImage() async {
-    if (_pickingImage || widget.controller.uploadingImage) return;
-    _pickingImage = true;
+  Future<void> _pickAndPaste(Future<NativeImagePayload?> Function() pick) async {
+    if (_picking || widget.controller.uploadingImage) return;
+    _picking = true;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      final img = await widget.store.vault.pickImage();
-      if (img == null || !mounted) return;
-      await _uploadAndPasteImage(img);
+      final file = await pick();
+      if (file == null || !mounted) return;
+      await _uploadAndPaste(file);
     } catch (e) {
       if (!mounted) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text('Image pick failed: $e')),
+        SnackBar(content: Text('Could not send it: ${attachErrorText(e)}')),
       );
     } finally {
-      _pickingImage = false;
+      _picking = false;
     }
   }
 
-  Future<void> _uploadAndPasteImage(NativeImagePayload img) async {
+  Future<void> _uploadAndPaste(NativeImagePayload img) async {
     final targetTid = widget.controller.selectedTerminalId;
     if (targetTid == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -323,14 +324,14 @@ class _SessionPaneState extends State<SessionPane> {
         messenger?.showSnackBar(
           SnackBar(
             duration: const Duration(seconds: 2),
-            content: Text('Pasted image: ${img.name}'),
+            content: Text('Uploaded: ${img.name}'),
           ),
         );
       }
     } catch (e) {
       if (!mounted) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text('Image upload failed: $e')),
+        SnackBar(content: Text('Upload failed: ${attachErrorText(e)}')),
       );
     }
   }
@@ -553,96 +554,76 @@ class _SessionPaneState extends State<SessionPane> {
     double? columnWidth,
   }) {
     return [
-      _KeyChip(
-        label: 'Esc',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: () => _sendSpecialWithHaptic(
-          TerminalSpecialKey.escape,
+      for (final key in KeybarKey.resolve(widget.store.prefs.keybarKeys))
+        _KeyChip(
+          label: switch (key.id) {
+            'img' || 'file' when ctrl.uploadingImage => '${key.label}…',
+            'kb' when _input.isAttached => 'KB▼',
+            _ => key.label,
+          },
+          icon: key.icon,
+          tooltip: key.name,
+          theme: theme,
+          columnWidth: columnWidth,
+          active: switch (key.id) {
+            'ctrl' => _input.ctrlActive,
+            'enter' => isBlocked,
+            'pad' => _showNavOverlay,
+            'msg' => _composerOpen,
+            'img' || 'file' => ctrl.uploadingImage,
+            _ => false,
+          },
+          danger: key.id == 'ctrl-c',
+          onTap: () => _onKeybarKey(key),
         ),
-      ),
-      _KeyChip(
-        label: 'Tab',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: () => _sendSpecialWithHaptic(
-          TerminalSpecialKey.tab,
-        ),
-      ),
-      _KeyChip(
-        label: 'Ctrl',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: _input.ctrlActive,
-        onTap: _input.toggleStickyCtrl,
-      ),
-      _KeyChip(
-        label: '↵',
-        tooltip: 'Enter',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: isBlocked,
-        onTap: () => _sendSpecialWithHaptic(
-          TerminalSpecialKey.enter,
-        ),
-      ),
-      _KeyChip(
-        label: '✥',
-        tooltip: 'Arrows & Enter pad',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: _showNavOverlay,
-        onTap: () => setState(
-          () => _showNavOverlay = !_showNavOverlay,
-        ),
-      ),
-      _KeyChip(
-        label: '^C',
-        theme: theme,
-        columnWidth: columnWidth,
-        danger: true,
-        onTap: () {
+    ];
+  }
+
+  void _onKeybarKey(KeybarKey key) {
+    final vault = widget.store.vault;
+    if (key.key case final special?) {
+      _sendSpecialWithHaptic(special);
+    } else if (key.bytes case final bytes?) {
+      // The keyboard buffer must not keep words that the key may have changed.
+      _input.resetInputState();
+      _input.sendRawBytes(bytes);
+    } else if (key.text case final text?) {
+      if (!key.runs) {
+        _input.sendPasteText(text);
+        return;
+      }
+      try {
+        _sendLine(text);
+      } on StateError catch (e) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } else {
+      switch (key.id) {
+        case 'ctrl':
+          _input.toggleStickyCtrl();
+        case 'pad':
+          setState(() => _showNavOverlay = !_showNavOverlay);
+        case 'ctrl-c':
           // ^C clears the agent's line, so the keyboard buffer must not keep its words.
           _input.resetInputState();
-          unawaited(ctrl.interruptActiveTerminal());
-        },
-      ),
-      _KeyChip(
-        label: 'Paste',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: _pasteFromClipboard,
-      ),
-      _KeyChip(
-        label: '',
-        icon: Icons.edit_note,
-        tooltip: 'Write a message',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: _composerOpen,
-        onTap: _toggleComposer,
-      ),
-      _KeyChip(
-        label: ctrl.uploadingImage ? 'Img…' : 'Img',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: ctrl.uploadingImage,
-        onTap: _pickAndPasteImage,
-      ),
-      _KeyChip(
-        label: _input.isAttached ? 'KB▼' : 'KB▲',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: () {
+          unawaited(widget.controller.interruptActiveTerminal());
+        case 'paste':
+          unawaited(_pasteFromClipboard());
+        case 'msg':
+          _toggleComposer();
+        case 'img':
+          unawaited(_pickAndPaste(vault.pickImage));
+        case 'file':
+          unawaited(_pickAndPaste(vault.pickFile));
+        case 'kb':
           if (_input.isAttached) {
             _input.hideKeyboard();
           } else {
             _focusNode.requestFocus();
             _input.showKeyboard();
           }
-        },
-      ),
-    ];
+      }
+    }
   }
 
   @override
@@ -1131,7 +1112,8 @@ class _SessionPaneState extends State<SessionPane> {
                                         },
                                         // With the key bar hidden a tap is the only way to
                                         // the keyboard, so it stays when no cursor shows.
-                                        tapOpensWithoutCursor: !prefs.showKeybar,
+                                        tapOpensWithoutCursor: !prefs.showKeybar ||
+                                            !(prefs.keybarKeys?.contains('kb') ?? true),
                                       ),
                                     ),
                                     if (ctrl.watching)

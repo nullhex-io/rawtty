@@ -141,6 +141,7 @@ class AppPreferences {
     this.customBackgroundFile,
     this.cursorStyle = 'auto',
     this.showKeybar = true,
+    this.keybarKeys,
     this.showDuoRail = true,
     this.hapticsEnabled = true,
     this.keepScreenOn = false,
@@ -174,6 +175,9 @@ class AppPreferences {
   final String? customBackgroundFile;
   final String cursorStyle;
   final bool showKeybar;
+
+  /// Ids of the key bar's keys in order, or null for the default ones. See `KeybarKey`.
+  final List<String>? keybarKeys;
   final bool showDuoRail;
   final bool hapticsEnabled;
   final bool keepScreenOn;
@@ -210,6 +214,8 @@ class AppPreferences {
     bool clearCustomBackgroundFile = false,
     String? cursorStyle,
     bool? showKeybar,
+    List<String>? keybarKeys,
+    bool clearKeybarKeys = false,
     bool? showDuoRail,
     bool? hapticsEnabled,
     bool? keepScreenOn,
@@ -244,6 +250,7 @@ class AppPreferences {
           : (customBackgroundFile ?? this.customBackgroundFile),
       cursorStyle: cursorStyle ?? this.cursorStyle,
       showKeybar: showKeybar ?? this.showKeybar,
+      keybarKeys: clearKeybarKeys ? null : (keybarKeys ?? this.keybarKeys),
       showDuoRail: showDuoRail ?? this.showDuoRail,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
       keepScreenOn: keepScreenOn ?? this.keepScreenOn,
@@ -282,6 +289,7 @@ class AppPreferences {
     'custom_background_file': customBackgroundFile,
     'cursor_style': cursorStyle,
     'show_keybar': showKeybar,
+    'keybar_keys': keybarKeys,
     'show_duo_rail': showDuoRail,
     'haptics_enabled': hapticsEnabled,
     'keep_screen_on': keepScreenOn,
@@ -322,6 +330,7 @@ class AppPreferences {
       'custom_background_file',
       'cursor_style',
       'show_keybar',
+      'keybar_keys',
       'show_duo_rail',
       'haptics_enabled',
       'keyboard_autocorrect',
@@ -398,6 +407,7 @@ class AppPreferences {
         'auto',
       ),
       showKeybar: (json['show_keybar'] as bool?) ?? true,
+      keybarKeys: (json['keybar_keys'] as List?)?.whereType<String>().toList(),
       showDuoRail: (json['show_duo_rail'] as bool?) ?? true,
       hapticsEnabled: (json['haptics_enabled'] as bool?) ?? true,
       keepScreenOn: (json['keep_screen_on'] as bool?) ?? false,

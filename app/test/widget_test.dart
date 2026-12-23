@@ -22,6 +22,7 @@ import 'package:rawtty/storage/native_vault.dart';
 import 'package:rawtty/terminal/terminal_canvas.dart';
 import 'package:rawtty/terminal/terminal_view_model.dart';
 import 'package:rawtty/theme/rawtty_theme.dart';
+import 'package:rawtty/ui/keybar_keys.dart';
 import 'package:rawtty/ui/chat_transcript_parser.dart';
 import 'package:rawtty/ui/chat_view.dart';
 import 'package:rawtty/ui/layout_traits.dart';
@@ -700,6 +701,20 @@ void main() {
     expect(find.text('Pair Host via QR'), findsOneWidget);
     expect(find.text('Add Host Manually (TOFU)'), findsOneWidget);
     store.dispose();
+  });
+
+  test('The chosen key bar keys are saved in order, and unknown ones are not shown', () {
+    const chosen = ['kb', 'ctrl-r', 'run:/compact', 'from-a-newer-version', 'esc'];
+    final prefs = AppPreferences.fromJson(
+      const AppPreferences(keybarKeys: chosen).toJson(),
+    );
+    expect(prefs.keybarKeys, chosen);
+    expect(
+      [for (final k in KeybarKey.resolve(prefs.keybarKeys)) k.label],
+      ['KB▲', '^R', '/compact', 'Esc'],
+    );
+    final untouched = AppPreferences.fromJson(const AppPreferences().toJson());
+    expect(KeybarKey.resolve(untouched.keybarKeys), hasLength(KeybarKey.defaults.length));
   });
 
   testWidgets('The Keep Screen On setting is saved and passed to the platform', (

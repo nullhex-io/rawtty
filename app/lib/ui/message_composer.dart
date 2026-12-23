@@ -129,7 +129,7 @@ class _MessageComposerState extends State<MessageComposer> {
       if (widget.terminalId == tid) _show(controller.draftFor(tid));
       _snack('Attached: ${file.name}', seconds: 2);
     } catch (e) {
-      if (mounted) _snack('Upload failed: ${_reason(e)}');
+      if (mounted) _snack('Upload failed: ${attachErrorText(e)}');
     }
   }
 
@@ -148,7 +148,7 @@ class _MessageComposerState extends State<MessageComposer> {
         _snack(whenNone);
       }
     } catch (e) {
-      if (mounted) _snack('Could not attach it: ${_reason(e)}');
+      if (mounted) _snack('Could not attach it: ${attachErrorText(e)}');
     } finally {
       _picking = false;
     }
@@ -199,7 +199,7 @@ class _MessageComposerState extends State<MessageComposer> {
 }
 
 /// What to show the user of an error from the platform or the upload.
-String _reason(Object e) => switch (e) {
+String attachErrorText(Object e) => switch (e) {
   PlatformException(:final message?) => message,
   StateError(:final message) => message,
   _ => '$e',
