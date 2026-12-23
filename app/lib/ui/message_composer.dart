@@ -28,7 +28,8 @@ class MessageComposer extends StatefulWidget {
   final String? terminalId;
   final FocusNode focusNode;
 
-  /// Sends the text; the field is cleared when this returns true.
+  /// Sends the text. The field is cleared when this returns true and kept when it does not, or
+  /// when it throws a [StateError], whose message is shown.
   final Future<bool> Function(String text) onSend;
 
   /// Shows a stop button in place of the send button while the field is empty.
@@ -82,9 +83,18 @@ class _MessageComposerState extends State<MessageComposer> {
     );
   }
 
+  /// Shows [text] above the field, not over its send button.
   void _snack(String text, {int seconds = 4}) {
+    final view = MediaQuery.of(context);
+    final box = context.findRenderObject()! as RenderBox;
+    final below = view.size.height - view.viewInsets.bottom - box.localToGlobal(Offset.zero).dy;
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(duration: Duration(seconds: seconds), content: Text(text)),
+      SnackBar(
+        duration: Duration(seconds: seconds),
+        behavior: SnackBarBehavior.floating,
+        margin: EdgeInsets.fromLTRB(12, 0, 12, below + 6),
+        content: Text(text),
+      ),
     );
   }
 
@@ -92,7 +102,12 @@ class _MessageComposerState extends State<MessageComposer> {
     final text = _text.text;
     final tid = widget.terminalId;
     if (tid == null || text.trim().isEmpty) return;
-    if (!await widget.onSend(text)) return;
+    try {
+      if (!await widget.onSend(text)) return;
+    } on StateError catch (e) {
+      if (mounted) _snack(e.message);
+      return;
+    }
     if (widget.controller.draftFor(tid) == text) widget.controller.setDraft(tid, '');
     if (mounted && widget.terminalId == tid && _text.text == text) _text.clear();
   }

@@ -3,6 +3,7 @@ import 'dart:ui' show DisplayFeatureType;
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 
 import '../core/rust_bridge.dart';
@@ -15,6 +16,7 @@ import '../terminal/terminal_canvas.dart';
 import '../theme/rawtty_theme.dart';
 import 'chat_view.dart';
 import 'file_viewer.dart';
+import 'message_composer.dart';
 import 'open_link.dart';
 
 /// Hoisted dual-mode active session viewport (Raw VT | Chat Activity) with:
@@ -75,6 +77,11 @@ class _SessionPaneState extends State<SessionPane> {
   double _navRight = 10.0;
   double _navBottom = 10.0;
   String? _lastInputTerminalId;
+
+  // The message field above the keys, and the height it takes from the terminal.
+  final FocusNode _composerFocus = FocusNode();
+  bool _composerOpen = false;
+  double _composerHeight = 0;
   bool _wasWatching = false;
   SessionViewMode? _lastViewMode;
 
@@ -156,6 +163,45 @@ class _SessionPaneState extends State<SessionPane> {
 
   void _foldKeyboard() {
     if (_input.isAttached) _input.hideKeyboard();
+    _composerFocus.unfocus();
+  }
+
+  void _toggleComposer() {
+    final typing = _composerFocus.hasFocus;
+    setState(() => _composerOpen = !_composerOpen);
+    if (_composerOpen) {
+      // Writing a message is typing: take over now, so the session is ready to take it.
+      widget.controller.takeOver();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _composerOpen) _composerFocus.requestFocus();
+      });
+    } else {
+      _focusNode.requestFocus();
+      if (typing) _input.showKeyboard();
+    }
+  }
+
+  static bool _isBlocked(HostTerminalInfo? term) =>
+      term != null &&
+      (term.statusState == 'blocked' ||
+          const {'permission', 'question', 'auth'}.contains(term.statusKind));
+
+  /// Pastes [text] into the terminal and presses Enter. Not while the agent waits for an
+  /// answer: the Enter would give it one, such as Approve.
+  ///
+  /// It is not sent through the host's `terminal.send`: that waits up to a minute when there is
+  /// text at the prompt already, and Chat's use of it refuses a full-screen program.
+  void _sendLine(String text) {
+    final ctrl = widget.controller;
+    if (_isBlocked(ctrl.selectedTerminal)) {
+      throw StateError('Not sent: the agent is waiting for an answer to its question.');
+    }
+    if (!ctrl.canSendInput) {
+      ctrl.takeOver();
+      throw StateError('Not sent: the session is not ready. Try again.');
+    }
+    _input.sendPasteText(text.trimRight());
+    _sendSpecialWithHaptic(TerminalSpecialKey.enter);
   }
 
   void _onControllerChanged() {
@@ -199,6 +245,7 @@ class _SessionPaneState extends State<SessionPane> {
     if (widget.controller.onHostCopy == _showHostCopy) widget.controller.onHostCopy = null;
     widget.foldKeyboard.removeListener(_foldKeyboard);
     _input.detach();
+    _composerFocus.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -567,6 +614,15 @@ class _SessionPaneState extends State<SessionPane> {
         onTap: _pasteFromClipboard,
       ),
       _KeyChip(
+        label: '',
+        icon: Icons.edit_note,
+        tooltip: 'Write a message',
+        theme: theme,
+        columnWidth: columnWidth,
+        active: _composerOpen,
+        onTap: _toggleComposer,
+      ),
+      _KeyChip(
         label: ctrl.uploadingImage ? 'Img…' : 'Img',
         theme: theme,
         columnWidth: columnWidth,
@@ -634,9 +690,7 @@ class _SessionPaneState extends State<SessionPane> {
             ? SessionClassifier.displayTitle(term)
             : ctrl.selectedTerminalId!;
         final isPinned = ctrl.isTerminalPinned(ctrl.selectedTerminalId!);
-        final isBlocked = term != null &&
-            (term.statusState == 'blocked' ||
-                const {'permission', 'question', 'auth'}.contains(term.statusKind));
+        final isBlocked = _isBlocked(term);
 
         final hasCustomBackdrop = TerminalBackdropLayer.isCustomBackdropActive(
           backdropId: prefs.backdropId,
@@ -650,6 +704,8 @@ class _SessionPaneState extends State<SessionPane> {
         final statusBarHeight = MediaQuery.viewPaddingOf(context).top;
         // The name needs a status bar to sit in; without one the header row stays.
         final headerInStrip = strip != null && statusBarHeight >= 24.0;
+        final showComposer = _composerOpen && !sessionDown;
+        if (!showComposer) _composerHeight = 0;
         final sideKeys = prefs.showKeybar && sideStrip != null && !isChat;
         // An unfolded Android phone in portrait: the name goes to the status bar and the
         // buttons to the keybar. Chat and a dead session have no keybar to use, so the row
@@ -1004,7 +1060,9 @@ class _SessionPaneState extends State<SessionPane> {
                     Focus(
                       focusNode: _focusNode,
                       autofocus: true,
-                      onKeyEvent: (_, event) => _input.handleHardwareKey(event)
+                      // Keys typed in the message field pass through here too.
+                      onKeyEvent: (_, event) =>
+                          !_composerFocus.hasFocus && _input.handleHardwareKey(event)
                           ? KeyEventResult.handled
                           : KeyEventResult.ignored,
                       child: Column(
@@ -1047,7 +1105,9 @@ class _SessionPaneState extends State<SessionPane> {
                                         // Also once taken over: this device then leaves the
                                         // size to another one that takes it back.
                                         fitWidth: ctrl.watching || prefs.watchFirst,
-                                        keyboardCover: widget.keyboardCover,
+                                        // The field below was laid out first, so its height
+                                        // is known here.
+                                        keyboardCover: widget.keyboardCover + _composerHeight,
                                         onCursorRect: _input.setCursorRect,
                                         onGridSizeChanged: (c, r) =>
                                             ctrl.updateViewportGrid(c, r),
@@ -1138,6 +1198,26 @@ class _SessionPaneState extends State<SessionPane> {
                               theme: theme,
                               haptics: prefs.hapticsEnabled,
                             ),
+                          if (showComposer)
+                            _HeightReporter(
+                              onHeight: (h) => _composerHeight = h,
+                              // The key bar below keeps clear of the home indicator.
+                              child: MediaQuery.removeViewPadding(
+                                context: context,
+                                removeBottom: prefs.showKeybar,
+                                child: MessageComposer(
+                                  store: widget.store,
+                                  controller: ctrl,
+                                  terminalId: ctrl.selectedTerminalId,
+                                  focusNode: _composerFocus,
+                                  hint: 'Message…',
+                                  onSend: (text) async {
+                                    _sendLine(text);
+                                    return true;
+                                  },
+                                ),
+                              ),
+                            ),
                           // Compact themed keybar (toggleable in Settings): a column in the unused
                           // side strip beside a camera cutout when the window has one, else 1 row here.
                           if (prefs.showKeybar && sideStrip != null)
@@ -1203,6 +1283,32 @@ class _SessionPaneState extends State<SessionPane> {
         );
       },
     );
+  }
+}
+
+/// Tells [onHeight] its child's height during layout, before a flexible sibling is laid out.
+class _HeightReporter extends SingleChildRenderObjectWidget {
+  const _HeightReporter({required this.onHeight, required super.child});
+
+  final ValueSetter<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHeightReporter(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeightReporter renderObject) =>
+      renderObject.onHeight = onHeight;
+}
+
+class _RenderHeightReporter extends RenderProxyBox {
+  _RenderHeightReporter(this.onHeight);
+
+  ValueSetter<double> onHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    onHeight(size.height);
   }
 }
 

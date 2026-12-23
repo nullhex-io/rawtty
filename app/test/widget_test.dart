@@ -2542,6 +2542,83 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets(
+    'The Raw VT message field sends nothing to a session that waits for an answer',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('rawtty_nav_test_');
+      addTearDown(() {
+        deleteTemp(tmp);
+      });
+      final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+      const host = SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'matt',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      );
+      await tester.runAsync(() async {
+        await store.load();
+        await store.upsertHost(host, sshPrivateKeyPem: 'TEST-PEM');
+      });
+
+      final router = DeepLinkRouter();
+      final push = PushService(deepLinkRouter: router);
+      final controller = HostController(store: store, pushService: push);
+      final sent = <int>[];
+      controller.sendRawBytesOverride = sent.addAll;
+      void seed(String state, String? kind) => controller.debugSeedSession(
+            connectionState: 'connected',
+            activeHost: host,
+            selectedTerminalId: 't1',
+            terminals: [
+              _term(
+                address: 't1',
+                name: 'claude',
+                reported: true,
+                statusState: state,
+                statusKind: kind,
+              ),
+            ],
+          );
+      seed('blocked', 'permission');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RawttyShell(
+            store: store,
+            controller: controller,
+            pushService: push,
+            deepLinkRouter: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Write a message'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'carry on');
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.arrow_upward));
+      await tester.pumpAndSettle();
+      expect(sent, isEmpty);
+      expect(find.text('carry on'), findsOneWidget);
+
+      seed('idle', null);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.arrow_upward));
+      await tester.pumpAndSettle();
+      expect(utf8.decode(sent), 'carry on\r');
+      expect(find.text('carry on'), findsNothing);
+
+      controller.dispose();
+      push.dispose();
+      router.dispose();
+      store.dispose();
+    },
+  );
+
   test(
     'LiveActivitySummary prioritizes blocked > working > unread > pinned, caps chip <= 7 chars, and deactivates when idle or disabled',
     () {
