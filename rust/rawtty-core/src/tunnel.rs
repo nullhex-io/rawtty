@@ -23,8 +23,9 @@ const MAX_BEFORE_MARKER: usize = 64 * 1024;
 const MAX_STDERR: usize = 8 * 1024;
 /// The gate tries two addresses for up to 3 seconds each.
 const MARKER_TIMEOUT: Duration = Duration::from_secs(10);
-/// The gate refuses a ninth, and sshd allows ten sessions on one connection by default.
-const MAX_CONNECTIONS: usize = 8;
+/// The gate refuses a ninth. The margin is for tunnels that are still ending there, and for ones
+/// left from a lost connection, which sshd can take hours to notice.
+const MAX_CONNECTIONS: usize = 6;
 
 /// The one open tunnel. Its task owns the listeners, the sockets and the SSH connection, so
 /// aborting it closes them all.
