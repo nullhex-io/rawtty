@@ -1696,6 +1696,121 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  testWidgets('Opening the keyboard does not resize the session and keeps the cursor in view', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_kb_size_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() async {
+      await store.load();
+      await store.upsertHost(
+        const SavedHost(
+          id: 'h1',
+          name: 'dex',
+          routes: ['192.0.2.10:22'],
+          username: 'matt',
+          hostKeyPins: ['SHA256:abc'],
+          remoteCommand: 'herdr-core connect',
+          sshKeyRef: 'k1',
+        ),
+        sshPrivateKeyPem: 'TEST-PEM',
+      );
+    });
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = _SizeLogController(store: store, pushService: push);
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: store.hosts.first,
+      selectedTerminalId: 't1',
+      terminals: [_term(address: 't1', name: 'agent-1', reported: true, statusState: 'idle')],
+    );
+
+    Future<void> pump(double keyboard) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(800, 600),
+              viewPadding: const EdgeInsets.only(top: 40, bottom: 34),
+              viewInsets: EdgeInsets.only(bottom: keyboard),
+            ),
+            child: RawttyShell(
+              store: store,
+              controller: controller,
+              pushService: push,
+              deepLinkRouter: router,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final keybar in [true, false]) {
+      store.updatePrefs((p) => p.copyWith(viewMode: SessionViewMode.vt, showKeybar: keybar));
+      await pump(0);
+      expect(controller.sizes, hasLength(1));
+      // Partly open as well: the size must hold through the keyboard's animation.
+      for (final keyboard in [20.0, 120.0, 300.0, 0.0]) {
+        await pump(keyboard);
+      }
+      expect(controller.sizes, hasLength(1));
+      controller.sizes.clear();
+    }
+
+    // An editor with its cursor on row 3 and text down to row 39, 12 rows visible.
+    final vm = TerminalViewModel()
+      ..applySnapshot(
+        TerminalSnapshot(
+          cols: 60,
+          rows: 40,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 3, visible: true, style: 1),
+          dirtyRows: [
+            for (var r = 0; r < 40; r++)
+              DirtyRow(
+                y: r,
+                runs: [
+                  TerminalRun(
+                    startCol: 0,
+                    colSpan: 7,
+                    text: 'line $r',
+                    fgArgb: 0xFFE6EAF0,
+                    bgArgb: 0xFF0C0E12,
+                    flags: 0,
+                    isWide: false,
+                  ),
+                ],
+              ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: true,
+          bracketedPaste: false,
+          appCursorKeys: false,
+        ),
+      );
+    expect(
+      TerminalPainter.computeVisibleRowOffset(
+        viewModel: vm,
+        cellHeight: 16,
+        viewportHeight: 192,
+        anchorBottomOnOverflow: true,
+      ),
+      3,
+    );
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets('Opening the session list or picking a session closes the keyboard', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_tabs_kb_');
     addTearDown(() {
@@ -5552,4 +5667,11 @@ Future<void> _pumpScrollCanvas(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+class _SizeLogController extends HostController {
+  _SizeLogController({required super.store, required super.pushService});
+  final List<(int, int)> sizes = [];
+  @override
+  void updateViewportGrid(int cols, int rows) => sizes.add((cols, rows));
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -270,6 +271,13 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                 _openManualHost(widget.controller.activeHost),
             onOpenSettings: _openSettings,
             foldKeyboard: _foldKeyboard,
+            // The key bar keeps clear of the home indicator only while the keyboard is closed,
+            // so that gap is not part of what the keyboard takes from the terminal.
+            keyboardCover: math.max(
+              0,
+              traits.viewInsets.bottom -
+                  (widget.store.prefs.showKeybar ? traits.viewPadding.bottom : 0),
+            ),
           ),
         );
 

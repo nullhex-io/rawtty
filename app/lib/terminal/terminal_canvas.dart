@@ -565,7 +565,10 @@ class TerminalPainter extends CustomPainter {
       }
     }
     if (anchorRow < visibleRows) return 0;
-    return (anchorRow - visibleRows + 1).clamp(0, rowCount - visibleRows);
+    final offset = (anchorRow - visibleRows + 1).clamp(0, rowCount - visibleRows);
+    // Where the user types stays on screen, even with rows below it (an editor, a menu).
+    final cursor = viewModel.cursor;
+    return cursor.visible && cursor.y < offset ? cursor.y : offset;
   }
 
   @override
@@ -785,7 +788,12 @@ class TerminalCanvasWidget extends StatefulWidget {
     this.hapticsEnabled = true,
     this.sessionKey,
     this.fitWidth = false,
+    this.keyboardCover = 0,
   });
+
+  /// How much taller this view is with the keyboard closed. The size asked of the host is that
+  /// of the closed-keyboard view, so opening the keyboard never resizes a shared session.
+  final double keyboardCover;
 
   /// Shrinks the cells until a grid wider than this view fits its width, as far as the
   /// smallest cell allows. For a terminal watched at another device's size.
@@ -1074,7 +1082,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
         final cols = (constraints.maxWidth / ownMetrics.cellWidth)
             .floor()
             .clamp(20, 400);
-        final rows = (constraints.maxHeight / ownMetrics.cellHeight)
+        final rows = ((constraints.maxHeight + widget.keyboardCover) / ownMetrics.cellHeight)
             .floor()
             .clamp(4, 200);
         var metrics = ownMetrics;
@@ -1091,7 +1099,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
             fontFamily: ownMetrics.fontFamily,
           );
         }
-        // The grid has more rows than fit while the keyboard opens, and for as long as another
+        // The grid has more rows than fit while the keyboard is open, and for as long as another
         // device owns the terminal's size: show the bottom rows then.
         const anchorBottom = true;
 

@@ -32,6 +32,7 @@ class SessionPane extends StatefulWidget {
     required this.onOpenRepairHost,
     required this.onOpenSettings,
     required this.foldKeyboard,
+    this.keyboardCover = 0,
   });
 
   final AppStateStore store;
@@ -53,6 +54,9 @@ class SessionPane extends StatefulWidget {
 
   /// Notifies when the Raw VT keyboard should close (Settings or the session list is opening).
   final Listenable foldKeyboard;
+
+  /// [TerminalCanvasWidget.keyboardCover].
+  final double keyboardCover;
 
   @override
   State<SessionPane> createState() => _SessionPaneState();
@@ -951,6 +955,7 @@ class _SessionPaneState extends State<SessionPane> {
                                         // Also once taken over: this device then leaves the
                                         // size to another one that takes it back.
                                         fitWidth: ctrl.watching || prefs.watchFirst,
+                                        keyboardCover: widget.keyboardCover,
                                         onCursorRect: _input.setCursorRect,
                                         onGridSizeChanged: (c, r) =>
                                             ctrl.updateViewportGrid(c, r),
