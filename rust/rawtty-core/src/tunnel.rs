@@ -197,6 +197,7 @@ async fn open_channel(
 async fn wait_for_marker(channel: &mut Channel<Msg>, port: u16) -> Result<Vec<u8>, String> {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
+    let mut exit_status = None;
     while let Some(msg) = channel.wait().await {
         match msg {
             ChannelMsg::Data { data } => {
@@ -212,14 +213,15 @@ async fn wait_for_marker(channel: &mut Channel<Msg>, port: u16) -> Result<Vec<u8
                 let room = MAX_STDERR.saturating_sub(stderr.len());
                 stderr.extend_from_slice(&data[..data.len().min(room)]);
             }
+            ChannelMsg::ExitStatus { exit_status: code } => exit_status = Some(code),
             ChannelMsg::Close => break,
             _ => {}
         }
     }
-    Err(explain_refusal(port, &String::from_utf8_lossy(&stderr)))
+    Err(explain_refusal(port, &String::from_utf8_lossy(&stderr), exit_status))
 }
 
-fn explain_refusal(port: u16, stderr: &str) -> String {
+fn explain_refusal(port: u16, stderr: &str, exit_status: Option<u32>) -> String {
     if stderr.contains("nothing is listening on the port") {
         format!("Nothing is listening on port {port} on the host.")
     } else if stderr.contains("command rejected by allowlist") {
@@ -228,6 +230,10 @@ fn explain_refusal(port: u16, stderr: &str) -> String {
         "This device was revoked on the host. Pair it again.".into()
     } else if stderr.contains("too many open tunnels") {
         "This device has too many page connections open on the host. Try again later.".into()
+    } else if exit_status == Some(127) {
+        // The host was paired, but its key has since been replaced by one added by hand. That
+        // one runs the command in a shell, which does not know it.
+        "Pages open only on a host that was paired with `rawtty pair`.".into()
     } else {
         let detail = stderr.lines().last().unwrap_or("no reason given");
         format!("The host did not open the page: {detail}")

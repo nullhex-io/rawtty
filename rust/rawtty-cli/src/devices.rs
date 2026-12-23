@@ -306,8 +306,8 @@ fn pid_looks_like_rawtty_session(pid: i32) -> bool {
     {
         let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         let len = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-        let s = String::from_utf8_lossy(&path[..len.max(0) as usize]);
-        if s.contains("rawtty-gate") || s.contains("herdr-core") {
+        let path = String::from_utf8_lossy(&path[..len.max(0) as usize]);
+        if path.ends_with("/rawtty-gate") || path.ends_with("/herdr-core") {
             return true;
         }
     }
