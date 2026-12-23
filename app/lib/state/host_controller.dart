@@ -1504,6 +1504,10 @@ class HostController extends ChangeNotifier {
   Future<void> openHostPage(Uri page, {required VoidCallback onReady}) async {
     final host = _activeHost;
     if (host == null || _hostPageState != _HostPageState.none) return;
+    if (host.deviceId.isEmpty) {
+      // A key added by hand may run the tunnel command in a shell instead of the gate.
+      throw 'Pages open only on a host that was paired with `rawtty pair`.';
+    }
     _hostPageState = _HostPageState.opening;
     try {
       final privPem = await store.loadHostPrivateKey(host);

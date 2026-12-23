@@ -300,8 +300,17 @@ fn pid_looks_like_rawtty_session(pid: i32) -> bool {
     if pid <= 1 {
         return false;
     }
-    // On Linux, verify /proc/<pid>/exe or /proc/<pid>/cmdline matches rawtty-gate or herdr-core
-    // so a stale lease whose PID was recycled never signals an unrelated process.
+    // Verify the program behind the PID is rawtty-gate or herdr-core, so a stale lease whose PID
+    // was recycled never signals an unrelated process. macOS has no /proc.
+    #[cfg(target_os = "macos")]
+    {
+        let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+        let len = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+        let s = String::from_utf8_lossy(&path[..len.max(0) as usize]);
+        if s.contains("rawtty-gate") || s.contains("herdr-core") {
+            return true;
+        }
+    }
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     if !proc_dir.exists() {
         return false;

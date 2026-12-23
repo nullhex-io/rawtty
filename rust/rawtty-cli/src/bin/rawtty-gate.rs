@@ -36,8 +36,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -189,34 +187,27 @@ fn run_tunnel(device_id: &str, port: u16) -> ExitCode {
 fn relay_tunnel(mut server: TcpStream, lease: LeaseGuard) -> io::Result<()> {
     let _ = server.set_nodelay(true);
     let mut to_server = server.try_clone()?;
-    // Plain files rather than `io::stdout()`, which holds bytes back until a line ends. Dropping
-    // `output` closes the descriptor, which is how the SSH side learns the server is done.
+    // Plain files rather than `io::stdout()`, which holds bytes back until a line ends.
     let mut input = unsafe { fs::File::from_raw_fd(libc::STDIN_FILENO) };
     let mut output = unsafe { fs::File::from_raw_fd(libc::STDOUT_FILENO) };
     output.write_all(TUNNEL_MARKER)?;
 
-    let output_done = Arc::new(AtomicBool::new(false));
-    {
-        let output_done = Arc::clone(&output_done);
-        let lease_path = lease.0.clone();
-        thread::spawn(move || {
-            wait_until_reader_is_gone(libc::STDOUT_FILENO);
-            // Without this, a silent server would keep the process alive after the phone left.
-            if !output_done.load(Ordering::SeqCst) {
-                let _ = fs::remove_file(lease_path);
-                std::process::exit(0);
-            }
-        });
-    }
-    let upload = thread::spawn(move || {
+    let lease_path = lease.0.clone();
+    thread::spawn(move || {
+        wait_until_reader_is_gone(libc::STDOUT_FILENO);
+        // Without this, a silent server would keep the process alive after the phone left.
+        let _ = fs::remove_file(lease_path);
+        std::process::exit(0);
+    });
+    thread::spawn(move || {
         relay_bytes(&mut input, &mut to_server);
         let _ = to_server.shutdown(Shutdown::Write);
     });
 
+    // The server closing ends the process, also while the phone could still send: only then does
+    // sshd tell the phone. Dev servers close idle connections after seconds, and a browser that
+    // is not told sends its next request into the dead one.
     relay_bytes(&mut server, &mut output);
-    output_done.store(true, Ordering::SeqCst);
-    drop(output);
-    let _ = upload.join();
     Ok(())
 }
 

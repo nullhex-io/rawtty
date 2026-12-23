@@ -43,6 +43,16 @@ fn revoke_ends_a_live_tunnel_and_refuses_the_next_one() {
     connection.write_all(b"hi").unwrap();
     output.read_exact(&mut [0u8; 2]).unwrap();
 
+    // The server closing one must reach the phone while the phone's side is still open (hangs
+    // here if it does not).
+    let mut closed = start_tunnel(&home, port);
+    let (closing, _) = server.accept().unwrap();
+    drop(closing);
+    let mut rest = String::new();
+    closed.stdout.take().unwrap().read_to_string(&mut rest).unwrap();
+    assert_eq!(rest, "rawtty-tunnel-open\n");
+    assert!(closed.wait().unwrap().success());
+
     let revoked = Command::new(env!("CARGO_BIN_EXE_rawtty"))
         .args(["revoke", "dev1"])
         .env("HOME", &home)
