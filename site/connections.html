@@ -90,7 +90,7 @@
               </tr>
               <tr>
                 <td>The push relay</td>
-                <td>Only when you press the button for it in the push debug drawer, with an address and token you typed in.</td>
+                <td>Only when you press the button for it in the push debug drawer, with an address and token you typed in or built into the app.</td>
                 <td>The push token, the platform and the device ID.</td>
                 <td><a href="https://github.com/nullhex-io/rawtty/blob/main/app/lib/push/push_service.dart">push_service.dart</a></td>
               </tr>
@@ -140,8 +140,8 @@
               </tr>
               <tr>
                 <td>Anthropic, Google and OpenAI</td>
-                <td>When quota figures are collected with <code>rawtty usage</code> or from the app.</td>
-                <td>rawtty runs the <code>claude</code>, <code>agy</code> and <code>codex</code> tools you have installed and asks for their usage. Those tools contact their own services with your sign-in. A script you configured for this runs too.</td>
+                <td>Every 5 minutes while <code>rawtty-notify</code> runs, and when quota figures are collected with <code>rawtty usage</code> or from the app.</td>
+                <td>rawtty runs the <code>claude</code>, <code>agy</code> and <code>codex</code> tools you have installed and asks for their usage. Those tools contact their own services with your sign-in. A usage script runs too if you configured one, or if there is one at the default path in the code and <code>claude</code> gives no figure.</td>
                 <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-cli/src/usage.rs">usage.rs</a></td>
               </tr>
             </tbody>
@@ -170,7 +170,7 @@
               <tr>
                 <td>Google OAuth and Firebase Cloud Messaging</td>
                 <td>For each push to an Android phone.</td>
-                <td>The push token, the encrypted alert and the session ID.</td>
+                <td>To Cloud Messaging: the push token, the encrypted alert and the session ID. To OAuth: only the relay's own signed sign-in.</td>
                 <td><a href="https://github.com/nullhex-io/rawtty/blob/main/relay-spike/src/index.mjs">index.mjs</a></td>
               </tr>
             </tbody>

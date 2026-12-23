@@ -1032,7 +1032,7 @@ pub(crate) fn sanitize_put_filename(raw: &str) -> String {
         .collect();
     let trimmed = cleaned.trim_start_matches('.').trim_matches(['_', '-']);
     if trimmed.is_empty() {
-        return "paste.png".to_string();
+        return "file".to_string();
     }
     // Only the extension is left of a name without one ASCII letter: do not make it hidden.
     let named = format!("file{trimmed}");

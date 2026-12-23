@@ -171,8 +171,6 @@ class _SessionPaneState extends State<SessionPane> {
     final typing = _composerFocus.hasFocus;
     setState(() => _composerOpen = !_composerOpen);
     if (_composerOpen) {
-      // Writing a message is typing: take over now, so the session is ready to take it.
-      widget.controller.takeOver();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _composerOpen) _composerFocus.requestFocus();
       });
@@ -685,7 +683,12 @@ class _SessionPaneState extends State<SessionPane> {
         final statusBarHeight = MediaQuery.viewPaddingOf(context).top;
         // The name needs a status bar to sit in; without one the header row stays.
         final headerInStrip = strip != null && statusBarHeight >= 24.0;
-        final showComposer = _composerOpen && !sessionDown;
+        final keybarKeys = KeybarKey.resolve(prefs.keybarKeys);
+        // Its key is the only way to close the field.
+        final showComposer = _composerOpen &&
+            !sessionDown &&
+            prefs.showKeybar &&
+            keybarKeys.any((k) => k.id == 'msg');
         if (!showComposer) _composerHeight = 0;
         final sideKeys = prefs.showKeybar && sideStrip != null && !isChat;
         // An unfolded Android phone in portrait: the name goes to the status bar and the
@@ -1186,7 +1189,7 @@ class _SessionPaneState extends State<SessionPane> {
                               // The key bar below keeps clear of the home indicator.
                               child: MediaQuery.removeViewPadding(
                                 context: context,
-                                removeBottom: prefs.showKeybar,
+                                removeBottom: true,
                                 child: MessageComposer(
                                   store: widget.store,
                                   controller: ctrl,
