@@ -55,6 +55,19 @@ class MainActivity : FlutterActivity() {
         var isAppForeground: Boolean = false
             private set
 
+        fun openInBrowser(context: Context, uri: Uri): Boolean {
+            val scheme = uri.scheme?.lowercase()
+            if ((scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) return false
+            return try {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun onFcmTokenUpdated(token: String) {
             latestFcmToken = token
             mainHandler.post {
@@ -336,18 +349,15 @@ class MainActivity : FlutterActivity() {
                 }
                 "openExternalUrl" -> {
                     val raw = call.argument<String>("url")?.trim().orEmpty()
-                    val uri = try { Uri.parse(raw) } catch (_: Exception) { null }
-                    val scheme = uri?.scheme?.lowercase()
-                    if (uri == null || (scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) {
-                        result.success(false)
-                        return@setMethodCallHandler
-                    }
-                    try {
-                        val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(intent)
+                    result.success(openInBrowser(this, Uri.parse(raw)))
+                }
+                "openHostPage" -> {
+                    if (isAppForeground) {
+                        HostPageActivity.open(this, call.argument<String>("url").orEmpty()) {
+                            result.success(it)
+                        }
+                    } else {
                         result.success(true)
-                    } catch (_: Exception) {
-                        result.success(false)
                     }
                 }
                 "shareFile" -> {

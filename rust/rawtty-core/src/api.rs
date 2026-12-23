@@ -6,6 +6,7 @@ use crate::session::{self, RemoteTerminalInfo, TerminalEvent};
 use crate::ssh::{
     self, GeneratedSshKeypair, HostConfig, ProbedRouteKey,
 };
+use crate::tunnel;
 use crate::vt;
 use std::time::Duration;
 
@@ -234,6 +235,17 @@ pub fn update_push_over_ssh(config: HostConfig, update_json: String) -> Result<S
             Duration::from_secs(15),
         ))
         .map_err(|e| e.to_string())
+}
+
+/// Serves `port` of the host's loopback on the same port of this phone's, until
+/// `close_host_tunnel` or the loss of the SSH connection. Replaces an open tunnel.
+pub fn open_host_tunnel(config: HostConfig, port: u16) -> Result<(), String> {
+    tunnel::open_host_tunnel(config, port)
+}
+
+/// Also ends an `open_host_tunnel` that is still waiting; that call then returns an error.
+pub fn close_host_tunnel() {
+    tunnel::close_host_tunnel()
 }
 
 // =============================================================================

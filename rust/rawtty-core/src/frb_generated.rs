@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 735430584;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -592908442;
 
 // Section: executor
 
@@ -86,6 +86,40 @@ fn wire__crate__api__attach_host_terminal_impl(
                         api_resumed,
                         api_observe,
                     )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__close_host_tunnel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "close_host_tunnel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::close_host_tunnel();
+                    })?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -1018,6 +1052,40 @@ fn wire__crate__api__list_remote_terminals_impl(
             move |context| {
                 transform_result_sse::<_, String>((move || {
                     let output_ok = crate::api::list_remote_terminals(api_config)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__open_host_tunnel_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "open_host_tunnel",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_config = <crate::ssh::HostConfig>::sse_decode(&mut deserializer);
+            let api_port = <u16>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, String>((move || {
+                    let output_ok = crate::api::open_host_tunnel(api_config, api_port)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2091,41 +2159,43 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__attach_host_terminal_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__compute_pairing_sas_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__connect_host_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__connect_terminal_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__detach_host_terminal_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__disconnect_host_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__disconnect_terminal_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__enroll_via_qr_ssh_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__generate_ssh_keypair_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__host_create_terminal_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__host_get_usage_impl(port, ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__host_git_changes_impl(port, ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__host_interrupt_terminal_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__host_kill_terminal_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__host_list_templates_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__host_mark_seen_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__host_put_file_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__host_read_file_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__host_read_terminal_text_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__host_scroll_history_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__host_scroll_terminal_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__host_selection_text_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__host_send_input_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__host_send_prompt_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__host_send_resize_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__list_remote_terminals_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__ping_host_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__probe_ssh_host_keys_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__reconnect_host_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__reconnect_terminal_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__scroll_terminal_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__send_input_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__send_interrupt_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__send_resize_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__update_push_over_ssh_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__vt_smoke_check_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__close_host_tunnel_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__compute_pairing_sas_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__connect_host_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__connect_terminal_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__detach_host_terminal_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__disconnect_host_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__disconnect_terminal_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__enroll_via_qr_ssh_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__generate_ssh_keypair_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__host_create_terminal_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__host_get_usage_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__host_git_changes_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__host_interrupt_terminal_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__host_kill_terminal_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__host_list_templates_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__host_mark_seen_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__host_put_file_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__host_read_file_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__host_read_terminal_text_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__host_scroll_history_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__host_scroll_terminal_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__host_selection_text_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__host_send_input_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__host_send_prompt_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__host_send_resize_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__list_remote_terminals_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__open_host_tunnel_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__ping_host_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__probe_ssh_host_keys_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__reconnect_host_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__reconnect_terminal_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__scroll_terminal_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__send_input_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__send_interrupt_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__send_resize_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__update_push_over_ssh_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__vt_smoke_check_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

@@ -11,6 +11,9 @@ import '../terminal/terminal_view_model.dart';
 
 enum PromptDeliveryState { sending, waitingForDraft, delivered, unknown, failed }
 
+/// Where a page from the host is, from the tap to its closing.
+enum _HostPageState { none, opening, cancelled, shown }
+
 class ActivityEntry {
   const ActivityEntry({
     required this.id,
@@ -785,6 +788,13 @@ class HostController extends ChangeNotifier {
 
   /// [hidden] is false while the app has only lost focus and is still on screen.
   void onAppLifecycleChanged({required bool foreground, bool hidden = false}) {
+    if (_hostPageState == _HostPageState.shown) {
+      // On Android the page is an activity of its own, so Flutter reports `paused` behind it
+      // although the app was not left. The page itself reports when the app is.
+      foreground = false;
+      hidden = false;
+    }
+    if (hidden) cancelHostPageOpening();
     _isForeground = foreground;
     final wasHidden = _hidden;
     _hidden = hidden;
@@ -1484,6 +1494,59 @@ class HostController extends ChangeNotifier {
       }
     } catch (_) {}
     return false;
+  }
+
+  _HostPageState _hostPageState = _HostPageState.none;
+
+  /// Shows [page], served on the active host's loopback, and completes when it has closed. The
+  /// tunnel to it exists only in between. Throws a message for the user if it cannot open.
+  /// [onReady] runs just before the page covers the app.
+  Future<void> openHostPage(Uri page, {required VoidCallback onReady}) async {
+    final host = _activeHost;
+    if (host == null || _hostPageState != _HostPageState.none) return;
+    _hostPageState = _HostPageState.opening;
+    try {
+      final privPem = await store.loadHostPrivateKey(host);
+      if (privPem == null || privPem.isEmpty) {
+        throw 'SSH key unavailable in secure vault. Re-pair this host.';
+      }
+      if (_hostPageState == _HostPageState.cancelled) return;
+      await RawttyBridge.openHostTunnel(
+        config: HostConfig(
+          routes: host.routes,
+          username: host.username,
+          privateKeyPem: privPem,
+          passphrase: null,
+          expectedHostKeySha256: host.hostKeyPins.join(','),
+          remoteCommand: '',
+        ),
+        port: page.port,
+      );
+      if (_hostPageState == _HostPageState.cancelled) return;
+      _hostPageState = _HostPageState.shown;
+      onAppLifecycleChanged(foreground: false);
+      onReady();
+      // The tunnel always listens on 127.0.0.1, but not on every phone on ::1.
+      final address = page.host == '::1' ? page.replace(host: '127.0.0.1') : page;
+      var leftApp = false;
+      try {
+        leftApp = await store.vault.openHostPage('$address');
+      } finally {
+        _hostPageState = _HostPageState.none;
+        onAppLifecycleChanged(foreground: !leftApp, hidden: leftApp);
+      }
+    } catch (_) {
+      if (_hostPageState != _HostPageState.cancelled) rethrow;
+    } finally {
+      await RawttyBridge.closeHostTunnel().catchError((_) {});
+      _hostPageState = _HostPageState.none;
+    }
+  }
+
+  void cancelHostPageOpening() {
+    if (_hostPageState != _HostPageState.opening) return;
+    _hostPageState = _HostPageState.cancelled;
+    unawaited(RawttyBridge.closeHostTunnel().catchError((_) {}));
   }
 
   void _onHostEvent(HostEvent ev) {

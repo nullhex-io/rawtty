@@ -25,6 +25,7 @@ import 'package:rawtty/theme/rawtty_theme.dart';
 import 'package:rawtty/ui/chat_transcript_parser.dart';
 import 'package:rawtty/ui/chat_view.dart';
 import 'package:rawtty/ui/layout_traits.dart';
+import 'package:rawtty/ui/open_link.dart';
 import 'package:rawtty/ui/session_sidebar.dart';
 import 'package:rawtty/ui/rawtty_shell.dart';
 import 'package:rawtty/ui/settings_sheet.dart';
@@ -5875,6 +5876,36 @@ duplicate Telegram loop completely stopped.
       expect(find.text('Copy'), findsNothing);
       vm.dispose();
     });
+  });
+
+  test('Only http links to a port on the host itself open through the tunnel', () {
+    for (final url in [
+      'http://localhost:3000',
+      'http://localhost:5173/a/b?q=1#top',
+      'HTTP://LOCALHOST:3000/',
+      'http://127.0.0.1:1024/',
+      'http://[::1]:65535/',
+    ]) {
+      expect(hostPageUri(url), isNotNull, reason: url);
+    }
+    for (final url in [
+      'http://localhost.example.com:3000/',
+      'http://localhost.:3000/',
+      'http://127.0.0.1.example.com:3000/',
+      'http://127.0.0.10:3000/',
+      'http://0.0.0.0:3000/',
+      'http://user@localhost:3000/',
+      'http://localhost:3000@example.com/',
+      'http://example.com:3000/localhost:3000',
+      'http://localhost/',
+      'http://localhost:80/',
+      'http://localhost:1023/',
+      'http://localhost:65536/',
+      'https://localhost:3000/',
+      'localhost:3000',
+    ]) {
+      expect(hostPageUri(url), isNull, reason: url);
+    }
   });
 }
 

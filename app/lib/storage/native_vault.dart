@@ -28,6 +28,10 @@ abstract class NativeVault {
   Future<NativeImagePayload?> getClipboardImage();
   Future<NativeImagePayload?> pickImage();
   Future<bool> openExternalUrl(String url);
+
+  /// Shows a page from the host's tunnel inside the app, and completes when it has closed. True
+  /// if it closed itself because the app went to the background.
+  Future<bool> openHostPage(String url);
 }
 
 class MethodChannelNativeVault implements NativeVault {
@@ -175,6 +179,13 @@ class MethodChannelNativeVault implements NativeVault {
     }
   }
 
+  @override
+  Future<bool> openHostPage(String url) async =>
+      await kRawttyVaultChannel.invokeMethod<bool>('openHostPage', {
+        'url': url,
+      }) ??
+      false;
+
   static NativeImagePayload? _decodeImageMap(Map<String, dynamic>? raw) {
     if (raw == null) return null;
     final bytes = raw['bytes'];
@@ -247,4 +258,7 @@ class InMemoryNativeVault implements NativeVault {
     openedUrls.add(safe.toString());
     return true;
   }
+
+  @override
+  Future<bool> openHostPage(String url) async => false;
 }

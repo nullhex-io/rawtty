@@ -5,6 +5,7 @@ import AVFoundation
 import CryptoKit
 import Flutter
 import PhotosUI
+import SafariServices
 import Security
 import UIKit
 import UniformTypeIdentifiers
@@ -26,6 +27,7 @@ import UserNotifications
   private var pendingTerminalId: String?
   private var dartPushReady = false
   private var activePhotoPickerDelegate: RawttyPhotoPickerDelegate?
+  private var hostPage: RawttyHostPage?
 
   override func application(
     _ application: UIApplication,
@@ -209,6 +211,22 @@ import UserNotifications
           result(opened)
         }
       }
+    case "openHostPage":
+      guard UIApplication.shared.applicationState != .background else {
+        result(true)
+        return
+      }
+      guard let raw = args?["url"] as? String, let url = URL(string: raw),
+            let rootVc = topViewController() else {
+        result(FlutterError(code: "NO_UI", message: "The page could not be shown", details: nil))
+        return
+      }
+      let page = RawttyHostPage(url: url) { [weak self] leftApp in
+        self?.hostPage = nil
+        result(leftApp)
+      }
+      hostPage = page
+      rootVc.present(page.safari, animated: true)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -952,6 +970,50 @@ private final class RawttyQrScannerViewController: UIViewController, AVCaptureMe
     dismiss(animated: true) {
       self.onFinish(value, denied)
     }
+  }
+}
+
+/// Shows one page of a dev server on the host, through the tunnel on this phone's loopback. It
+/// closes itself when the app goes to the background, because the tunnel closes then.
+private final class RawttyHostPage: NSObject, SFSafariViewControllerDelegate {
+  let safari: SFSafariViewController
+  private let onClosed: (Bool) -> Void
+  private var closed = false
+
+  /// `onClosed` runs once; its value: the app went to the background.
+  init(url: URL, onClosed: @escaping (Bool) -> Void) {
+    safari = SFSafariViewController(url: url)
+    self.onClosed = onClosed
+    super.init()
+    // A `.fullScreen` page takes Flutter's view away, and Flutter then reports `paused`, the same
+    // as when the user leaves the app.
+    safari.modalPresentationStyle = .overFullScreen
+    safari.modalPresentationCapturesStatusBarAppearance = true
+    safari.delegate = self
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(appDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification,
+      object: nil
+    )
+  }
+
+  func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+    close(leftApp: false)
+  }
+
+  @objc private func appDidEnterBackground() {
+    safari.presentingViewController?.dismiss(animated: false)
+    close(leftApp: true)
+  }
+
+  private func close(leftApp: Bool) {
+    guard !closed else { return }
+    closed = true
+    if #available(iOS 16.0, *) {
+      SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil)
+    }
+    onClosed(leftApp)
   }
 }
 

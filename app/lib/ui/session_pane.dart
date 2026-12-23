@@ -13,6 +13,7 @@ import '../terminal/terminal_canvas.dart';
 import '../theme/rawtty_theme.dart';
 import 'chat_view.dart';
 import 'file_viewer.dart';
+import 'open_link.dart';
 
 /// Hoisted dual-mode active session viewport (Raw VT | Chat Activity) with:
 /// - Ultra-dense 28dp 1-line header starting flush at `y = 0` (zero wasted top chrome)
@@ -304,6 +305,8 @@ class _SessionPaneState extends State<SessionPane> {
 
   /// A link shown as a label hides where it goes: show the address and ask first.
   Future<void> _confirmOpenUrl(String url) async {
+    // Asks by itself, with the address.
+    if (hostPageUri(url) != null) return _openUrl(url);
     final theme = RawttyThemePreset.byId(widget.store.prefs.themeId);
     final ok = await showDialog<bool>(
       context: context,
@@ -329,22 +332,15 @@ class _SessionPaneState extends State<SessionPane> {
         ],
       ),
     );
-    if (ok == true && mounted) await _openExternalUrl(url);
+    if (ok == true && mounted) await _openUrl(url);
   }
 
-  Future<void> _openExternalUrl(String url) async {
-    final opened = await widget.store.vault.openExternalUrl(url);
-    if (!opened && mounted) {
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 2),
-            content: Text('Could not open link: $url'),
-          ),
-        );
-    }
-  }
+  Future<void> _openUrl(String url) => openTappedLink(
+    context,
+    store: widget.store,
+    controller: widget.controller,
+    url: url,
+  );
 
   Color _connDot(String state) {
     switch (state) {
@@ -1015,7 +1011,7 @@ class _SessionPaneState extends State<SessionPane> {
                                         onScrollHistory: ctrl.scrollHistory,
                                         onSelectionText: ctrl.selectionText,
                                         onOpenUrl: (url) =>
-                                            unawaited(_openExternalUrl(url)),
+                                            unawaited(_openUrl(url)),
                                         onOpenLabelLink: (url) =>
                                             unawaited(_confirmOpenUrl(url)),
                                         onOpenPath: (path) {

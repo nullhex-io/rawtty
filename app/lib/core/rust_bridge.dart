@@ -346,6 +346,19 @@ class RawttyBridge {
     return frb.updatePushOverSsh(config: config, updateJson: updateJson);
   }
 
+  static Future<void> openHostTunnel({
+    required HostConfig config,
+    required int port,
+  }) async {
+    await ensureInitialized();
+    return frb.openHostTunnel(config: config, port: port);
+  }
+
+  static Future<void> closeHostTunnel() async {
+    await ensureInitialized();
+    return frb.closeHostTunnel();
+  }
+
   // ===========================================================================
   // Legacy M0 Single-Session Helpers
   // ===========================================================================

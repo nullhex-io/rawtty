@@ -20,7 +20,7 @@ use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 pub const DEFAULT_HERDR_COMMAND: &str = "~/.local/bin/herdr-core connect";
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const HAPPY_EYEBALLS_STAGGER: Duration = Duration::from_millis(250);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
 const KEEPALIVE_MAX_MISSED: usize = 2;
@@ -203,8 +203,8 @@ pub struct SshExecConnection {
     pub route: String,
 }
 
-struct AuthenticatedHandle {
-    handle: Handle<RawttySshHandler>,
+pub(crate) struct AuthenticatedHandle {
+    pub(crate) handle: Handle<RawttySshHandler>,
     route: String,
 }
 
@@ -325,7 +325,7 @@ pub(crate) fn decode_host_private_key(
     decode_secret_key(trimmed, passphrase).map_err(|e| e.to_string())
 }
 
-async fn connect_raced_auth(
+pub(crate) async fn connect_raced_auth(
     config: &HostConfig,
     allow_unpinned: bool,
 ) -> Result<AuthenticatedHandle, SshConnectError> {

@@ -5,8 +5,10 @@
 //!   - 2-min bootstrap:  `command="<path>/rawtty-gate enroll <nonce>",restrict,expiry-time="..." ssh-ed25519 ... rawtty:bootstrap:<nonce>`
 //!
 //! Security invariants:
-//! - Never executes arbitrary `SSH_ORIGINAL_COMMAND` input; strictly allowlists `connect` (default)
-//!   and `update-push` for permanent devices, or `enroll <nonce>` for single-use pairing.
+//! - Never executes arbitrary `SSH_ORIGINAL_COMMAND` input; strictly allowlists `connect` (default),
+//!   `update-push` and `tunnel <port>` for permanent devices, or `enroll <nonce>` for single-use
+//!   pairing.
+//! - `tunnel` reaches only 127.0.0.1 and ::1 on this host, on ports from 1024.
 //! - Uses `device_id` baked into argv (from authorized_keys), never trusting client-supplied IDs.
 //! - Records active session PID lease under `~/.config/rawtty/sessions/` so `rawtty revoke`
 //!   immediately kills live sessions.
@@ -22,20 +24,29 @@ use auth_keys::{
     canonicalize_ed25519_pubkey, now_unix_secs, sanitize_display_name, validate_device_id,
 };
 use devices::{
-    atomic_write_0600, load_devices, load_relay_config, pairing_dir, save_devices_locked,
-    seal_push_token_host_side, write_session_lease,
+    atomic_write_0600, live_tunnel_count, load_devices, load_relay_config, pairing_dir,
+    save_devices_locked, seal_push_token_host_side, write_session_lease,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
+use std::os::fd::FromRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_STDIN_JSON_BYTES: usize = 8192;
+const MAX_TUNNELS_PER_DEVICE: usize = 8;
+const TUNNEL_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// Ends the output of shell startup files and starts the relayed bytes. The phone core has the
+/// same line in `tunnel.rs`, and matches the error lines of `run_tunnel` there too.
+const TUNNEL_MARKER: &[u8] = b"rawtty-tunnel-open\n";
 
 #[derive(Debug, Deserialize)]
 struct EnrollRequest {
@@ -113,6 +124,127 @@ fn resolve_herdr_core_bin() -> PathBuf {
     PathBuf::from("herdr-core")
 }
 
+fn is_enrolled(device_id: &str) -> bool {
+    load_devices().is_ok_and(|df| df.devices.iter().any(|d| d.device_id == device_id))
+}
+
+fn refuse_unknown_device(device_id: &str) -> ExitCode {
+    eprintln!("rawtty-gate: device '{device_id}' is revoked or unknown");
+    ExitCode::from(1)
+}
+
+fn parse_tunnel_port(command: &str) -> Option<u16> {
+    let digits = command.strip_prefix("tunnel ")?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|port| *port >= 1024)
+}
+
+struct LeaseGuard(PathBuf);
+
+impl Drop for LeaseGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Relays stdin and stdout to a server listening on this host's loopback.
+fn run_tunnel(device_id: &str, port: u16) -> ExitCode {
+    // The lease comes before the enrolment check: a revoke at the same moment either finds the
+    // lease and ends this process, or has already removed the device.
+    let lease = match write_session_lease(device_id, std::process::id() as i32, None, true) {
+        Ok(path) => LeaseGuard(path),
+        Err(e) => {
+            eprintln!("rawtty-gate: could not record the tunnel: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    if !is_enrolled(device_id) {
+        return refuse_unknown_device(device_id);
+    }
+    if live_tunnel_count(device_id) > MAX_TUNNELS_PER_DEVICE {
+        eprintln!("rawtty-gate: too many open tunnels");
+        return ExitCode::from(1);
+    }
+
+    let server = [IpAddr::V4(Ipv4Addr::LOCALHOST), IpAddr::V6(Ipv6Addr::LOCALHOST)]
+        .into_iter()
+        .find_map(|ip| {
+            TcpStream::connect_timeout(&SocketAddr::new(ip, port), TUNNEL_CONNECT_TIMEOUT).ok()
+        });
+    let Some(server) = server else {
+        eprintln!("rawtty-gate: nothing is listening on the port");
+        return ExitCode::from(1);
+    };
+    match relay_tunnel(server, lease) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("rawtty-gate: tunnel failed: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn relay_tunnel(mut server: TcpStream, lease: LeaseGuard) -> io::Result<()> {
+    let _ = server.set_nodelay(true);
+    let mut to_server = server.try_clone()?;
+    // Plain files rather than `io::stdout()`, which holds bytes back until a line ends. Dropping
+    // `output` closes the descriptor, which is how the SSH side learns the server is done.
+    let mut input = unsafe { fs::File::from_raw_fd(libc::STDIN_FILENO) };
+    let mut output = unsafe { fs::File::from_raw_fd(libc::STDOUT_FILENO) };
+    output.write_all(TUNNEL_MARKER)?;
+
+    let output_done = Arc::new(AtomicBool::new(false));
+    {
+        let output_done = Arc::clone(&output_done);
+        let lease_path = lease.0.clone();
+        thread::spawn(move || {
+            wait_until_reader_is_gone(libc::STDOUT_FILENO);
+            // Without this, a silent server would keep the process alive after the phone left.
+            if !output_done.load(Ordering::SeqCst) {
+                let _ = fs::remove_file(lease_path);
+                std::process::exit(0);
+            }
+        });
+    }
+    let upload = thread::spawn(move || {
+        relay_bytes(&mut input, &mut to_server);
+        let _ = to_server.shutdown(Shutdown::Write);
+    });
+
+    relay_bytes(&mut server, &mut output);
+    output_done.store(true, Ordering::SeqCst);
+    drop(output);
+    let _ = upload.join();
+    Ok(())
+}
+
+/// Passes bytes on as they arrive, until either side ends. Not `io::copy`: on Linux that splices
+/// a socket into a pipe, and the kernel holds a short reply back until more follows.
+fn relay_bytes(from: &mut impl Read, to: &mut impl Write) {
+    let mut buf = [0u8; 16 * 1024];
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) => return,
+            Ok(n) if to.write_all(&buf[..n]).is_ok() => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            _ => return,
+        }
+    }
+}
+
+/// Blocks until nothing reads the other end of the pipe or socket `fd` any more.
+fn wait_until_reader_is_gone(fd: i32) {
+    let mut poll = libc::pollfd { fd, events: 0, revents: 0 };
+    loop {
+        let n = unsafe { libc::poll(&mut poll, 1, -1) };
+        if n > 0 || (n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted) {
+            return;
+        }
+    }
+}
+
 fn run_device_mode(device_id: &str) -> ExitCode {
     if let Err(e) = validate_device_id(device_id) {
         eprintln!("rawtty-gate: {e}");
@@ -120,18 +252,15 @@ fn run_device_mode(device_id: &str) -> ExitCode {
     }
 
     // Always verify device is still enrolled BEFORE handling any subcommand (connect, update-push, ping).
-    match load_devices() {
-        Ok(df) if df.devices.iter().any(|d| d.device_id == device_id) => {}
-        _ => {
-            eprintln!("rawtty-gate: device '{device_id}' is revoked or unknown");
-            return ExitCode::from(1);
-        }
+    if !is_enrolled(device_id) {
+        return refuse_unknown_device(device_id);
     }
 
-    let orig = std::env::var("SSH_ORIGINAL_COMMAND")
-        .unwrap_or_default()
-        .trim()
-        .to_string();
+    let raw = std::env::var("SSH_ORIGINAL_COMMAND").unwrap_or_default();
+    if let Some(port) = parse_tunnel_port(&raw) {
+        return run_tunnel(device_id, port);
+    }
+    let orig = raw.trim();
 
     if orig == "update-push" {
         return handle_update_push(device_id);
@@ -160,7 +289,7 @@ fn run_device_mode(device_id: &str) -> ExitCode {
         }
     };
     let child_pgid = child.id() as i32;
-    let lease_path = write_session_lease(device_id, std::process::id() as i32, Some(child_pgid)).ok();
+    let lease_path = write_session_lease(device_id, std::process::id() as i32, Some(child_pgid), false).ok();
     let status = child.wait();
     if let Some(p) = lease_path {
         let _ = fs::remove_file(p);
@@ -374,6 +503,25 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("Usage: rawtty-gate --device <id> | enroll <nonce>");
             ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_tunnel_port;
+
+    #[test]
+    fn tunnel_accepts_only_a_plain_unprivileged_port() {
+        assert_eq!(parse_tunnel_port("tunnel 1024"), Some(1024));
+        assert_eq!(parse_tunnel_port("tunnel 65535"), Some(65535));
+        for refused in [
+            "tunnel", "tunnel ", "tunnel 1023", "tunnel 65536", "tunnel 03000", "tunnel +3000",
+            "tunnel -3000", "tunnel  3000", " tunnel 3000", "tunnel 3000 ", "tunnel 3000\n",
+            "tunnel\t3000", "tunnel 3000;id", "tunnel 3000 example.com", "tunnel 127.0.0.1:3000",
+            "tunnel \u{0663}000", "TUNNEL 3000",
+        ] {
+            assert_eq!(parse_tunnel_port(refused), None, "{refused:?}");
         }
     }
 }

@@ -5,6 +5,7 @@ pub mod host;
 pub mod protocol;
 pub mod session;
 pub mod ssh;
+mod tunnel;
 pub mod vt;
 mod vt_ffi;
 

@@ -14,6 +14,7 @@ import '../storage/native_vault.dart';
 import '../terminal/terminal_view_model.dart';
 import '../theme/rawtty_theme.dart';
 import 'chat_transcript_parser.dart';
+import 'open_link.dart';
 
 /// Pluggable data-source contract for Chat View (Option 3C):
 /// Combines universal `herdr-core` `terminal.read` history + live `libghostty-vt` primary screen.
@@ -503,21 +504,16 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     }
   }
 
-  Future<void> _openExternalUrl(String url) async {
+  Future<void> _openUrl(String url) async {
     if (widget.store.prefs.hapticsEnabled) {
       unawaited(HapticFeedback.selectionClick());
     }
-    final opened = await widget.store.vault.openExternalUrl(url);
-    if (!opened && mounted) {
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            duration: const Duration(seconds: 2),
-            content: Text('Could not open link: $url'),
-          ),
-        );
-    }
+    await openTappedLink(
+      context,
+      store: widget.store,
+      controller: widget.controller,
+      url: url,
+    );
   }
 
   Future<void> _onKeyboardInsertedImage(KeyboardInsertedContent content) async {
@@ -791,7 +787,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                             color: theme.terminalFg,
                                           ),
                                           onOpenUrl: (url) =>
-                                              unawaited(_openExternalUrl(url)),
+                                              unawaited(_openUrl(url)),
                                         ),
                                       ),
                                     ],
@@ -849,7 +845,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     fontFamily: fontFamily,
                                                     fontSize: bodyFontSize,
                                                     onOpenUrl: (url) => unawaited(
-                                                      _openExternalUrl(url),
+                                                      _openUrl(url),
                                                     ),
                                                   );
                                                 case ChatBlockKind.tool:
@@ -864,7 +860,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     fontFamily: fontFamily,
                                                     codeFontSize: codeFontSize - 0.5,
                                                     onOpenUrl: (url) => unawaited(
-                                                      _openExternalUrl(url),
+                                                      _openUrl(url),
                                                     ),
                                                     onToggle: () => setState(() {
                                                       if (expanded) {
@@ -883,7 +879,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     codeFontSize: codeFontSize,
                                                     hapticsEnabled: prefs.hapticsEnabled,
                                                     onOpenUrl: (url) => unawaited(
-                                                      _openExternalUrl(url),
+                                                      _openUrl(url),
                                                     ),
                                                   );
                                                 case ChatBlockKind.agent:
@@ -897,7 +893,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                         .clamp(1.2, 1.55),
                                                     hapticsEnabled: prefs.hapticsEnabled,
                                                     onOpenUrl: (url) => unawaited(
-                                                      _openExternalUrl(url),
+                                                      _openUrl(url),
                                                     ),
                                                   );
                                               }

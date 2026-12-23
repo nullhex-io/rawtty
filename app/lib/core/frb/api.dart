@@ -258,6 +258,15 @@ Future<String> updatePushOverSsh({
   updateJson: updateJson,
 );
 
+/// Serves `port` of the host's loopback on the same port of this phone's, until
+/// `close_host_tunnel` or the loss of the SSH connection. Replaces an open tunnel.
+Future<void> openHostTunnel({required HostConfig config, required int port}) =>
+    RustLib.instance.api.crateApiOpenHostTunnel(config: config, port: port);
+
+/// Also ends an `open_host_tunnel` that is still waiting; that call then returns an error.
+Future<void> closeHostTunnel() =>
+    RustLib.instance.api.crateApiCloseHostTunnel();
+
 /// Lists live terminals from `herdr-core` over direct SSH with Happy Eyeballs route racing.
 Future<List<RemoteTerminalInfo>> listRemoteTerminals({
   required HostConfig config,
