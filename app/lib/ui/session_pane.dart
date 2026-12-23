@@ -93,6 +93,39 @@ class _SessionPaneState extends State<SessionPane> {
     _syncAutocorrect();
     widget.store.addListener(_syncAutocorrect);
     widget.controller.addListener(_onControllerChanged);
+    widget.controller.onHostCopy = _showHostCopy;
+  }
+
+  void _showHostCopy(String? text, {required bool apply}) {
+    final term = widget.controller.selectedTerminal;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (term == null || messenger == null) return;
+    final name = SessionClassifier.displayTitle(term);
+    final flat = text?.trim().replaceAll(RegExp(r'\s+'), ' ') ?? '';
+    final chars = flat.characters;
+    final preview = chars.length > 40 ? '${chars.take(40)}…' : flat;
+    if (text != null && apply) unawaited(Clipboard.setData(ClipboardData(text: text)));
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: Duration(seconds: text != null && !apply ? 6 : 2),
+          persist: false,
+          content: Text(
+            text == null
+                ? 'The text $name copied is too large for the phone'
+                : apply
+                ? 'Copied from $name: $preview'
+                : '$name wants to copy: $preview',
+          ),
+          action: text == null || apply
+              ? null
+              : SnackBarAction(
+                  label: 'Copy',
+                  onPressed: () => unawaited(Clipboard.setData(ClipboardData(text: text))),
+                ),
+        ),
+      );
   }
 
   void _syncAutocorrect() {
@@ -137,7 +170,9 @@ class _SessionPaneState extends State<SessionPane> {
     }
     if (!identical(oldWidget.controller, widget.controller)) {
       oldWidget.controller.removeListener(_onControllerChanged);
+      oldWidget.controller.onHostCopy = null;
       widget.controller.addListener(_onControllerChanged);
+      widget.controller.onHostCopy = _showHostCopy;
       _lastInputTerminalId = widget.controller.selectedTerminalId;
       _input.resetInputState();
     }
@@ -147,6 +182,7 @@ class _SessionPaneState extends State<SessionPane> {
   void dispose() {
     widget.store.removeListener(_syncAutocorrect);
     widget.controller.removeListener(_onControllerChanged);
+    if (widget.controller.onHostCopy == _showHostCopy) widget.controller.onHostCopy = null;
     widget.foldKeyboard.removeListener(_foldKeyboard);
     _input.detach();
     _focusNode.dispose();

@@ -1109,6 +1109,58 @@ void main() {
     expect(typed, equals(['y']));
   });
 
+  test('A copy from the host is applied only right after typing in the session on screen', () async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_host_copy_test_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await store.load();
+    final controller = HostController(
+      store: store,
+      pushService: PushService(deepLinkRouter: DeepLinkRouter()),
+    );
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: const SavedHost(
+        id: 'h1',
+        name: 'dex',
+        routes: ['192.0.2.10:22'],
+        username: 'matt',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      ),
+      selectedTerminalId: 't1',
+      activeAttachGen: BigInt.one,
+      terminals: [_term(address: 't1', name: 'claude', statusState: 'idle')],
+    );
+    controller.hostSendInputOverride = (_) async {};
+    final copies = <(String?, bool)>[];
+    controller.onHostCopy = (text, {required apply}) => copies.add((text, apply));
+    void copy(String text, {String terminal = 't1'}) => controller.debugHostEvent(
+      HostEvent(
+        kind: 'clipboard',
+        terminals: const [],
+        spaces: const [],
+        terminalAddress: terminal,
+        attachGen: BigInt.one,
+        turn: BigInt.zero,
+        detail: text,
+      ),
+    );
+
+    copy('from a log');
+    controller.sendRawBytes(utf8.encode('y'));
+    copy('asked for');
+    copy('asked for');
+    copy('straight after');
+    copy('other session', terminal: 't2');
+    controller.onAppLifecycleChanged(foreground: false);
+    copy('in the background');
+    expect(copies, [('from a log', false), ('asked for', true), ('straight after', false)]);
+  });
+
   test('HostController keeps input order and keeps a refused chat prompt', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_input_order_test_');
     addTearDown(() {

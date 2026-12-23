@@ -21,7 +21,7 @@ use crate::protocol::{
 };
 use crate::session::runtime;
 use crate::ssh::{connect_raced_strict, HostConfig, SshConnectError};
-use crate::vt::{TerminalSnapshot, VtEngine};
+use crate::vt::{ClipboardText, TerminalSnapshot, VtEngine};
 use base64::Engine as _;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -179,6 +179,8 @@ pub struct HostEvent {
     /// - "state_sync" (`core_id`, `core_name`, `terminals`, `spaces`)
     /// - "attach_ready" (`terminal_address`, `attach_gen`)
     /// - "terminal_snapshot" (`terminal_address`, `attach_gen`, `snapshot`)
+    /// - "clipboard" (`terminal_address`, `attach_gen`, `detail`: the text a program copied,
+    ///   or none when it was too large to take)
     /// - "terminal_ended" (`terminal_address`, `attach_gen`, `exit_code`, `detail`)
     /// - "activity" (`terminal_address`, `state`, `detail`, `turn`)
     /// - "error" (`detail`)
@@ -260,6 +262,17 @@ impl HostEvent {
         e.terminal_address = Some(terminal_address);
         e.attach_gen = attach_gen;
         e.snapshot = Some(snapshot);
+        e
+    }
+
+    pub fn clipboard(terminal_address: String, attach_gen: u64, copied: ClipboardText) -> Self {
+        let mut e = Self::base("clipboard");
+        e.terminal_address = Some(terminal_address);
+        e.attach_gen = attach_gen;
+        e.detail = match copied {
+            ClipboardText::Text(text) => Some(text),
+            ClipboardText::TooLarge => None,
+        };
         e
     }
 
@@ -1868,6 +1881,15 @@ where
                                         Frame::data(att.channel, replies)
                                     };
                                     let _ = norm_tx.try_send(f);
+                                }
+                                if let Some(copied) = att.vt.take_clipboard() {
+                                    if !emit(HostEvent::clipboard(
+                                        att.terminal_id.clone(),
+                                        att.attach_gen,
+                                        copied,
+                                    )) {
+                                        break ConnectedExit::DisconnectedByUser;
+                                    }
                                 }
                                 att.dirty_pending = true;
                                 att.unacked_credit = att.unacked_credit.saturating_add(payload.len() as u32);

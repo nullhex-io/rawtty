@@ -23,6 +23,7 @@ pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: i32 = 2;
 pub const GHOSTTY_TERMINAL_OPT_TITLE_CHANGED: i32 = 6;
 pub const GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND: i32 = 12;
 pub const GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND: i32 = 13;
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE: i32 = 27;
 pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: i32 = 28;
 pub const GHOSTTY_TERMINAL_OPT_RENDER_HOLD: i32 = 42;
 pub const GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS: i32 = 47;
@@ -276,6 +277,45 @@ pub struct GhosttyTerminalProgramStatus {
     pub title: GhosttyString,
     pub message: GhosttyString,
 }
+
+pub const GHOSTTY_CLIPBOARD_LOCATION_STANDARD: i32 = 0;
+pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS: i32 = 0;
+pub const GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED: i32 = 1;
+
+#[repr(C)]
+pub struct GhosttyClipboardContent {
+    pub mime: GhosttyString,
+    pub data: GhosttyString,
+}
+
+#[repr(C)]
+pub struct GhosttyClipboardWriteReply {
+    pub size: usize,
+    pub result: i32,
+    pub remember: bool,
+}
+
+/// Layout frozen by libghostty-vt: 64 bytes on 64-bit targets.
+#[repr(C)]
+pub struct GhosttyClipboardWrite {
+    pub location: i32,
+    pub contents: *const GhosttyClipboardContent,
+    pub contents_len: usize,
+    pub name: GhosttyString,
+    pub granted: bool,
+    pub can_remember: bool,
+    pub ctx: *const c_void,
+    pub reply: extern "C" fn(*const GhosttyClipboardWrite, *const GhosttyClipboardWriteReply),
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<GhosttyClipboardWrite>() == 64);
+
+pub type GhosttyTerminalClipboardWriteFn = extern "C" fn(
+    terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const GhosttyClipboardWrite,
+);
 
 pub type GhosttyTerminalWritePtyFn =
     extern "C" fn(terminal: GhosttyTerminal, userdata: *mut c_void, data: *const u8, len: usize);

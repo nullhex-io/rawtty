@@ -902,6 +902,44 @@ class HostController extends ChangeNotifier {
     }
   }
 
+  /// Shows, and when [apply] is true also puts on the clipboard, text that a program in the
+  /// session on screen copied. The text is null when it was too large to take.
+  void Function(String? text, {required bool apply})? onHostCopy;
+  String? _lastTypedTid;
+  DateTime _lastTypedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCopyAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastCopyAppliedAt = DateTime.fromMillisecondsSinceEpoch(0);
+  String? _lastCopyText;
+
+  void _noteTyping() {
+    _lastTypedTid = _selectedTerminalId;
+    _lastTypedAt = DateTime.now();
+  }
+
+  /// Any output can ask for a copy, a printed log included. Only one that follows the user's
+  /// own typing here replaces the clipboard by itself; others wait for a tap.
+  void _onHostCopy(HostEvent ev) {
+    if (!_isForeground ||
+        !canSendInput ||
+        ev.terminalAddress != _selectedTerminalId ||
+        ev.attachGen != _activeAttachGen) {
+      return;
+    }
+    final now = DateTime.now();
+    // Some programs send the same copy in more than one form.
+    if (ev.detail == _lastCopyText &&
+        now.difference(_lastCopyAt) < const Duration(seconds: 1)) {
+      return;
+    }
+    _lastCopyAt = now;
+    _lastCopyText = ev.detail;
+    final apply = _lastTypedTid == _selectedTerminalId &&
+        now.difference(_lastTypedAt) <= const Duration(seconds: 3) &&
+        now.difference(_lastCopyAppliedAt) >= const Duration(seconds: 1);
+    if (apply) _lastCopyAppliedAt = now;
+    onHostCopy?.call(ev.detail, apply: apply);
+  }
+
   void updateViewportGrid(int cols, int rows) {
     // Sent even when unchanged: a terminal view that comes back takes the size for this device.
     _cols = cols;
@@ -1012,6 +1050,7 @@ class HostController extends ChangeNotifier {
       _viewScrolled = false;
       _awaitingSnapshot = true;
     }
+    if (bytes.isNotEmpty) _noteTyping();
     final hostId = host.id;
     final attachGen = _activeAttachGen;
     final send = hostSendInputOverride;
@@ -1102,6 +1141,7 @@ class HostController extends ChangeNotifier {
       return false;
     }
 
+    _noteTyping();
     _sendingPrompt = true;
     _composerDrafts[tid] = '';
     final entryId = 'u-${DateTime.now().microsecondsSinceEpoch}';
@@ -1490,6 +1530,9 @@ class HostController extends ChangeNotifier {
             TerminalEvent(kind: 'snapshot', snapshot: ev.snapshot),
           );
         }
+
+      case 'clipboard':
+        _onHostCopy(ev);
 
       case 'terminal_ended':
         if (ev.terminalAddress == _selectedTerminalId) {

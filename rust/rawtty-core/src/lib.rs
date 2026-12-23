@@ -14,7 +14,7 @@ mod tests {
         handshake_framed, read_frame, write_frame, Frame, FrameKind, InputEpochGate,
     };
     use crate::ssh::HostConfig;
-    use crate::vt::VtEngine;
+    use crate::vt::{ClipboardText, VtEngine};
 
     #[test]
     fn vt_smoke_check_returns_rawtty_ok() {
@@ -319,6 +319,36 @@ mod tests {
         let reply = read_frame(&mut cr).await.unwrap();
         assert_eq!(reply.payload, b"ok");
         server_task.await.unwrap();
+    }
+
+    #[test]
+    fn vt_takes_plain_text_copies_and_never_answers_a_clipboard_read() {
+        use base64::Engine as _;
+        let osc52 = |target: &str, data: &[u8]| {
+            let b64 = base64::engine::general_purpose::STANDARD.encode(data);
+            format!("\x1b]52;{target};{b64}\x07").into_bytes()
+        };
+        let mut vt = VtEngine::new(80, 24).expect("vt init");
+        vt.write_bytes(&osc52("c", "one\n\ttwo \u{17c}".as_bytes()));
+        assert_eq!(vt.take_clipboard(), Some(ClipboardText::Text("one\n\ttwo \u{17c}".into())));
+        assert_eq!(vt.take_clipboard(), None);
+
+        // The end-of-paste marker loses its escape, so pasting the text cannot run the rest.
+        vt.write_bytes(&osc52("c", b"ls\x1b[201~\rrm x"));
+        assert_eq!(vt.take_clipboard(), Some(ClipboardText::Text("ls[201~rm x".into())));
+
+        vt.write_bytes(&osc52("c", &vec![b'a'; 256 * 1024 + 1]));
+        assert_eq!(vt.take_clipboard(), Some(ClipboardText::TooLarge));
+
+        // Clearing, the selection clipboard and bytes that are not text are left alone.
+        vt.write_bytes(&osc52("c", b""));
+        vt.write_bytes(&osc52("p", b"primary"));
+        vt.write_bytes(&osc52("c", &[0xff, 0xfe]));
+        assert_eq!(vt.take_clipboard(), None);
+
+        vt.drain_pty_replies();
+        vt.write_bytes(b"\x1b]52;c;?\x07");
+        assert!(vt.drain_pty_replies().is_empty());
     }
 
     #[test]

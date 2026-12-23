@@ -82,6 +82,77 @@ struct CallbackState {
     title_dirty: bool,
     meta_dirty: bool,
     program_status: Option<ProgramStatusSnapshot>,
+    clipboard: Option<ClipboardText>,
+}
+
+/// Text a program asked to put on the clipboard (OSC 52 and the like).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClipboardText {
+    Text(String),
+    /// More than [`MAX_CLIPBOARD_BYTES`]; the text is not kept.
+    TooLarge,
+}
+
+/// Android passes the clipboard between processes in about 1 MB, as UTF-16.
+const MAX_CLIPBOARD_BYTES: usize = 256 * 1024;
+
+/// Takes plain text for the standard clipboard. Anything else, clearing it included, is
+/// denied. Reads by the host have no callback, so they are never answered.
+extern "C" fn on_clipboard_write(
+    _terminal: GhosttyTerminal,
+    userdata: *mut c_void,
+    write: *const GhosttyClipboardWrite,
+) {
+    if userdata.is_null() || write.is_null() {
+        return;
+    }
+    let state = unsafe { &mut *(userdata as *mut CallbackState) };
+    let write_ref = unsafe { &*write };
+    let taken = clipboard_text(write_ref);
+    let result = match taken {
+        Some(ClipboardText::Text(_)) => GHOSTTY_CLIPBOARD_WRITE_RESULT_SUCCESS,
+        _ => GHOSTTY_CLIPBOARD_WRITE_RESULT_DENIED,
+    };
+    if taken.is_some() {
+        state.clipboard = taken;
+    }
+    let reply = GhosttyClipboardWriteReply {
+        size: std::mem::size_of::<GhosttyClipboardWriteReply>(),
+        result,
+        remember: false,
+    };
+    (write_ref.reply)(write, &reply);
+}
+
+fn clipboard_text(write: &GhosttyClipboardWrite) -> Option<ClipboardText> {
+    if write.location != GHOSTTY_CLIPBOARD_LOCATION_STANDARD
+        || write.contents.is_null()
+        || write.contents_len == 0
+    {
+        return None;
+    }
+    let bytes_of = |s: &GhosttyString| -> &[u8] {
+        if s.ptr.is_null() || s.len == 0 {
+            return &[];
+        }
+        unsafe { std::slice::from_raw_parts(s.ptr, s.len) }
+    };
+    let contents = unsafe { std::slice::from_raw_parts(write.contents, write.contents_len) };
+    let data = contents
+        .iter()
+        .find(|c| bytes_of(&c.mime).starts_with(b"text/plain"))
+        .map(|c| bytes_of(&c.data))?;
+    if data.len() > MAX_CLIPBOARD_BYTES {
+        return Some(ClipboardText::TooLarge);
+    }
+    // Control characters could end a bracketed paste early and run the rest of the text when
+    // it is pasted into a terminal.
+    let text: String = std::str::from_utf8(data)
+        .ok()?
+        .chars()
+        .filter(|c| matches!(c, '\n' | '\t') || !c.is_control())
+        .collect();
+    (!text.is_empty()).then_some(ClipboardText::Text(text))
 }
 
 extern "C" fn on_write_pty(
@@ -251,6 +322,7 @@ impl VtEngine {
             title_dirty: false,
             meta_dirty: false,
             program_status: None,
+            clipboard: None,
         }));
 
         let default_bg = GhosttyColorRgb { r: 12, g: 14, b: 18 };
@@ -268,6 +340,7 @@ impl VtEngine {
                 ("RENDER_HOLD", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_RENDER_HOLD, on_render_hold as *const c_void)),
                 ("TITLE_CHANGED", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, on_title_changed as *const c_void)),
                 ("PROGRAM_STATUS", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, on_program_status as *const c_void)),
+                ("CLIPBOARD_WRITE", ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, on_clipboard_write as *const c_void)),
             ];
             for (name, rc) in checks {
                 if rc != GHOSTTY_SUCCESS {
@@ -463,6 +536,11 @@ impl VtEngine {
 
     pub fn drain_pty_replies(&mut self) -> Vec<u8> {
         unsafe { std::mem::take(&mut (*self.cb_state).pty_replies) }
+    }
+
+    /// The last clipboard write since the previous call.
+    pub fn take_clipboard(&mut self) -> Option<ClipboardText> {
+        unsafe { (*self.cb_state).clipboard.take() }
     }
 
     pub fn clear_pending_replies(&mut self) {
@@ -943,6 +1021,11 @@ impl Drop for VtEngine {
             ghostty_terminal_set(
                 self.terminal,
                 GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS,
+                ptr::null(),
+            );
+            ghostty_terminal_set(
+                self.terminal,
+                GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE,
                 ptr::null(),
             );
             ghostty_terminal_set(self.terminal, GHOSTTY_TERMINAL_OPT_USERDATA, ptr::null());
