@@ -38,6 +38,7 @@ class MainActivity : FlutterActivity() {
         private const val VAULT_CHANNEL_NAME = "io.nullhex.rawtty/vault"
         private const val REQ_POST_NOTIFICATIONS = 1001
         private const val REQ_PICK_IMAGE = 1002
+        private const val REQ_PICK_FILE = 1003
         private const val MAX_IMAGE_DIM = 2048
         private const val MAX_DIRECT_PASS_BYTES = 4 * 1024 * 1024
         private const val PNG_THRESHOLD_BYTES = 2 * 1024 * 1024
@@ -79,6 +80,7 @@ class MainActivity : FlutterActivity() {
     private var pendingTerminalId: String? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingImagePickResult: MethodChannel.Result? = null
+    private var pendingFilePickResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -135,6 +137,24 @@ class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_FILE) {
+            val cb = pendingFilePickResult ?: return
+            pendingFilePickResult = null
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                cb.success(null)
+                return
+            }
+            Thread {
+                val picked = runCatching { readPickedFile(uri) }
+                mainHandler.post {
+                    picked.fold(cb::success) {
+                        cb.error("FILE_PICK_FAILED", it.message ?: "Could not read the file", null)
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQ_PICK_IMAGE) {
             val cb = pendingImagePickResult
             pendingImagePickResult = null
@@ -347,6 +367,9 @@ class MainActivity : FlutterActivity() {
                 "pickImage" -> {
                     handlePickImage(result)
                 }
+                "pickFile" -> {
+                    handlePickFile(result)
+                }
                 "openExternalUrl" -> {
                     val raw = call.argument<String>("url")?.trim().orEmpty()
                     result.success(openInBrowser(this, Uri.parse(raw)))
@@ -485,6 +508,34 @@ class MainActivity : FlutterActivity() {
             pendingImagePickResult = null
             result.error("IMAGE_PICK_UNAVAILABLE", e.message ?: "No photo picker available", null)
         }
+    }
+
+    private fun handlePickFile(result: MethodChannel.Result) {
+        if (pendingFilePickResult != null) {
+            result.error("BUSY", "File picker already open", null)
+            return
+        }
+        pendingFilePickResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        try {
+            startActivityForResult(intent, REQ_PICK_FILE)
+        } catch (e: Exception) {
+            pendingFilePickResult = null
+            result.error("FILE_PICK_UNAVAILABLE", e.message ?: "No file picker available", null)
+        }
+    }
+
+    private fun readPickedFile(uri: Uri): HashMap<String, Any> {
+        val bytes = readUpTo(uri, HARD_CAP_BYTES) ?: error("The file is larger than 8 MB")
+        if (bytes.isEmpty()) error("The file is empty")
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME)
+        val name = contentResolver.query(uri, columns, null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+        return hashMapOf("name" to (name?.trim()?.ifEmpty { null } ?: "file"), "bytes" to bytes)
     }
 
     private fun queryDisplayStem(uri: Uri, fallback: String): String {

@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:ui' show DisplayFeatureType;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderProxyBox;
 import 'package:flutter/services.dart';
 
 import '../core/rust_bridge.dart';
@@ -13,6 +16,8 @@ import '../terminal/terminal_canvas.dart';
 import '../theme/rawtty_theme.dart';
 import 'chat_view.dart';
 import 'file_viewer.dart';
+import 'keybar_keys.dart';
+import 'message_composer.dart';
 import 'open_link.dart';
 
 /// Hoisted dual-mode active session viewport (Raw VT | Chat Activity) with:
@@ -67,12 +72,17 @@ class SessionPane extends StatefulWidget {
 class _SessionPaneState extends State<SessionPane> {
   final FocusNode _focusNode = FocusNode();
   late final TerminalInputAdapter _input;
-  bool _pickingImage = false;
+  bool _picking = false;
   bool _showNavOverlay = false;
   final OverlayPortalController _sideKeysPortal = OverlayPortalController();
   double _navRight = 10.0;
   double _navBottom = 10.0;
   String? _lastInputTerminalId;
+
+  // The message field above the keys, and the height it takes from the terminal.
+  final FocusNode _composerFocus = FocusNode();
+  bool _composerOpen = false;
+  double _composerHeight = 0;
   bool _wasWatching = false;
   SessionViewMode? _lastViewMode;
 
@@ -154,6 +164,43 @@ class _SessionPaneState extends State<SessionPane> {
 
   void _foldKeyboard() {
     if (_input.isAttached) _input.hideKeyboard();
+    _composerFocus.unfocus();
+  }
+
+  void _toggleComposer() {
+    final typing = _composerFocus.hasFocus;
+    setState(() => _composerOpen = !_composerOpen);
+    if (_composerOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _composerOpen) _composerFocus.requestFocus();
+      });
+    } else {
+      _focusNode.requestFocus();
+      if (typing) _input.showKeyboard();
+    }
+  }
+
+  static bool _isBlocked(HostTerminalInfo? term) =>
+      term != null &&
+      (term.statusState == 'blocked' ||
+          const {'permission', 'question', 'auth'}.contains(term.statusKind));
+
+  /// Pastes [text] into the terminal and presses Enter. Not while the agent waits for an
+  /// answer: the Enter would give it one, such as Approve.
+  ///
+  /// It is not sent through the host's `terminal.send`: that waits up to a minute when there is
+  /// text at the prompt already, and Chat's use of it refuses a full-screen program.
+  void _sendLine(String text) {
+    final ctrl = widget.controller;
+    if (_isBlocked(ctrl.selectedTerminal)) {
+      throw StateError('Not sent: the agent is waiting for an answer to its question.');
+    }
+    if (!ctrl.canSendInput) {
+      ctrl.takeOver();
+      throw StateError('Not sent: the session is not ready. Try again.');
+    }
+    _input.sendPasteText(text.trimRight());
+    _sendSpecialWithHaptic(TerminalSpecialKey.enter);
   }
 
   void _onControllerChanged() {
@@ -197,6 +244,7 @@ class _SessionPaneState extends State<SessionPane> {
     if (widget.controller.onHostCopy == _showHostCopy) widget.controller.onHostCopy = null;
     widget.foldKeyboard.removeListener(_foldKeyboard);
     _input.detach();
+    _composerFocus.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -206,7 +254,7 @@ class _SessionPaneState extends State<SessionPane> {
     try {
       final img = await widget.store.vault.getClipboardImage();
       if (img != null) {
-        await _uploadAndPasteImage(img);
+        await _uploadAndPaste(img);
         return;
       }
     } catch (e) {
@@ -223,32 +271,32 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
-  Future<void> _pickAndPasteImage() async {
-    if (_pickingImage || widget.controller.uploadingImage) return;
-    _pickingImage = true;
+  Future<void> _pickAndPaste(Future<NativeImagePayload?> Function() pick) async {
+    if (_picking || widget.controller.uploadingImage) return;
+    _picking = true;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      final img = await widget.store.vault.pickImage();
-      if (img == null || !mounted) return;
-      await _uploadAndPasteImage(img);
+      final file = await pick();
+      if (file == null || !mounted) return;
+      await _uploadAndPaste(file);
     } catch (e) {
       if (!mounted) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text('Image pick failed: $e')),
+        SnackBar(content: Text('Could not send it: ${attachErrorText(e)}')),
       );
     } finally {
-      _pickingImage = false;
+      _picking = false;
     }
   }
 
-  Future<void> _uploadAndPasteImage(NativeImagePayload img) async {
+  Future<void> _uploadAndPaste(NativeImagePayload img) async {
     final targetTid = widget.controller.selectedTerminalId;
     if (targetTid == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     // Pasting is typing: take over now, so the session is ready when the upload is done.
     widget.controller.takeOver();
     try {
-      final remotePath = await widget.controller.putImageToActiveTerminal(
+      final remotePath = await widget.controller.putFileToActiveTerminal(
         name: img.name,
         bytes: img.bytes,
       );
@@ -274,14 +322,14 @@ class _SessionPaneState extends State<SessionPane> {
         messenger?.showSnackBar(
           SnackBar(
             duration: const Duration(seconds: 2),
-            content: Text('Pasted image: ${img.name}'),
+            content: Text('Uploaded: ${img.name}'),
           ),
         );
       }
     } catch (e) {
       if (!mounted) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text('Image upload failed: $e')),
+        SnackBar(content: Text('Upload failed: ${attachErrorText(e)}')),
       );
     }
   }
@@ -357,11 +405,13 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
-  /// The header's buttons as side-strip keys. The first three are the ones kept in view.
+  /// The header's buttons as keys of the side strip ([columnWidth] set) or of the keybar.
+  /// In the strip the first three are kept in view. In the keybar VT, Chat and pin are, and
+  /// the sessions toggle while the list is hidden.
   List<Widget> _headerChips(
     HostController ctrl,
     RawttyThemePreset theme, {
-    required double columnWidth,
+    double? columnWidth,
     required bool isChat,
     required bool isPinned,
     required bool showSettings,
@@ -437,6 +487,62 @@ class _SessionPaneState extends State<SessionPane> {
     ];
   }
 
+  /// The session's name in the status bar, where the root view padding leaves it empty.
+  Widget _statusBarName(
+    BuildContext context,
+    HostController ctrl,
+    RawttyThemePreset theme,
+    String title,
+  ) {
+    final width = MediaQuery.sizeOf(context).width;
+    final padding = MediaQuery.viewPaddingOf(context);
+    // Measured on a Honor Magic V6: the system's clock and icons end at 28% and start again
+    // at 79% of the width (77% in portrait, after the camera hole), and the handle that moves
+    // the window is in the middle. Android keeps taps here for itself.
+    final left = width * 0.54;
+    // A cutout on the right pushes the system's icons in by its width.
+    var right = width * 0.78 - padding.right;
+    for (final f in MediaQuery.displayFeaturesOf(context)) {
+      if (f.type == DisplayFeatureType.cutout &&
+          f.bounds.top < padding.top &&
+          f.bounds.left > left &&
+          f.bounds.left - 4 < right) {
+        right = f.bounds.left - 4;
+      }
+    }
+    return Positioned.fromRect(
+      rect: Rect.fromLTRB(left, 0, right, padding.top),
+      child: IgnorePointer(
+        child: Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: _connDot(ctrl.connectionState),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: RawttyFontPreset.byId(widget.store.prefs.fontId).resolveFamily(),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: theme.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// The keybar keys, shared by the row above the keyboard and the side-strip column
   /// ([columnWidth] set).
   List<Widget> _keyChips(
@@ -446,87 +552,76 @@ class _SessionPaneState extends State<SessionPane> {
     double? columnWidth,
   }) {
     return [
-      _KeyChip(
-        label: 'Esc',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: () => _sendSpecialWithHaptic(
-          TerminalSpecialKey.escape,
+      for (final key in KeybarKey.resolve(widget.store.prefs.keybarKeys))
+        _KeyChip(
+          label: switch (key.id) {
+            'img' || 'file' when ctrl.uploadingImage => '${key.label}…',
+            'kb' when _input.isAttached => 'KB▼',
+            _ => key.label,
+          },
+          icon: key.icon,
+          tooltip: key.name,
+          theme: theme,
+          columnWidth: columnWidth,
+          active: switch (key.id) {
+            'ctrl' => _input.ctrlActive,
+            'enter' => isBlocked,
+            'pad' => _showNavOverlay,
+            'msg' => _composerOpen,
+            'img' || 'file' => ctrl.uploadingImage,
+            _ => false,
+          },
+          danger: key.id == 'ctrl-c',
+          onTap: () => _onKeybarKey(key),
         ),
-      ),
-      _KeyChip(
-        label: 'Tab',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: () => _sendSpecialWithHaptic(
-          TerminalSpecialKey.tab,
-        ),
-      ),
-      _KeyChip(
-        label: 'Ctrl',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: _input.ctrlActive,
-        onTap: _input.toggleStickyCtrl,
-      ),
-      _KeyChip(
-        label: '↵',
-        tooltip: 'Enter',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: isBlocked,
-        onTap: () => _sendSpecialWithHaptic(
-          TerminalSpecialKey.enter,
-        ),
-      ),
-      _KeyChip(
-        label: '✥',
-        tooltip: 'Arrows & Enter pad',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: _showNavOverlay,
-        onTap: () => setState(
-          () => _showNavOverlay = !_showNavOverlay,
-        ),
-      ),
-      _KeyChip(
-        label: '^C',
-        theme: theme,
-        columnWidth: columnWidth,
-        danger: true,
-        onTap: () {
+    ];
+  }
+
+  void _onKeybarKey(KeybarKey key) {
+    final vault = widget.store.vault;
+    if (key.key case final special?) {
+      _sendSpecialWithHaptic(special);
+    } else if (key.bytes case final bytes?) {
+      // The keyboard buffer must not keep words that the key may have changed.
+      _input.resetInputState();
+      _input.sendRawBytes(bytes);
+    } else if (key.text case final text?) {
+      if (!key.runs) {
+        _input.sendPasteText(text);
+        return;
+      }
+      try {
+        _sendLine(text);
+      } on StateError catch (e) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } else {
+      switch (key.id) {
+        case 'ctrl':
+          _input.toggleStickyCtrl();
+        case 'pad':
+          setState(() => _showNavOverlay = !_showNavOverlay);
+        case 'ctrl-c':
           // ^C clears the agent's line, so the keyboard buffer must not keep its words.
           _input.resetInputState();
-          unawaited(ctrl.interruptActiveTerminal());
-        },
-      ),
-      _KeyChip(
-        label: 'Paste',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: _pasteFromClipboard,
-      ),
-      _KeyChip(
-        label: ctrl.uploadingImage ? 'Img…' : 'Img',
-        theme: theme,
-        columnWidth: columnWidth,
-        active: ctrl.uploadingImage,
-        onTap: _pickAndPasteImage,
-      ),
-      _KeyChip(
-        label: _input.isAttached ? 'KB▼' : 'KB▲',
-        theme: theme,
-        columnWidth: columnWidth,
-        onTap: () {
+          unawaited(widget.controller.interruptActiveTerminal());
+        case 'paste':
+          unawaited(_pasteFromClipboard());
+        case 'msg':
+          _toggleComposer();
+        case 'img':
+          unawaited(_pickAndPaste(vault.pickImage));
+        case 'file':
+          unawaited(_pickAndPaste(vault.pickFile));
+        case 'kb':
           if (_input.isAttached) {
             _input.hideKeyboard();
           } else {
             _focusNode.requestFocus();
             _input.showKeyboard();
           }
-        },
-      ),
-    ];
+      }
+    }
   }
 
   @override
@@ -574,9 +669,7 @@ class _SessionPaneState extends State<SessionPane> {
             ? SessionClassifier.displayTitle(term)
             : ctrl.selectedTerminalId!;
         final isPinned = ctrl.isTerminalPinned(ctrl.selectedTerminalId!);
-        final isBlocked = term != null &&
-            (term.statusState == 'blocked' ||
-                const {'permission', 'question', 'auth'}.contains(term.statusKind));
+        final isBlocked = _isBlocked(term);
 
         final hasCustomBackdrop = TerminalBackdropLayer.isCustomBackdropActive(
           backdropId: prefs.backdropId,
@@ -587,12 +680,42 @@ class _SessionPaneState extends State<SessionPane> {
 
         final strip = widget.sideKeyStrip;
         final spare = widget.sideKeySpare;
-        final rootPadding = MediaQuery.viewPaddingOf(context);
-        final statusBarHeight = rootPadding.top;
-        final windowWidth = MediaQuery.sizeOf(context).width;
+        final statusBarHeight = MediaQuery.viewPaddingOf(context).top;
         // The name needs a status bar to sit in; without one the header row stays.
         final headerInStrip = strip != null && statusBarHeight >= 24.0;
+        final keybarKeys = KeybarKey.resolve(prefs.keybarKeys);
+        // Its key is the only way to close the field.
+        final showComposer = _composerOpen &&
+            !sessionDown &&
+            prefs.showKeybar &&
+            keybarKeys.any((k) => k.id == 'msg');
+        if (!showComposer) _composerHeight = 0;
         final sideKeys = prefs.showKeybar && sideStrip != null && !isChat;
+        // An unfolded Android phone in portrait: the name goes to the status bar and the
+        // buttons to the keybar. Chat and a dead session have no keybar to use, so the row
+        // stays there.
+        final headerInKeybar = strip == null &&
+            widget.isWideSplit &&
+            prefs.showKeybar &&
+            !isChat &&
+            !sessionDown &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            MediaQuery.orientationOf(context) == Orientation.portrait &&
+            statusBarHeight >= 24.0;
+
+        // Built here: an overlay child's own context can have another MediaQuery.
+        final statusBarName = headerInStrip || headerInKeybar
+            ? _statusBarName(context, ctrl, theme, title)
+            : null;
+        final headerKeys = headerInKeybar
+            ? _headerChips(
+                ctrl,
+                theme,
+                isChat: isChat,
+                isPinned: isPinned,
+                showSettings: showHeaderSettings,
+              )
+            : const <Widget>[];
 
         return Column(
           children: [
@@ -623,47 +746,7 @@ class _SessionPaneState extends State<SessionPane> {
                   final scrolled = header.skip(fixed.length).toList();
                   return Stack(
                     children: [
-                      if (headerInStrip)
-                        // Measured on a Honor Magic V6: the system's clock and icons end at
-                        // 28% and start again at 79% of the width, and the handle that moves
-                        // the window is in the middle. Android keeps taps here for itself.
-                        Positioned.fromRect(
-                          rect: Rect.fromLTRB(
-                            windowWidth * 0.54,
-                            0,
-                            // A cutout on the right pushes the system's icons in by its width.
-                            windowWidth * 0.78 - rootPadding.right,
-                            statusBarHeight,
-                          ),
-                          child: IgnorePointer(
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    color: _connDot(ctrl.connectionState),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: fontFamily,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: theme.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      ?statusBarName,
                       if (spare != null)
                         Positioned.fromRect(
                           rect: spare,
@@ -702,9 +785,15 @@ class _SessionPaneState extends State<SessionPane> {
                   );
                 },
                 child: const SizedBox.shrink(),
+              )
+            else if (headerInKeybar)
+              OverlayPortal(
+                controller: _sideKeysPortal,
+                overlayChildBuilder: (_) => Stack(children: [?statusBarName]),
+                child: const SizedBox.shrink(),
               ),
             // Clean 36dp top header with comfortable touch targets (font sizing lives in Settings)
-            if (!headerInStrip)
+            if (!headerInStrip && !headerInKeybar)
             Container(
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -955,7 +1044,9 @@ class _SessionPaneState extends State<SessionPane> {
                     Focus(
                       focusNode: _focusNode,
                       autofocus: true,
-                      onKeyEvent: (_, event) => _input.handleHardwareKey(event)
+                      // Keys typed in the message field pass through here too.
+                      onKeyEvent: (_, event) =>
+                          !_composerFocus.hasFocus && _input.handleHardwareKey(event)
                           ? KeyEventResult.handled
                           : KeyEventResult.ignored,
                       child: Column(
@@ -998,7 +1089,9 @@ class _SessionPaneState extends State<SessionPane> {
                                         // Also once taken over: this device then leaves the
                                         // size to another one that takes it back.
                                         fitWidth: ctrl.watching || prefs.watchFirst,
-                                        keyboardCover: widget.keyboardCover,
+                                        // The field below was laid out first, so its height
+                                        // is known here.
+                                        keyboardCover: widget.keyboardCover + _composerHeight,
                                         onCursorRect: _input.setCursorRect,
                                         onGridSizeChanged: (c, r) =>
                                             ctrl.updateViewportGrid(c, r),
@@ -1022,7 +1115,8 @@ class _SessionPaneState extends State<SessionPane> {
                                         },
                                         // With the key bar hidden a tap is the only way to
                                         // the keyboard, so it stays when no cursor shows.
-                                        tapOpensWithoutCursor: !prefs.showKeybar,
+                                        tapOpensWithoutCursor: !prefs.showKeybar ||
+                                            !(prefs.keybarKeys?.contains('kb') ?? true),
                                       ),
                                     ),
                                     if (ctrl.watching)
@@ -1089,6 +1183,26 @@ class _SessionPaneState extends State<SessionPane> {
                               theme: theme,
                               haptics: prefs.hapticsEnabled,
                             ),
+                          if (showComposer)
+                            _HeightReporter(
+                              onHeight: (h) => _composerHeight = h,
+                              // The key bar below keeps clear of the home indicator.
+                              child: MediaQuery.removeViewPadding(
+                                context: context,
+                                removeBottom: true,
+                                child: MessageComposer(
+                                  store: widget.store,
+                                  controller: ctrl,
+                                  terminalId: ctrl.selectedTerminalId,
+                                  focusNode: _composerFocus,
+                                  hint: 'Message…',
+                                  onSend: (text) async {
+                                    _sendLine(text);
+                                    return true;
+                                  },
+                                ),
+                              ),
+                            ),
                           // Compact themed keybar (toggleable in Settings): a column in the unused
                           // side strip beside a camera cutout when the window has one, else 1 row here.
                           if (prefs.showKeybar && sideStrip != null)
@@ -1110,11 +1224,25 @@ class _SessionPaneState extends State<SessionPane> {
                               left: 4,
                               right: 4,
                             ),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: _keyChips(ctrl, theme, isBlocked),
-                              ),
+                            child: Row(
+                              children: [
+                                // The open session list has its own button to hide it.
+                                if (headerInKeybar && widget.isSidebarCollapsed)
+                                  headerKeys.first,
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: [
+                                        ..._keyChips(ctrl, theme, isBlocked),
+                                        ...headerKeys.skip(4),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                // VT, Chat and pin stay in view; the rest scrolls.
+                                ...headerKeys.skip(1).take(3),
+                              ],
                             ),
                           ),
                         ],
@@ -1140,6 +1268,32 @@ class _SessionPaneState extends State<SessionPane> {
         );
       },
     );
+  }
+}
+
+/// Tells [onHeight] its child's height during layout, before a flexible sibling is laid out.
+class _HeightReporter extends SingleChildRenderObjectWidget {
+  const _HeightReporter({required this.onHeight, required super.child});
+
+  final ValueSetter<double> onHeight;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHeightReporter(onHeight);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderHeightReporter renderObject) =>
+      renderObject.onHeight = onHeight;
+}
+
+class _RenderHeightReporter extends RenderProxyBox {
+  _RenderHeightReporter(this.onHeight);
+
+  ValueSetter<double> onHeight;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    onHeight(size.height);
   }
 }
 

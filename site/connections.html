@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connections - rawtty</title>
+  <meta name="description" content="Every network connection made by the rawtty app, its host tools, the push relay and this website, with what is sent and the code that sends it.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="docs-header">
+    <div class="docs-header-inner">
+      <a class="docs-brand" href="index.html">
+        <img src="favicon.svg" width="22" height="22" alt="">
+        <span>rawtty</span>
+      </a>
+      <nav class="docs-top-nav" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="docs.html">Docs</a>
+        <a class="active" href="connections.html" aria-current="page">Connections</a>
+        <a href="https://github.com/nullhex-io/rawtty">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar" aria-label="Page sections">
+      <div class="docs-sidebar-group">
+        <p class="docs-sidebar-title">Connections</p>
+        <ul>
+          <li><a href="#summary" class="is-current">Summary</a></li>
+          <li><a href="#app">The app</a></li>
+          <li><a href="#host">The host tools</a></li>
+          <li><a href="#relay">The push relay</a></li>
+          <li><a href="#website">This website</a></li>
+          <li><a href="#not-covered">Not covered</a></li>
+          <li><a href="#check">Check it yourself</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <article class="docs-content">
+      <section id="summary">
+        <h1>Connections</h1>
+        <p class="docs-intro">
+          Every network connection rawtty makes, what it sends and the code that sends it.
+        </p>
+        <ul>
+          <li>Sessions go over SSH from the phone to your own machine. No server of ours is in between.</li>
+          <li>There is no account, analytics, crash reporting or update check in rawtty's code.</li>
+          <li>Push notifications are the one part that uses a relay. They are optional: without a relay configured on the host, none are sent.</li>
+        </ul>
+      </section>
+
+      <section id="app">
+        <h2>The app</h2>
+        <div class="docs-table-wrap">
+          <table class="docs-table connections">
+            <thead>
+              <tr><th>To</th><th>When</th><th>What is sent</th><th>Code</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Your host, over SSH</td>
+                <td>While the app is open, for the hosts you paired. Also for a short time when a push wakes it.</td>
+                <td>Everything you do with a session: keys, screens, files you attach or open, the session list, push registration and the dev server tunnel. The host key is pinned.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-core/src/ssh.rs">ssh.rs</a></td>
+              </tr>
+              <tr>
+                <td>Apple (iPhone)</td>
+                <td>At start, once notifications are allowed.</td>
+                <td>iOS asks Apple for a push token. Pushes arrive over Apple's service.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/app/ios/Runner/AppDelegate.swift">AppDelegate.swift</a></td>
+              </tr>
+              <tr>
+                <td>Google (Android)</td>
+                <td>At start, in a build with Firebase configured.</td>
+                <td>Firebase Cloud Messaging asks Google for a push token and makes Google's own connections for it. Pushes arrive over Google's service.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/app/android/app/build.gradle.kts">build.gradle.kts</a></td>
+              </tr>
+              <tr>
+                <td>Google Play services (Android)</td>
+                <td>When you scan a pairing code.</td>
+                <td>The scanner is Google's and may be downloaded by Play services. rawtty receives the text of the code.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/app/android/app/src/main/kotlin/io/nullhex/rawtty/MainActivity.kt">MainActivity.kt</a></td>
+              </tr>
+              <tr>
+                <td>The push relay</td>
+                <td>Only when you press the button for it in the push debug drawer, with an address and token you typed in or built into the app.</td>
+                <td>The push token, the platform and the device ID.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/app/lib/push/push_service.dart">push_service.dart</a></td>
+              </tr>
+              <tr>
+                <td>A page you open</td>
+                <td>When you tap a link, or open a dev server's page.</td>
+                <td>A link opens in your browser. A dev server's page comes through the SSH tunnel, but what that page itself loads comes straight from the internet.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-core/src/tunnel.rs">tunnel.rs</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="host">
+        <h2>The host tools</h2>
+        <p><code>rawtty</code>, <code>rawtty-gate</code> and <code>rawtty-notify</code> open no port of their own. The phone reaches them through your SSH server.</p>
+        <div class="docs-table-wrap">
+          <table class="docs-table connections">
+            <thead>
+              <tr><th>To</th><th>When</th><th>What is sent</th><th>Code</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>herdr-core</code>, on the same machine</td>
+                <td>While a phone is connected, and while <code>rawtty-notify</code> runs.</td>
+                <td>Session state and input, over a local Unix socket.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-cli/src/bin/rawtty-gate.rs">rawtty-gate.rs</a>, <a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-cli/src/notify.rs">notify.rs</a></td>
+              </tr>
+              <tr>
+                <td>A dev server, on the same machine</td>
+                <td>While its page is open on the phone.</td>
+                <td>Its traffic. Only <code>127.0.0.1</code> and <code>::1</code>, on ports from 1024.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-cli/src/bin/rawtty-gate.rs">rawtty-gate.rs</a></td>
+              </tr>
+              <tr>
+                <td>The push relay, over HTTPS</td>
+                <td>When a phone registers for push.</td>
+                <td>The phone's push token, the platform and the device ID.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-cli/src/devices.rs">devices.rs</a></td>
+              </tr>
+              <tr>
+                <td>The push relay, over HTTPS</td>
+                <td>When a session blocks, fails or finishes, for each registered phone.</td>
+                <td>The sealed handle for the phone, the encrypted alert, and an ID for the session such as <code>rawtty-t12</code>, which is not encrypted.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-cli/src/notify.rs">notify.rs</a></td>
+              </tr>
+              <tr>
+                <td>Anthropic, Google and OpenAI</td>
+                <td>Every 5 minutes while <code>rawtty-notify</code> runs, and when quota figures are collected with <code>rawtty usage</code> or from the app.</td>
+                <td>rawtty runs the <code>claude</code>, <code>agy</code> and <code>codex</code> tools you have installed and asks for their usage. Those tools contact their own services with your sign-in. A usage script runs too if you configured one, or if there is one at the default path in the code and <code>claude</code> gives no figure.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/rust/rawtty-cli/src/usage.rs">usage.rs</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><code>rawtty doctor</code> prints the relay settings and does not contact the relay.</p>
+      </section>
+
+      <section id="relay">
+        <h2>The push relay</h2>
+        <p>
+          Apple and Google accept pushes only from the holder of the app's push credentials, so the host cannot send them itself. The relay is a Cloudflare Worker that holds those credentials and passes the pushes on.
+        </p>
+        <div class="docs-table-wrap">
+          <table class="docs-table connections">
+            <thead>
+              <tr><th>To</th><th>When</th><th>What is sent</th><th>Code</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Apple Push Notification service</td>
+                <td>For each push to an iPhone.</td>
+                <td>The push token, the encrypted alert, the session ID, and the fixed text "Agent needs attention", which the phone replaces after decrypting.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/relay-spike/src/index.mjs">index.mjs</a></td>
+              </tr>
+              <tr>
+                <td>Google OAuth and Firebase Cloud Messaging</td>
+                <td>For each push to an Android phone.</td>
+                <td>To Cloud Messaging: the push token, the encrypted alert and the session ID. To OAuth: only the relay's own signed sign-in.</td>
+                <td><a href="https://github.com/nullhex-io/rawtty/blob/main/relay-spike/src/index.mjs">index.mjs</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>What the relay can see</h3>
+        <ul>
+          <li>The IP address of the host, when a push is sent, its size, and the session ID. Cloudflare, which runs it, sees the same.</li>
+          <li>The push token and device ID, when they are sealed and each time a push is passed on.</li>
+          <li>Not the alert: its title and text are encrypted on the host for one phone.</li>
+        </ul>
+        <h3>What it keeps</h3>
+        <p>
+          It has no database, and its code writes no log. The host keeps the push token as a sealed handle that only the relay can open. The IP address and device ID are used to limit the number of requests per minute.
+        </p>
+      </section>
+
+      <section id="website">
+        <h2>This website</h2>
+        <p>
+          It is served by GitHub Pages and loads its fonts from Google Fonts, so GitHub and Google see your IP address. It has no analytics and sets no cookies of its own.
+        </p>
+      </section>
+
+      <section id="not-covered">
+        <h2>Not covered</h2>
+        <ul>
+          <li><code>herdr-core</code> is a separate project with its own connections.</li>
+          <li>What runs in your sessions: a coding agent sends your prompts and code to its provider.</li>
+          <li>iOS, Android, TestFlight and Google Play services make connections of their own.</li>
+          <li>The network between the phone and the host, such as a VPN you use to reach it.</li>
+        </ul>
+      </section>
+
+      <section id="check">
+        <h2>Check it yourself</h2>
+        <p>These list the places in the source that open a connection or start another program:</p>
+        <div class="code-block">
+          <pre><code>grep -rnE "TcpStream|UnixStream|ureq|Command::new" rust/*/src
+grep -rnE "package:http|HttpClient|Socket" app/lib --include=*.dart
+grep -rnE "Firebase|Gms|WebView" app/android/app/src/main
+grep -rnE "URLSession|registerForRemote|SFSafari" app/ios --include=*.swift
+grep -n "https://" relay-spike/src/index.mjs</code></pre>
+        </div>
+      </section>
+    </article>
+  </div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
