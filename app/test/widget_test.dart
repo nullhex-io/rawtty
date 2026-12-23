@@ -82,6 +82,18 @@ TextEditingValue _acv(String body, {bool ios = false, int? caret}) {
   );
 }
 
+/// The store saves in the background, and a file written during the delete makes it fail.
+void deleteTemp(Directory dir) {
+  for (var tries = 1; dir.existsSync(); tries++) {
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      if (tries == 20) rethrow;
+      sleep(const Duration(milliseconds: 10));
+    }
+  }
+}
+
 void main() {
   test(
     'FlutterTextInputAdapter handles empty-buffer backspace, sticky Ctrl, and bracketed paste',
@@ -256,7 +268,7 @@ void main() {
     () async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_store_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
 
       final vault = InMemoryNativeVault(tmp.path);
@@ -677,7 +689,7 @@ void main() {
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_app_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() => store.load());
@@ -695,7 +707,7 @@ void main() {
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_app_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final calls = <Object?>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -736,7 +748,7 @@ void main() {
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
@@ -820,7 +832,7 @@ void main() {
 
       final tmp = Directory.systemTemp.createTempSync('rawtty_img_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path)
         ..nextClipboardImage = NativeImagePayload(
@@ -926,7 +938,7 @@ void main() {
 
       final tmp = Directory.systemTemp.createTempSync('rawtty_settings_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path)
         ..nextPickedImage = NativeImagePayload(
@@ -988,7 +1000,7 @@ void main() {
   test('A hidden app gives up its terminal and takes it back when shown', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_hidden_release_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -1044,7 +1056,7 @@ void main() {
   test('A key pressed while watching takes the session over and is not typed', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_watch_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -1113,7 +1125,7 @@ void main() {
   test('A copy from the host is applied only right after typing in the session on screen', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_host_copy_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await store.load();
@@ -1165,7 +1177,7 @@ void main() {
   test('HostController keeps input order and keeps a refused chat prompt', () async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_input_order_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -1479,7 +1491,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_rail_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path);
       final store = AppStateStore(vault: vault);
@@ -1689,7 +1701,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_usage_sheet_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(store.load);
@@ -1754,7 +1766,7 @@ duplicate Telegram loop completely stopped.
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_kb_size_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() async {
@@ -1867,7 +1879,7 @@ duplicate Telegram loop completely stopped.
   testWidgets('Opening the session list or picking a session closes the keyboard', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_tabs_kb_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() async {
@@ -1977,7 +1989,7 @@ duplicate Telegram loop completely stopped.
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_swipe_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(store.load);
@@ -2065,7 +2077,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_usage_pick_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(store.load);
@@ -2140,7 +2152,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_pin_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path);
       final store = AppStateStore(vault: vault);
@@ -2248,7 +2260,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_edge_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -2329,7 +2341,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_strip_header_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -2438,7 +2450,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_nav_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -2714,7 +2726,7 @@ duplicate Telegram loop completely stopped.
   testWidgets('A watched session offers to take over before it answers a prompt', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_watch_ui_test_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -2861,7 +2873,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_prompt_test_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       const host = SavedHost(
@@ -3493,7 +3505,7 @@ duplicate Telegram loop completely stopped.
 
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_copy_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
@@ -3897,7 +3909,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_links_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final vault = InMemoryNativeVault(tmp.path);
       final store = AppStateStore(vault: vault);
@@ -4089,7 +4101,7 @@ duplicate Telegram loop completely stopped.
   testWidgets("A session row's menu shows the changes in its folder", (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_changes_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -4170,7 +4182,7 @@ duplicate Telegram loop completely stopped.
   testWidgets('Search finds a session by its text and opens it', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_search_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() => store.load());
@@ -4244,7 +4256,7 @@ duplicate Telegram loop completely stopped.
   ) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_tasks_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     const host = SavedHost(
@@ -4329,7 +4341,7 @@ duplicate Telegram loop completely stopped.
   testWidgets('Chat lists the prompts and jumps to the one picked', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('rawtty_chat_jump_');
     addTearDown(() {
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      deleteTemp(tmp);
     });
     final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
     await tester.runAsync(() => store.load());
@@ -4422,7 +4434,7 @@ duplicate Telegram loop completely stopped.
     (tester) async {
       final tmp = Directory.systemTemp.createTempSync('rawtty_chat_bottom_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
@@ -4959,7 +4971,7 @@ duplicate Telegram loop completely stopped.
       // 2) Chat View: scroll up into history, then open keyboard (viewInsets.bottom rises) -> auto-scrolls to 0.0!
       final tmp = Directory.systemTemp.createTempSync('rawtty_kb_scroll_');
       addTearDown(() {
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        deleteTemp(tmp);
       });
       final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
       await tester.runAsync(() => store.load());
