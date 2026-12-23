@@ -287,6 +287,67 @@ mod tests {
         assert!(crate::host::host_put_file("h1", "t1", "a.png", oversized).is_err());
     }
 
+    #[test]
+    fn read_file_script_resolves_paths_and_refuses_what_is_not_a_whole_file() {
+        use crate::host::{parse_read_file, read_file_argv, MAX_READ_FILE_BYTES};
+        use std::process::Command;
+        let dir = std::env::temp_dir().join(format!("rawtty-read-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let root = dir.to_str().unwrap();
+        // Run as the host runs it, in `sub`, with the folder above as the home.
+        let read = |path: &str| {
+            let argv = read_file_argv("sub", path)?;
+            let out = Command::new(&argv[0])
+                .args(&argv[1..])
+                .current_dir(dir.join("sub"))
+                .env("HOME", root)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
+            parse_read_file(path, &out.stdout)
+        };
+
+        // Names a shell or a tool could take for something else, and bytes that look like a header.
+        for name in ["a b.txt", "it's \"$(id)\" `id` *.md", "-n", "~", "é\u{202e}.txt", "log:12"] {
+            std::fs::write(dir.join("sub").join(name), b"ok\0/etc/x\0\n\xff\n\n").unwrap();
+            for path in [name.to_string(), format!("~/sub/{name}"), format!("{root}/sub/../sub/{name}")] {
+                let file = read(&path).unwrap();
+                assert_eq!(file.path, format!("{root}/sub/{name}"));
+                assert_eq!((file.data.as_slice(), file.line), (&b"ok\0/etc/x\0\n\xff\n\n"[..], None));
+            }
+        }
+        // The literal name wins; only then is a line number taken off, the shorter one first.
+        std::fs::write(dir.join("sub/log"), b"").unwrap();
+        for (path, name, line) in [("log:7", "log", 7), ("log:7:3", "log", 7), ("log:12:5", "log:12", 5)] {
+            let file = read(path).unwrap();
+            assert_eq!((file.path, file.line), (format!("{root}/sub/{name}"), Some(line)));
+        }
+        std::os::unix::fs::symlink("sub", dir.join("dirlink")).unwrap();
+        std::os::unix::fs::symlink("../dirlink/log", dir.join("sub/link")).unwrap();
+        assert_eq!(read("link:3").unwrap().path, format!("{root}/sub/log"));
+
+        assert!(Command::new("mkfifo").arg(dir.join("sub/pipe")).status().unwrap().success());
+        let size = |n| std::fs::File::create(dir.join("sub/big")).unwrap().set_len(n).unwrap();
+        size(MAX_READ_FILE_BYTES);
+        assert_eq!(read("big").unwrap().data.len() as u64, MAX_READ_FILE_BYTES);
+        size(MAX_READ_FILE_BYTES + 1);
+        for (path, message) in [
+            ("big", format!("Too large to open: {root}/sub/big is 8.1 MB and the limit is 8 MB")),
+            ("pipe", format!("Not a file that can be opened: {root}/sub/pipe is a pipe")),
+            ("~/sub", format!("Not a file that can be opened: {root}/sub is a folder")),
+            ("gone.rs:4", format!("Not found: {root}/sub/gone.rs")),
+        ] {
+            assert_eq!(read(path).unwrap_err(), message);
+        }
+        for path in ["", "a\nb", "a\u{1b}b", &"a".repeat(4097)] {
+            assert!(read(path).is_err());
+        }
+        assert!(read_file_argv("", "a.txt").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[tokio::test]
     async fn framed_handshake_over_duplex_stream() {
         let (mut client, mut server) = tokio::io::duplex(4096);

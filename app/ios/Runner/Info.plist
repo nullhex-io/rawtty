@@ -45,6 +45,8 @@
 	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>rawtty uses the camera to scan QR codes when pairing a host machine.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>rawtty saves an image to your photos when you choose Save Image in the share sheet.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>rawtty connects directly to your herdr-core hosts over your local network via SSH.</string>
 	<key>NSSupportsLiveActivities</key>

@@ -129,6 +129,17 @@ Future<HostGitChanges> hostGitChanges({
   required String cwd,
 }) => RustLib.instance.api.crateApiHostGitChanges(hostId: hostId, cwd: cwd);
 
+/// Reads a file on the host, at most 8 MB. `cwd` is the folder a relative `path` starts from.
+Future<HostFile> hostReadFile({
+  required String hostId,
+  required String cwd,
+  required String path,
+}) => RustLib.instance.api.crateApiHostReadFile(
+  hostId: hostId,
+  cwd: cwd,
+  path: path,
+);
+
 Future<List<RemoteTemplateInfo>> hostListTemplates({required String hostId}) =>
     RustLib.instance.api.crateApiHostListTemplates(hostId: hostId);
 

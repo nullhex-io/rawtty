@@ -3742,6 +3742,52 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  test('Selected text that looks like a file path, and a long press that picks one out', () {
+    for (final path in [
+      'app/lib/ui/x.dart:12:5', '~/dev/a-b_c.md', '/etc/hosts', 'main.rs:7', '.gitignore',
+      'my notes/to do.txt', 'app/(group)/page.tsx', 'song.mp3', 'docs/überblick',
+    ]) {
+      expect(looksLikeFilePath(path), isTrue, reason: path);
+    }
+    for (final other in [
+      '', 'word', ' a/b', 'a/b ', 'a/b\nc/d', 'https://example.com/a.html', 'www.example.com/a',
+      'v1.2.3', '12:30', '//', 'done.', 'main.rs:7:',
+    ]) {
+      expect(looksLikeFilePath(other), isFalse, reason: other);
+    }
+
+    // What a long press on the marked cell takes in: a path without what surrounds it, and
+    // any other word whole, as before.
+    for (final (line, at, selected) in [
+      ('see app/lib/ui/x.dart:12:5 now', 10, 'app/lib/ui/x.dart:12:5'),
+      ('⏺ Update(lib/a.dart)', 12, 'lib/a.dart'),
+      ('⏺ Update(lib/a.dart)', 4, 'Update(lib/a.dart)'),
+      ('(in ~/dev/a-b_c.md:3).', 8, '~/dev/a-b_c.md:3'),
+      ('open "app/(group)/page.tsx",', 8, 'app/(group)/page.tsx'),
+      ('(group)/page.tsx', 9, '(group)/page.tsx'),
+      ('print(self.name),', 8, 'print(self.name),'),
+      ('</div>', 3, '</div>'),
+    ]) {
+      final vm = TerminalViewModel()
+        ..gridRows = [
+          [
+            TerminalRun(
+              startCol: 0,
+              colSpan: line.length,
+              text: line,
+              fgArgb: 0,
+              bgArgb: 0,
+              flags: 0,
+              isWide: false,
+            ),
+          ],
+        ];
+      final (from, to) = vm.wordBoundsAt(0, at);
+      expect(line.substring(from, to + 1), selected);
+      vm.dispose();
+    }
+  });
+
   testWidgets(
     'TerminalCanvasWidget supports inertial fling scroll, tap-to-stop, and tap-to-open hyperlinks',
     (tester) async {

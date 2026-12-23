@@ -40,6 +40,8 @@ const FRAME_COALESCE_INTERVAL: Duration = Duration::from_millis(8);
 const RESIZE_DEBOUNCE_INTERVAL: Duration = Duration::from_millis(120);
 const RPC_TIMEOUT: Duration = Duration::from_secs(12);
 const PUT_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+/// The host gives up on the read itself after 15 s; the rest is for 8 MB on a slow connection.
+const READ_FILE_RPC_TIMEOUT: Duration = Duration::from_secs(75);
 const SEND_RPC_TIMEOUT: Duration = Duration::from_secs(75);
 const PING_TIMEOUT: Duration = Duration::from_secs(4);
 const ATTACH_HISTORY_LINES: u32 = 2000;
@@ -720,6 +722,177 @@ pub fn host_git_changes(host_id: &str, cwd: &str) -> Result<HostGitChanges, Stri
         diff,
         truncated: status_cut || diff_cut,
     })
+}
+
+/// A file read from the host.
+#[derive(Debug, Clone)]
+pub struct HostFile {
+    /// The absolute path with every symbolic link followed.
+    pub path: String,
+    pub data: Vec<u8>,
+    /// The line number, if one was taken off the end of the path that was asked for.
+    pub line: Option<u32>,
+}
+
+/// Below the 8,388,608 bytes of output `machine.exec` keeps, with room for the header.
+pub(crate) const MAX_READ_FILE_BYTES: u64 = 8_000_000;
+const MAX_READ_PATH_BYTES: usize = 4096;
+
+/// Prints NUL-ended fields, a byte no path can hold: a verdict, the path, a detail, then for
+/// "ok" the file itself. `$1` is the most bytes to print; the rest are the paths to try, the
+/// first that exists wins. POSIX only: not every macOS has `readlink -f` or `realpath`.
+const READ_FILE_SCRIPT: &str = r#"
+max=$1
+shift
+while :; do
+  case $1 in
+    '~/'*) p=${HOME:?is not set}/${1#??} ;;
+    /*) p=$1 ;;
+    *) p=${PWD%/}/$1 ;;
+  esac
+  if [ -e "$p" ] || [ $# -eq 1 ]; then break; fi
+  shift
+done
+say() { printf '%s\0%s\0%s\0' "$1" "$p" "$2"; }
+
+if [ ! -e "$p" ]; then
+  case $(LC_ALL=C ls -d "$p" 2>&1) in
+    *'Permission denied') say denied ;;
+    *) say missing ;;
+  esac
+  exit 0
+fi
+kind=
+if [ -d "$p" ]; then kind='a folder'
+elif [ -p "$p" ]; then kind='a pipe'
+elif [ -S "$p" ]; then kind='a socket'
+elif [ -b "$p" ] || [ -c "$p" ]; then kind='a device'
+elif [ ! -f "$p" ]; then kind='not a regular file'
+fi
+if [ -n "$kind" ]; then say kind "$kind"; exit 0; fi
+if [ ! -r "$p" ]; then say denied; exit 0; fi
+
+# The x keeps a newline at the end of a name, which $() would drop.
+n=0
+while [ -L "$p" ] && [ $n -lt 40 ]; do
+  t=$(readlink "$p" && echo x) || exit 1
+  t=${t%?x}
+  case $t in
+    /*) p=$t ;;
+    *) p=${p%/*}/$t ;;
+  esac
+  n=$((n + 1))
+done
+d=$(cd -P "${p%/*}/" && pwd -P && echo x) || exit 1
+d=${d%?x}
+p=${d%/}/${p##*/}
+
+size=$(wc -c <"$p") || exit 1
+if [ $size -ge $max ]; then say large $size; exit 0; fi
+say ok $#
+head -c $max <"$p"
+"#;
+
+/// The paths to try for `path`, in order, each with the line number taken off its end.
+fn read_file_candidates(path: &str) -> Vec<(&str, Option<u32>)> {
+    let mut out = vec![(path, None)];
+    let mut rest = path;
+    for _ in 0..2 {
+        let Some((base, digits)) = rest.rsplit_once(':') else { break };
+        if base.is_empty() || digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            break;
+        }
+        out.push((base, Some(digits.parse().unwrap_or(u32::MAX))));
+        rest = base;
+    }
+    out
+}
+
+pub(crate) fn read_file_argv(cwd: &str, path: &str) -> Result<Vec<String>, String> {
+    if path.is_empty() {
+        return Err("No path to open".into());
+    }
+    if path.len() > MAX_READ_PATH_BYTES {
+        return Err("The path is too long".into());
+    }
+    if path.chars().any(|c| c.is_control()) {
+        return Err("The path has a line break or another control character in it".into());
+    }
+    if cwd.is_empty() && !path.starts_with('/') && !path.starts_with("~/") {
+        return Err(format!("This session's folder is not known, so {path} cannot be found"));
+    }
+    let mut argv: Vec<String> = ["/bin/sh", "-c", READ_FILE_SCRIPT, "rawtty-read"].map(String::from).into();
+    // One byte over the limit shows that a file grew past it after it was measured.
+    argv.push((MAX_READ_FILE_BYTES + 1).to_string());
+    argv.extend(read_file_candidates(path).iter().map(|(p, _)| p.to_string()));
+    Ok(argv)
+}
+
+pub(crate) fn parse_read_file(path: &str, stdout: &[u8]) -> Result<HostFile, String> {
+    let mut fields = stdout.splitn(4, |b| *b == 0);
+    let mut text = || fields.next().map(|f| String::from_utf8_lossy(f).into_owned());
+    let (Some(verdict), Some(found), Some(detail)) = (text(), text(), text()) else {
+        return Err("The host's reply could not be read".into());
+    };
+    let data = fields.next().unwrap_or_default();
+    let too_large = |bytes: u64| {
+        // Rounded up, so that a file just over the limit does not read as being on it.
+        let tenths = bytes.div_ceil(100_000);
+        Err(format!(
+            "Too large to open: {found} is {}.{} MB and the limit is {} MB",
+            tenths / 10,
+            tenths % 10,
+            MAX_READ_FILE_BYTES / 1_000_000,
+        ))
+    };
+    match verdict.as_str() {
+        "ok" if data.len() as u64 > MAX_READ_FILE_BYTES => too_large(data.len() as u64),
+        "ok" => {
+            // The detail is how many paths were left when one existed.
+            let line = detail
+                .parse::<usize>()
+                .ok()
+                .and_then(|left| read_file_candidates(path).into_iter().rev().nth(left.checked_sub(1)?))
+                .and_then(|(_, line)| line);
+            Ok(HostFile { path: found, data: data.to_vec(), line })
+        }
+        "large" => too_large(detail.trim().parse().unwrap_or(MAX_READ_FILE_BYTES + 1)),
+        "missing" => Err(format!("Not found: {found}")),
+        "denied" => Err(format!("No permission to read {found}")),
+        "kind" => Err(format!("Not a file that can be opened: {found} is {detail}")),
+        _ => Err("The host's reply could not be read".into()),
+    }
+}
+
+/// Reads one regular file on the host, whole or not at all. `path` may be absolute, start with
+/// `~/`, or be relative to `cwd`, and may end in `:line` or `:line:column`.
+pub fn host_read_file(host_id: &str, cwd: &str, path: &str) -> Result<HostFile, String> {
+    let mut params = json!({ "argv": read_file_argv(cwd, path)?, "timeout": 15.0 });
+    // Left out where it is not needed: a session's folder that is gone would fail the call.
+    if !path.starts_with('/') && !path.starts_with("~/") {
+        params["cwd"] = json!(cwd);
+    }
+    let too_slow = || format!("Reading {path} took too long");
+    let val = call_host_rpc_blocking(host_id, "machine.exec", params, false, READ_FILE_RPC_TIMEOUT)
+        .map_err(|e| if e.contains("timed out") { too_slow() } else { e })?;
+    if val.get("timed_out").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return Err(too_slow());
+    }
+    let decode = |key: &str| {
+        val.get(key)
+            .and_then(|v| v.as_str())
+            .and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok())
+    };
+    if val.get("code").and_then(|v| v.as_i64()) != Some(0) {
+        let stderr = decode("stderr").unwrap_or_default();
+        let first = String::from_utf8_lossy(&stderr).lines().next().unwrap_or("").trim().to_string();
+        return Err(format!("Could not read {path}: {}", if first.is_empty() { "the host gave no reason" } else { &first }));
+    }
+    let whole = !val.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false);
+    match decode("stdout") {
+        Some(stdout) if whole => parse_read_file(path, &stdout),
+        _ => Err(format!("The host did not send all of {path}")),
+    }
 }
 
 pub fn host_list_templates(host_id: &str) -> Result<Vec<RemoteTemplateInfo>, String> {

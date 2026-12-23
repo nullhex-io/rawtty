@@ -84,6 +84,30 @@ class HostEvent {
           turn == other.turn;
 }
 
+/// A file read from the host.
+class HostFile {
+  /// The absolute path with every symbolic link followed.
+  final String path;
+  final Uint8List data;
+
+  /// The line number, if one was taken off the end of the path that was asked for.
+  final int? line;
+
+  const HostFile({required this.path, required this.data, this.line});
+
+  @override
+  int get hashCode => path.hashCode ^ data.hashCode ^ line.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostFile &&
+          runtimeType == other.runtimeType &&
+          path == other.path &&
+          data == other.data &&
+          line == other.line;
+}
+
 /// The uncommitted work in a session's folder, as git on the host reports it.
 class HostGitChanges {
   /// `git status --short`: one line per changed or untracked file.

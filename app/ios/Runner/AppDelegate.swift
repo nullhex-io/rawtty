@@ -31,6 +31,7 @@ import UserNotifications
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    try? FileManager.default.removeItem(at: Self.shareFolder)
     UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().getNotificationSettings { settings in
       if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
@@ -184,6 +185,13 @@ import UserNotifications
       readClipboardImage(result: result)
     case "pickImage":
       presentNativePhotoPicker(result: result)
+    case "shareFile":
+      guard let name = args?["name"] as? String, !name.isEmpty,
+            let bytes = args?["bytes"] as? FlutterStandardTypedData else {
+        result(FlutterError(code: "BAD_ARGS", message: "name and bytes required", details: nil))
+        return
+      }
+      presentShareSheet(name: name, data: bytes.data, result: result)
     case "setKeepScreenOn":
       UIApplication.shared.isIdleTimerDisabled = (args?["on"] as? Bool) ?? false
       result(nil)
@@ -204,6 +212,47 @@ import UserNotifications
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+
+  /// Holds the one file being shared.
+  private static let shareFolder = FileManager.default.temporaryDirectory
+    .appendingPathComponent("share", isDirectory: true)
+
+  private func presentShareSheet(name: String, data: Data, result: @escaping FlutterResult) {
+    guard let top = topViewController() else {
+      result(FlutterError(code: "NO_UI", message: "No active view controller", details: nil))
+      return
+    }
+    // A second tap while the sheet opens: its file is still needed.
+    if top is UIActivityViewController {
+      result(nil)
+      return
+    }
+    let files = FileManager.default
+    let url = Self.shareFolder.appendingPathComponent(name, isDirectory: false)
+    do {
+      try? files.removeItem(at: Self.shareFolder)
+      try files.createDirectory(at: Self.shareFolder, withIntermediateDirectories: true)
+      try data.write(to: url)
+    } catch {
+      result(FlutterError(code: "SHARE_FAILED", message: error.localizedDescription, details: nil))
+      return
+    }
+    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    // Backing out of one app's own screen returns to the sheet, which still needs the file.
+    sheet.completionWithItemsHandler = { activity, completed, _, _ in
+      if completed || activity == nil {
+        try? FileManager.default.removeItem(at: Self.shareFolder)
+      }
+    }
+    // Without a source UIKit throws where it shows the sheet as a popover.
+    if let popover = sheet.popoverPresentationController {
+      popover.sourceView = top.view
+      popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+      popover.permittedArrowDirections = []
+    }
+    top.present(sheet, animated: true)
+    result(nil)
   }
 
   private func appPrivateAccessGroup() -> String {

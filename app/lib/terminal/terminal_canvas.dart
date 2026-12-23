@@ -780,6 +780,7 @@ class TerminalCanvasWidget extends StatefulWidget {
     this.tapOpensWithoutCursor = true,
     this.onArrowKeys,
     this.onOpenUrl,
+    this.onOpenPath,
     this.fontFamily,
     this.lineHeight = 1.15,
     this.theme,
@@ -812,6 +813,9 @@ class TerminalCanvasWidget extends StatefulWidget {
   final VoidCallback onTap;
   final void Function(int deltaLines) onScrollLines;
   final void Function(String url)? onOpenUrl;
+
+  /// `Open` on a selection that looks like the path of a file.
+  final void Function(String path)? onOpenPath;
 
   /// Whether any tap calls [onTap] while no cursor is on screen. Pass false when the keyboard
   /// can be opened another way, so a tap on scrolled-back text does not bring it up.
@@ -1314,7 +1318,9 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                       .clamp(6.0, double.infinity),
                 );
           final midX = (startX + endX) / 2.0;
-          const barEstWidth = 228.0;
+          final path = widget.viewModel.extractText(sel).trim();
+          final canOpen = widget.onOpenPath != null && looksLikeFilePath(path);
+          final barEstWidth = canOpen ? 282.0 : 228.0;
           final barLeft = (midX - barEstWidth / 2.0).clamp(
             8.0,
             (constraints.maxWidth - barEstWidth - 8.0)
@@ -1409,7 +1415,7 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                 ),
               ),
             ),
-            // Floating Copy / Line / Screen toolbar
+            // Floating Copy / Open / Line / Screen toolbar
             Positioned(
               left: barLeft,
               top: barTop,
@@ -1438,6 +1444,16 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
                           label: 'Copied selection',
                         ),
                       ),
+                      if (canOpen)
+                        _SelActionBtn(
+                          label: 'Open',
+                          accent: resolvedTheme.accentColor,
+                          primary: true,
+                          onTap: () {
+                            _setSelection(null);
+                            widget.onOpenPath!(path);
+                          },
+                        ),
                       _SelActionBtn(
                         label: 'Line',
                         accent: resolvedTheme.textPrimary,

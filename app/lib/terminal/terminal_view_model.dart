@@ -90,7 +90,7 @@ class RawttyUrlDetector {
     var s = raw;
     while (s.isNotEmpty) {
       final last = s[s.length - 1];
-      if (const {'.', ',', ';', ':', '!', '?', "'", '"', '…', '—', '–'}
+      if (const {'.', ',', ';', ':', '!', '?', "'", '"', '`', '…', '—', '–'}
           .contains(last)) {
         s = s.substring(0, s.length - 1);
         continue;
@@ -140,6 +140,23 @@ class RawttyUrlDetector {
     return out;
   }
 }
+
+final _fileExtension = RegExp(r'\.(?=\d*[A-Za-z])[A-Za-z0-9]{1,12}(:\d+){0,2}$');
+final _letterOrDigit = RegExp(r'[\p{L}\p{N}]', unicode: true);
+
+/// Whether selected [text] could be the path of a file on the host, perhaps with `:line` or
+/// `:line:column` after it. Only the host can say whether there is such a file.
+bool looksLikeFilePath(String text) {
+  return text == text.trim() &&
+      !text.contains(RegExp(r'[\x00-\x1f\x7f]')) &&
+      !text.contains('://') &&
+      !text.startsWith('www.') &&
+      text.contains(_letterOrDigit) &&
+      (text.contains('/') || _fileExtension.hasMatch(text));
+}
+
+/// What can stand right before a path: a quote, a bracket, or a call as in `Update(lib/a.dart)`.
+final _pathOpener = RegExp(r"""^(\w*\(|["'`])""");
 
 /// Incremental dirty-row view model fed by `rawtty-core` FRB snapshots.
 class TerminalViewModel extends ChangeNotifier {
@@ -301,7 +318,8 @@ class TerminalViewModel extends ChangeNotifier {
   }
 
   /// Finds the contiguous non-whitespace token covering `(row, col)` so a single
-  /// long-press selects a URL, path, command, or word cleanly.
+  /// long-press selects a URL, path, command, or word cleanly. Quotes, brackets and
+  /// punctuation around a path with a folder in it are left out.
   (int startCol, int endCol) wordBoundsAt(int row, int col) {
     final cells = _rowCells(row);
     if (cells.isEmpty) return (0, 0);
@@ -319,6 +337,20 @@ class TerminalViewModel extends ChangeNotifier {
     var end = c;
     while (end + 1 < cells.length && isWord(end + 1)) {
       end++;
+    }
+    final token = cells.sublist(start, end + 1).join();
+    var from = _pathOpener.stringMatch(token)?.length ?? 0;
+    var path = RawttyUrlDetector.trimTrailingPunctuation(token.substring(from));
+    if (')'.allMatches(path).length > '('.allMatches(path).length) {
+      // The bracket belongs to the path, as in `(app)/page.tsx`.
+      from = 0;
+      path = RawttyUrlDetector.trimTrailingPunctuation(token);
+    }
+    // Everything left out takes one cell a character.
+    final to = end - (token.length - from - path.length);
+    from += start;
+    if (path.contains('/') && looksLikeFilePath(path) && c >= from && c <= to) {
+      return (from, to);
     }
     return (start, end);
   }

@@ -122,6 +122,11 @@ pub fn host_git_changes(host_id: String, cwd: String) -> Result<host::HostGitCha
     host::host_git_changes(&host_id, &cwd)
 }
 
+/// Reads a file on the host, at most 8 MB. `cwd` is the folder a relative `path` starts from.
+pub fn host_read_file(host_id: String, cwd: String, path: String) -> Result<host::HostFile, String> {
+    host::host_read_file(&host_id, &cwd, &path)
+}
+
 pub fn host_list_templates(host_id: String) -> Result<Vec<RemoteTemplateInfo>, String> {
     host::host_list_templates(&host_id)
 }

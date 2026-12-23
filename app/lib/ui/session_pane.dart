@@ -12,6 +12,7 @@ import '../storage/native_vault.dart';
 import '../terminal/terminal_canvas.dart';
 import '../theme/rawtty_theme.dart';
 import 'chat_view.dart';
+import 'file_viewer.dart';
 
 /// Hoisted dual-mode active session viewport (Raw VT | Chat Activity) with:
 /// - Ultra-dense 28dp 1-line header starting flush at `y = 0` (zero wasted top chrome)
@@ -1015,6 +1016,12 @@ class _SessionPaneState extends State<SessionPane> {
                                             unawaited(_openExternalUrl(url)),
                                         onOpenLabelLink: (url) =>
                                             unawaited(_confirmOpenUrl(url)),
+                                        onOpenPath: (path) {
+                                          _foldKeyboard();
+                                          unawaited(
+                                            showFileViewer(context, theme, ctrl, path),
+                                          );
+                                        },
                                         // With the key bar hidden a tap is the only way to
                                         // the keyboard, so it stays when no cursor shows.
                                         tapOpensWithoutCursor: !prefs.showKeybar,

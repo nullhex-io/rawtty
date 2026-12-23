@@ -1223,6 +1223,22 @@ class HostController extends ChangeNotifier {
     return RawttyBridge.hostGitChanges(hostId: host.id, cwd: term.cwd);
   }
 
+  /// Test seam for [readFile]: stands in for asking the host.
+  @visibleForTesting
+  Future<HostFile> Function(String cwd, String path)? readFileOverride;
+
+  /// The file at [path] on the host; a relative one is looked for in [term]'s folder.
+  Future<HostFile> readFile(HostTerminalInfo? term, String path) async {
+    final cwd = term?.cwd ?? '';
+    final override = readFileOverride;
+    if (override != null) return override(cwd, path);
+    final host = _activeHost;
+    if (host == null || _connectionState != 'connected') {
+      throw 'Not connected to the host.';
+    }
+    return RawttyBridge.hostReadFile(hostId: host.id, cwd: cwd, path: path);
+  }
+
   /// Test seam for [searchSessions]: stands in for reading a terminal's text from the host.
   @visibleForTesting
   Future<String> Function(String terminalId)? readTerminalTextOverride;

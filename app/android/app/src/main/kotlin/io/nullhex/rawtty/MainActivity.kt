@@ -2,6 +2,7 @@ package io.nullhex.rawtty
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -69,6 +70,8 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         extractTerminalId(intent)?.let { pendingTerminalId = it }
+        // Not when the system only recreates the screen, perhaps under an open share sheet.
+        if (savedInstanceState == null) ShareFileProvider.clear(applicationContext)
     }
 
     override fun onResume() {
@@ -347,6 +350,16 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
+                "shareFile" -> {
+                    val name = call.argument<String>("name")
+                    val mime = call.argument<String>("mime")
+                    val bytes = call.argument<ByteArray>("bytes")
+                    if (name.isNullOrEmpty() || mime.isNullOrEmpty() || bytes == null) {
+                        result.error("BAD_ARGS", "name, mime and bytes required", null)
+                        return@setMethodCallHandler
+                    }
+                    shareFile(name, mime, bytes, result)
+                }
                 "setKeepScreenOn" -> {
                     val flag = android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                     if (call.argument<Boolean>("on") == true) window.addFlags(flag) else window.clearFlags(flag)
@@ -363,6 +376,22 @@ class MainActivity : FlutterActivity() {
         pendingImagePickResult?.success(null)
         pendingImagePickResult = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun shareFile(name: String, mime: String, bytes: ByteArray, result: MethodChannel.Result) {
+        try {
+            val uri = ShareFileProvider.put(applicationContext, name, mime, bytes)
+            val send = Intent(Intent.ACTION_SEND)
+                .setType(mime)
+                .putExtra(Intent.EXTRA_STREAM, uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // The read grant covers the clip, which also gives the sheet its preview.
+            send.clipData = ClipData.newRawUri(null, uri)
+            startActivity(Intent.createChooser(send, null))
+            result.success(null)
+        } catch (e: Exception) {
+            result.error("SHARE_FAILED", e.message ?: "Could not share the file", null)
+        }
     }
 
     private fun handleGetClipboardImage(result: MethodChannel.Result) {
