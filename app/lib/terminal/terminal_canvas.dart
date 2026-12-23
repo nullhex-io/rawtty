@@ -13,7 +13,6 @@ import 'terminal_view_model.dart';
 
 const int _kRunFlagBold = 1 << 0;
 const int _kRunFlagItalic = 1 << 1;
-const int _kRunFlagFaint = 1 << 2;
 const int _kRunFlagUnderline = 1 << 3;
 const int _kRunFlagStrikethrough = 1 << 4;
 
@@ -278,7 +277,7 @@ class TerminalRowRenderCache {
           baseFg = TerminalPainter._adaptLightFg(baseFg);
         }
       }
-      final fgColor = (run.flags & _kRunFlagFaint) != 0
+      final fgColor = (run.flags & kRunFlagFaint) != 0
           ? baseFg.withValues(alpha: 0.6)
           : baseFg;
 

@@ -169,6 +169,9 @@ bool looksLikeFilePath(String text) {
 /// What can stand right before a path: quotes, brackets, or a call as in `Update(lib/a.dart)`.
 final _pathOpener = RegExp(r"""^(\w*\(|["'`])+""");
 
+/// [TerminalRun.flags] bit of faint text.
+const int kRunFlagFaint = 1 << 2;
+
 /// Incremental dirty-row view model fed by `rawtty-core` FRB snapshots.
 class TerminalViewModel extends ChangeNotifier {
   int cols = 80;
@@ -298,7 +301,7 @@ class TerminalViewModel extends ChangeNotifier {
 
   /// Reconstructs column-indexed cells (`List<String>` of length `cols`) for a visible row.
   /// Wide glyphs occupy their starting column while their trailing continuation cell is empty.
-  List<String> _rowCells(int row) {
+  List<String> _rowCells(int row, {bool skipFaint = false}) {
     final width = cols > 0 ? cols : 80;
     final cells = List<String>.filled(width, ' ');
     if (row < 0 || row >= gridRows.length) return cells;
@@ -306,6 +309,7 @@ class TerminalViewModel extends ChangeNotifier {
     for (final run in gridRows[row]) {
       final start = run.startCol;
       if (start >= width || run.text.isEmpty) continue;
+      if (skipFaint && (run.flags & kRunFlagFaint) != 0) continue;
       if (run.isWide) {
         if (start >= 0 && start < width) {
           cells[start] = run.text;
@@ -442,6 +446,11 @@ class TerminalViewModel extends ChangeNotifier {
     return above != null && below != null ? (above, below) : null;
   }
 
+  // A gutter, an indent, a box's side border or the prompt's mark is not text the cursor can
+  // stand in. In Claude Code a left key at the start of an empty prompt opens another screen.
+  static bool _isTypedText(String c) =>
+      c.trim().isNotEmpty && c != '❯' && !_isBoxDrawingGlyph(c);
+
   /// Rows the cursor has to go down (up when negative) to reach [row] after a tap there, or
   /// null where a tap must not move it. Another row counts only inside an agent's ruled prompt
   /// box: anywhere else an up or down key would recall history, not move through the text.
@@ -450,6 +459,11 @@ class TerminalViewModel extends ChangeNotifier {
     if (row == cursor.y) return 0;
     final box = _promptBoxRules();
     if (box == null || row <= box.$1 || row >= box.$2) return null;
+    // The rest of a suggestion that wrapped, see [cursorStepsTo].
+    if (_rowCells(row).any(_isTypedText) &&
+        !_rowCells(row, skipFaint: true).any(_isTypedText)) {
+      return null;
+    }
     return row - cursor.y;
   }
 
@@ -463,12 +477,14 @@ class TerminalViewModel extends ChangeNotifier {
 
   /// Characters the cursor has to go right (left when negative) to reach [col] on its own
   /// row. A tap beside the text goes to its nearer end; a wide character is one step.
+  ///
+  /// Faint text is not the user's yet: it is a suggestion, and in Claude Code a right key
+  /// into it accepts all of it.
   int cursorStepsTo(int col) {
     final cells = _rowCells(cursor.y);
-    // A gutter, an indent or a box's side border is not text the cursor can stand in.
-    bool isText(String c) => c.trim().isNotEmpty && !_isBoxDrawingGlyph(c);
-    final first = cells.indexWhere(isText);
-    final end = cells.lastIndexWhere(isText) + 1;
+    final typed = _rowCells(cursor.y, skipFaint: true);
+    final first = typed.indexWhere(_isTypedText);
+    final end = typed.lastIndexWhere(_isTypedText) + 1;
     final from = cursor.x.clamp(0, cells.length);
     // The cursor may already sit outside the text (after a typed space): never pull it in.
     final lowest = first < 0 || first > from ? from : first;

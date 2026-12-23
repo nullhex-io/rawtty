@@ -4671,6 +4671,34 @@ duplicate Telegram loop completely stopped.
       await tapCell(0, 2);
       await tapCell(5, 2);
       expect(keys, isEmpty);
+      // Faint text after the cursor is a suggestion, and a right key into it would accept it.
+      TerminalRun run(int col, String text, int flags) => TerminalRun(
+            startCol: col,
+            colSpan: text.length,
+            text: text,
+            fgArgb: 0xFFE6EAF0,
+            bgArgb: 0xFF0C0E12,
+            flags: flags,
+            isWide: false,
+          );
+      vm.applySnapshot(snap(['answer', rule, '> one', '', rule, 'status'], 5, 2));
+      vm.gridRows[2] = [run(0, '> one', 0), run(5, ' and two', kRunFlagFaint)];
+      vm.gridRows[3] = [run(2, 'three', kRunFlagFaint)];
+      await tapCell(2, 9);
+      await tapCell(2, 20);
+      await tapCell(3, 4);
+      expect(keys, isEmpty);
+      await tapCell(2, 3);
+      expect(keys, [(-2, 0)]);
+      // Nor does a tap on the mark of an empty prompt press a left key.
+      keys.clear();
+      vm.applySnapshot(snap(['answer', rule, '❯ ', rule, 'status'], 2, 2));
+      await tapCell(2, 0);
+      expect(keys, isEmpty);
+      // An empty first line is still a line of the text.
+      vm.applySnapshot(snap(['answer', rule, '❯ ', '  two', rule, 'status'], 5, 3));
+      await tapCell(2, 4);
+      expect(keys, [(0, -1)]);
     },
   );
 
