@@ -789,3 +789,47 @@ kbd {
     margin-bottom: 0;
   }
 }
+
+/* The connections page has whole sentences in its cells: columns, or one block per row on a phone. */
+.connections td:first-child {
+  white-space: normal;
+  width: 20%;
+}
+
+.connections td:nth-child(2) {
+  width: 23%;
+}
+
+.connections td:last-child {
+  width: 19%;
+}
+
+@media (max-width: 860px) {
+  .connections thead {
+    display: none;
+  }
+
+  .connections tr {
+    display: block;
+    padding: 12px 0;
+    border-bottom: 1px solid #202028;
+  }
+
+  .connections td,
+  .connections td:first-child,
+  .connections td:nth-child(2),
+  .connections td:last-child {
+    display: block;
+    width: auto;
+    padding: 2px 0;
+    border-bottom: 0;
+  }
+
+  .connections td:first-child {
+    font-weight: 600;
+  }
+
+  .connections td:nth-child(2) {
+    color: var(--fg-dim);
+  }
+}

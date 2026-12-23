@@ -59,7 +59,7 @@ rawtty doctor
 rawtty pair
 ```
 
-Scan the terminal QR payload (`rawtty://pair?...`) in the mobile app and confirm the 6-digit SAS. Full protocol, `push-v1` crypto, and CLI details are in the [documentation](https://nullhex-io.github.io/rawtty/docs.html).
+Scan the terminal QR payload (`rawtty://pair?...`) in the mobile app and confirm the 6-digit SAS. Full protocol, `push-v1` crypto, and CLI details are in the [documentation](https://nullhex-io.github.io/rawtty/docs.html). Every network connection, and what it sends, is listed on the [connections page](https://nullhex-io.github.io/rawtty/connections.html).
 
 ## Architecture
 

@@ -21,6 +21,7 @@
       <nav class="docs-top-nav" aria-label="Primary">
         <a href="index.html">Home</a>
         <a class="active" href="docs.html" aria-current="page">Docs</a>
+        <a href="connections.html">Connections</a>
         <a href="https://github.com/nullhex-io/rawtty">GitHub</a>
       </nav>
     </div>
@@ -170,9 +171,10 @@ Pure-Swift NSE (&lt;5 MB) / Android Keystore FCM          `- writes multi-provid
 
       <section id="security">
         <h2>Security &amp; <code>push-v1</code></h2>
+        <p>What connects to what, and what is sent, is listed on the <a href="connections.html">connections page</a>.</p>
         <ul>
           <li><strong>SSH keys:</strong> Device-bound Ed25519 private keys live in iOS Keychain (<code>kSecAttrAccessibleWhenUnlockedThisDeviceOnly</code>, isolated from the Notification Service Extension access group) and Android Keystore. Host keys are SHA-256 pinned; mismatches halt without auto-retry.</li>
-          <li><strong>Forced-command gate:</strong> Paired keys in <code>~/.ssh/authorized_keys</code> are restricted to <code>rawtty-gate</code>, limiting the SSH channel to <code>herdr-core connect</code> and quota snapshot reads.</li>
+          <li><strong>Forced-command gate:</strong> Paired keys in <code>~/.ssh/authorized_keys</code> are restricted to <code>rawtty-gate</code>, which runs only <code>herdr-core connect</code>, push registration, and a tunnel to dev servers on the host's own loopback address. <code>herdr-core connect</code> gives full use of your sessions, so treat a paired phone as you would a shell login.</li>
           <li><strong>End-to-end encrypted push (<code>push-v1</code>):</strong> <code>rawtty-notify</code> encrypts alert payloads on the host using ephemeral X25519 ECDH + HKDF-SHA256 + XChaCha20-Poly1305 AEAD. The relay forwards opaque ciphertext only. Decryption runs on-device in a pure-Swift NSE (verified <code>&lt;5 MB</code> and zero Flutter/Rust linkage via <code>otool -L</code>) and Android <code>FcmPushService</code>. All three implementations share deterministic test vectors in <code>crypto/push-v1.json</code>.</li>
           <li><strong>Live Activities:</strong> iOS ActivityKit and Android Promoted Live Updates support configurable visibility scopes (<code>needs_input</code> default, <code>needs_input_and_done</code>, <code>all_active</code>, <code>pinned_only</code>) and Lock Screen detail redaction.</li>
         </ul>
@@ -211,7 +213,7 @@ Pure-Swift NSE (&lt;5 MB) / Android Keystore FCM          `- writes multi-provid
               </tr>
               <tr>
                 <td><code>rawtty doctor</code></td>
-                <td>Check <code>herdr-core</code> socket, <code>sshd</code>, <code>rawtty-gate</code> path, <code>authorized_keys</code> permissions, and relay reachability.</td>
+                <td>Check <code>herdr-core</code> socket, <code>sshd</code>, <code>rawtty-gate</code> path, <code>authorized_keys</code> permissions, and print the relay settings.</td>
               </tr>
             </tbody>
           </table>
