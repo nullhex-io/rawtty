@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show DisplayFeatureType;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -357,11 +359,13 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
-  /// The header's buttons as side-strip keys. The first three are the ones kept in view.
+  /// The header's buttons as keys of the side strip ([columnWidth] set) or of the keybar.
+  /// In the strip the first three are kept in view. In the keybar VT, Chat and pin are, and
+  /// the sessions toggle while the list is hidden.
   List<Widget> _headerChips(
     HostController ctrl,
     RawttyThemePreset theme, {
-    required double columnWidth,
+    double? columnWidth,
     required bool isChat,
     required bool isPinned,
     required bool showSettings,
@@ -435,6 +439,62 @@ class _SessionPaneState extends State<SessionPane> {
           onTap: () => _showTasksSheet(context, widget.store, ctrl),
         ),
     ];
+  }
+
+  /// The session's name in the status bar, where the root view padding leaves it empty.
+  Widget _statusBarName(
+    BuildContext context,
+    HostController ctrl,
+    RawttyThemePreset theme,
+    String title,
+  ) {
+    final width = MediaQuery.sizeOf(context).width;
+    final padding = MediaQuery.viewPaddingOf(context);
+    // Measured on a Honor Magic V6: the system's clock and icons end at 28% and start again
+    // at 79% of the width (77% in portrait, after the camera hole), and the handle that moves
+    // the window is in the middle. Android keeps taps here for itself.
+    final left = width * 0.54;
+    // A cutout on the right pushes the system's icons in by its width.
+    var right = width * 0.78 - padding.right;
+    for (final f in MediaQuery.displayFeaturesOf(context)) {
+      if (f.type == DisplayFeatureType.cutout &&
+          f.bounds.top < padding.top &&
+          f.bounds.left > left &&
+          f.bounds.left - 4 < right) {
+        right = f.bounds.left - 4;
+      }
+    }
+    return Positioned.fromRect(
+      rect: Rect.fromLTRB(left, 0, right, padding.top),
+      child: IgnorePointer(
+        child: Row(
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: _connDot(ctrl.connectionState),
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: RawttyFontPreset.byId(widget.store.prefs.fontId).resolveFamily(),
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: theme.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// The keybar keys, shared by the row above the keyboard and the side-strip column
@@ -587,12 +647,35 @@ class _SessionPaneState extends State<SessionPane> {
 
         final strip = widget.sideKeyStrip;
         final spare = widget.sideKeySpare;
-        final rootPadding = MediaQuery.viewPaddingOf(context);
-        final statusBarHeight = rootPadding.top;
-        final windowWidth = MediaQuery.sizeOf(context).width;
+        final statusBarHeight = MediaQuery.viewPaddingOf(context).top;
         // The name needs a status bar to sit in; without one the header row stays.
         final headerInStrip = strip != null && statusBarHeight >= 24.0;
         final sideKeys = prefs.showKeybar && sideStrip != null && !isChat;
+        // An unfolded Android phone in portrait: the name goes to the status bar and the
+        // buttons to the keybar. Chat and a dead session have no keybar to use, so the row
+        // stays there.
+        final headerInKeybar = strip == null &&
+            widget.isWideSplit &&
+            prefs.showKeybar &&
+            !isChat &&
+            !sessionDown &&
+            defaultTargetPlatform == TargetPlatform.android &&
+            MediaQuery.orientationOf(context) == Orientation.portrait &&
+            statusBarHeight >= 24.0;
+
+        // Built here: an overlay child's own context can have another MediaQuery.
+        final statusBarName = headerInStrip || headerInKeybar
+            ? _statusBarName(context, ctrl, theme, title)
+            : null;
+        final headerKeys = headerInKeybar
+            ? _headerChips(
+                ctrl,
+                theme,
+                isChat: isChat,
+                isPinned: isPinned,
+                showSettings: showHeaderSettings,
+              )
+            : const <Widget>[];
 
         return Column(
           children: [
@@ -623,47 +706,7 @@ class _SessionPaneState extends State<SessionPane> {
                   final scrolled = header.skip(fixed.length).toList();
                   return Stack(
                     children: [
-                      if (headerInStrip)
-                        // Measured on a Honor Magic V6: the system's clock and icons end at
-                        // 28% and start again at 79% of the width, and the handle that moves
-                        // the window is in the middle. Android keeps taps here for itself.
-                        Positioned.fromRect(
-                          rect: Rect.fromLTRB(
-                            windowWidth * 0.54,
-                            0,
-                            // A cutout on the right pushes the system's icons in by its width.
-                            windowWidth * 0.78 - rootPadding.right,
-                            statusBarHeight,
-                          ),
-                          child: IgnorePointer(
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 7,
-                                  height: 7,
-                                  decoration: BoxDecoration(
-                                    color: _connDot(ctrl.connectionState),
-                                    shape: BoxShape.circle,
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: fontFamily,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: theme.textPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      ?statusBarName,
                       if (spare != null)
                         Positioned.fromRect(
                           rect: spare,
@@ -702,9 +745,15 @@ class _SessionPaneState extends State<SessionPane> {
                   );
                 },
                 child: const SizedBox.shrink(),
+              )
+            else if (headerInKeybar)
+              OverlayPortal(
+                controller: _sideKeysPortal,
+                overlayChildBuilder: (_) => Stack(children: [?statusBarName]),
+                child: const SizedBox.shrink(),
               ),
             // Clean 36dp top header with comfortable touch targets (font sizing lives in Settings)
-            if (!headerInStrip)
+            if (!headerInStrip && !headerInKeybar)
             Container(
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1110,11 +1159,25 @@ class _SessionPaneState extends State<SessionPane> {
                               left: 4,
                               right: 4,
                             ),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children: _keyChips(ctrl, theme, isBlocked),
-                              ),
+                            child: Row(
+                              children: [
+                                // The open session list has its own button to hide it.
+                                if (headerInKeybar && widget.isSidebarCollapsed)
+                                  headerKeys.first,
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: [
+                                        ..._keyChips(ctrl, theme, isBlocked),
+                                        ...headerKeys.skip(4),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                // VT, Chat and pin stay in view; the rest scrolls.
+                                ...headerKeys.skip(1).take(3),
+                              ],
                             ),
                           ),
                         ],
