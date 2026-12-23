@@ -933,7 +933,8 @@ class HostController extends ChangeNotifier {
     }
     _lastCopyAt = now;
     _lastCopyText = ev.detail;
-    final apply = _lastTypedTid == _selectedTerminalId &&
+    final apply = ev.detail != null &&
+        _lastTypedTid == _selectedTerminalId &&
         now.difference(_lastTypedAt) <= const Duration(seconds: 3) &&
         now.difference(_lastCopyAppliedAt) >= const Duration(seconds: 1);
     if (apply) _lastCopyAppliedAt = now;

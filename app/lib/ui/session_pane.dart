@@ -97,13 +97,22 @@ class _SessionPaneState extends State<SessionPane> {
   }
 
   void _showHostCopy(String? text, {required bool apply}) {
+    // Settings or a sheet covers the session, so it is not what the user is looking at.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     final term = widget.controller.selectedTerminal;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (term == null || messenger == null) return;
     final name = SessionClassifier.displayTitle(term);
-    final flat = text?.trim().replaceAll(RegExp(r'\s+'), ' ') ?? '';
-    final chars = flat.characters;
-    final preview = chars.length > 40 ? '${chars.take(40)}…' : flat;
+    // The start alone could pass for all of it, and invisible or direction-changing
+    // characters could make it read as something else.
+    final flat = (text ?? '')
+        .replaceAll(RegExp('[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .characters;
+    final lines = '\n'.allMatches((text ?? '').trimRight()).length + 1;
+    final size = lines > 1 ? '$lines lines' : '${flat.length} characters';
+    final preview = lines > 1 || flat.length > 40 ? '${flat.take(40)}… ($size)' : '$flat';
     if (text != null && apply) unawaited(Clipboard.setData(ClipboardData(text: text)));
     messenger
       ..hideCurrentSnackBar()
