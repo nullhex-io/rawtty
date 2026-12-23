@@ -389,7 +389,10 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
                         child: buildSidebar(inDrawer: true),
                       ),
                     ),
-              endDrawer: PushDebugDrawer(pushService: widget.pushService),
+              endDrawer: PushDebugDrawer(
+                pushService: widget.pushService,
+                routes: [for (final h in widget.store.hosts) ...h.routes],
+              ),
               // Root viewPadding applied ONCE so Dynamic Island/right-bar NEVER overlaps content
               // and vertical top space (`top == 0` on Duo) starts cleanly edge-to-edge.
               body: Padding(

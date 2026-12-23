@@ -1,14 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../core/deep_link_router.dart';
 import 'push_service.dart';
 
 /// Minimal Spike B debug drawer for inspecting device X25519 pubkey, sealing push token
 /// against `relay-spike`, and copying the `scripts/spike-b-send.sh` command.
 class PushDebugDrawer extends StatefulWidget {
-  const PushDebugDrawer({super.key, required this.pushService});
+  const PushDebugDrawer({super.key, required this.pushService, this.routes = const []});
 
   final PushService pushService;
+
+  /// Addresses of the saved hosts, for the throwaway watch button test.
+  final List<String> routes;
 
   @override
   State<PushDebugDrawer> createState() => _PushDebugDrawerState();
@@ -88,6 +92,22 @@ class _PushDebugDrawerState extends State<PushDebugDrawer> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                ElevatedButton(
+                  onPressed: () async {
+                    await kRawttyPushChannel.invokeMethod<void>(
+                      'scheduleWatchTest',
+                      {'routes': widget.routes},
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Lock the iPhone now. First test in 30 seconds.'),
+                      ),
+                    );
+                  },
+                  child: const Text('Test Watch Buttons'),
                 ),
                 const SizedBox(height: 10),
                 _CopyRow(

@@ -32,6 +32,7 @@ import UserNotifications
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
+    WatchButtonTest.shared.registerCategory()
     UNUserNotificationCenter.current().getNotificationSettings { settings in
       if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
         DispatchQueue.main.async {
@@ -64,6 +65,10 @@ import UserNotifications
         }
       case "requestPushPermission":
         self.requestPushPermission(result: result)
+      case "scheduleWatchTest":
+        let args = call.arguments as? [String: Any] ?? [:]
+        WatchButtonTest.shared.schedule(routes: args["routes"] as? [String] ?? [])
+        result(nil)
       case "getInitialTerminalId":
         self.dartPushReady = true
         let tid = self.pendingTerminalId
@@ -605,6 +610,7 @@ import UserNotifications
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
+    if WatchButtonTest.shared.handle(response, completion: completionHandler) { return }
     let userInfo = response.notification.request.content.userInfo
     if let tid = userInfo["terminal_id"] as? String, !tid.isEmpty {
       deliverTerminalDeepLink(tid)
