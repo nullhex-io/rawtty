@@ -969,6 +969,11 @@ class _TerminalCanvasWidgetState extends State<TerminalCanvasWidget>
       return;
     }
     final down = _selectionTop - vm.historyTop;
+    if (down != 0 && widget.onSelectionText == null) {
+      // Nothing here can read the lines that leave the view: a copy would miss them.
+      _setSelection(null);
+      return;
+    }
     final moved = sel.movedBy(down);
     final rows = vm.selectedRows(moved);
     // Selected text that changed in place: drop the selection rather than copy other text.

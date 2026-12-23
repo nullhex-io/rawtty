@@ -5762,7 +5762,7 @@ duplicate Telegram loop completely stopped.
       WidgetTester tester,
       TerminalViewModel vm, {
       required void Function(int) onScrollHistory,
-      required List<List<int>> copies,
+      List<List<int>>? copies,
       double height = 400,
     }) async {
       await tester.pumpWidget(
@@ -5780,10 +5780,12 @@ duplicate Telegram loop completely stopped.
                   onTap: () {},
                   onScrollLines: (_) {},
                   onScrollHistory: onScrollHistory,
-                  onSelectionText: (epoch, startRow, startCol, endRow, endCol) async {
-                    copies.add([epoch, startRow, startCol, endRow, endCol]);
-                    throw 'too long';
-                  },
+                  onSelectionText: copies == null
+                      ? null
+                      : (epoch, startRow, startCol, endRow, endCol) async {
+                          copies.add([epoch, startRow, startCol, endRow, endCol]);
+                          throw 'too long';
+                        },
                 ),
               ),
             ),
@@ -5872,6 +5874,15 @@ duplicate Telegram loop completely stopped.
       await tester.pump();
       expect(find.text('Copy'), findsOneWidget);
       vm.applySnapshot(at(50, epoch: 8));
+      await tester.pump();
+      expect(find.text('Copy'), findsNothing);
+
+      // Where only the lines in view can be copied, it does not follow them out of it.
+      await pumpCanvas(tester, vm, onScrollHistory: (_) {});
+      await tester.longPressAt(origin + Offset(4, cellH * 5.5));
+      await tester.pump();
+      expect(find.text('Copy'), findsOneWidget);
+      vm.applySnapshot(at(53, epoch: 8));
       await tester.pump();
       expect(find.text('Copy'), findsNothing);
       vm.dispose();
