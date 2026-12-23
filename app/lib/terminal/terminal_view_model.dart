@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/widgets.dart' show ChangeNotifier, StringCharacters;
 
 import '../core/rust_bridge.dart';
 
-/// Immutable `(row, col)` cell coordinate in the visible terminal grid.
+/// Immutable `(row, col)` cell coordinate, counted from the top of the visible terminal grid.
+/// The end of a selection may lie outside it: a negative row is above the view.
 class TerminalCellPos {
   const TerminalCellPos(this.row, this.col);
 
@@ -21,7 +24,7 @@ class TerminalCellPos {
   int get hashCode => Object.hash(row, col);
 }
 
-/// Inclusive cell selection range (`start`..`end`) on the visible terminal grid.
+/// Inclusive cell selection range (`start`..`end`).
 class TerminalSelection {
   const TerminalSelection({required this.anchor, required this.extent});
 
@@ -30,6 +33,14 @@ class TerminalSelection {
 
   TerminalCellPos get start => anchor <= extent ? anchor : extent;
   TerminalCellPos get end => anchor <= extent ? extent : anchor;
+
+  /// The same cells once their text has moved [rows] down the view (up when negative).
+  TerminalSelection movedBy(int rows) => rows == 0
+      ? this
+      : TerminalSelection(
+          anchor: TerminalCellPos(anchor.row + rows, anchor.col),
+          extent: TerminalCellPos(extent.row + rows, extent.col),
+        );
 
   @override
   bool operator ==(Object other) =>
@@ -185,6 +196,10 @@ class TerminalViewModel extends ChangeNotifier {
   bool altScreen = false;
   bool bracketedPaste = false;
   bool appCursorKeys = false;
+
+  /// See [TerminalSnapshot.historyTop] and [TerminalSnapshot.historyEpoch].
+  int historyTop = 0;
+  int historyEpoch = 0;
   int paintVersion = 0;
   int contentVersion = 0;
   int _cachedUrlVersion = -1;
@@ -204,6 +219,8 @@ class TerminalViewModel extends ChangeNotifier {
     altScreen = false;
     bracketedPaste = false;
     appCursorKeys = false;
+    historyTop = 0;
+    historyEpoch = 0;
     paintVersion = nextVer;
     contentVersion++;
     notifyListeners();
@@ -246,6 +263,8 @@ class TerminalViewModel extends ChangeNotifier {
     altScreen = snap.altScreen;
     bracketedPaste = snap.bracketedPaste;
     appCursorKeys = snap.appCursorKeys;
+    historyTop = snap.historyTop;
+    historyEpoch = snap.historyEpoch;
 
     final gridReplaced = resized || snap.fullRedraw || gridRows.length != rows;
     if (gridReplaced) {
@@ -355,21 +374,16 @@ class TerminalViewModel extends ChangeNotifier {
     return (start, end);
   }
 
-  /// Extracts exact selected text across `[sel.start..sel.end]` inclusive.
-  String extractText(TerminalSelection sel) {
-    if (gridRows.isEmpty) return '';
-    final sRow = sel.start.row.clamp(0, gridRows.length - 1);
-    final eRow = sel.end.row.clamp(0, gridRows.length - 1);
-    final lines = <String>[];
-    for (var r = sRow; r <= eRow; r++) {
+  /// The selected text of each row of the view that [sel] covers, by row.
+  Map<int, String> selectedRows(TerminalSelection sel) {
+    final out = <int, String>{};
+    final last = math.min(sel.end.row, gridRows.length - 1);
+    for (var r = math.max(sel.start.row, 0); r <= last; r++) {
       final cells = _rowCells(r);
-      if (cells.isEmpty) {
-        lines.add('');
-        continue;
-      }
-      final fromCol = (r == sRow ? sel.start.col : 0).clamp(0, cells.length - 1);
-      final toCol =
-          (r == eRow ? sel.end.col : cells.length - 1).clamp(fromCol, cells.length - 1);
+      final fromCol =
+          (r == sel.start.row ? sel.start.col : 0).clamp(0, cells.length - 1);
+      final toCol = (r == sel.end.row ? sel.end.col : cells.length - 1)
+          .clamp(fromCol, cells.length - 1);
       // If selection starts on the trailing half of a wide glyph, include the glyph itself.
       final adjFrom =
           (cells[fromCol].isEmpty && fromCol > 0) ? fromCol - 1 : fromCol;
@@ -377,10 +391,13 @@ class TerminalViewModel extends ChangeNotifier {
       for (var c = adjFrom; c <= toCol; c++) {
         buf.write(cells[c]);
       }
-      lines.add(buf.toString().trimRight());
+      out[r] = buf.toString().trimRight();
     }
-    return lines.join('\n');
+    return out;
   }
+
+  /// Extracts the selected text in view across `[sel.start..sel.end]` inclusive.
+  String extractText(TerminalSelection sel) => selectedRows(sel).values.join('\n');
 
   /// Extracts all visible screen lines cleanly (trimming trailing blank rows).
   String extractVisibleScreen() {

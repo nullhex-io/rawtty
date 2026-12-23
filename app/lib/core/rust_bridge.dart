@@ -155,6 +155,30 @@ class RawttyBridge {
     return frb.hostScrollTerminal(hostId: hostId, deltaLines: deltaLines);
   }
 
+  static Future<void> hostScrollHistory(String hostId, int deltaLines) async {
+    await ensureInitialized();
+    return frb.hostScrollHistory(hostId: hostId, deltaLines: deltaLines);
+  }
+
+  static Future<String> hostSelectionText({
+    required String hostId,
+    required int epoch,
+    required int startRow,
+    required int startCol,
+    required int endRow,
+    required int endCol,
+  }) async {
+    await ensureInitialized();
+    return frb.hostSelectionText(
+      hostId: hostId,
+      epoch: epoch,
+      startRow: startRow,
+      startCol: startCol,
+      endRow: endRow,
+      endCol: endCol,
+    );
+  }
+
   static Future<PromptSendOutcome> hostSendPrompt({
     required String hostId,
     required String terminalId,

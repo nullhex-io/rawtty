@@ -72,7 +72,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1618685836;
+  int get rustContentHash => 735430584;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -188,9 +188,23 @@ abstract class RustLibApi extends BaseApi {
     required int lines,
   });
 
+  Future<void> crateApiHostScrollHistory({
+    required String hostId,
+    required int deltaLines,
+  });
+
   Future<void> crateApiHostScrollTerminal({
     required String hostId,
     required int deltaLines,
+  });
+
+  Future<String> crateApiHostSelectionText({
+    required String hostId,
+    required int epoch,
+    required int startRow,
+    required int startCol,
+    required int endRow,
+    required int endCol,
   });
 
   Future<void> crateApiHostSendInput({
@@ -957,7 +971,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiHostScrollTerminal({
+  Future<void> crateApiHostScrollHistory({
     required String hostId,
     required int deltaLines,
   }) {
@@ -978,6 +992,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_String,
         ),
+        constMeta: kCrateApiHostScrollHistoryConstMeta,
+        argValues: [hostId, deltaLines],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHostScrollHistoryConstMeta => const TaskConstMeta(
+    debugName: "host_scroll_history",
+    argNames: ["hostId", "deltaLines"],
+  );
+
+  @override
+  Future<void> crateApiHostScrollTerminal({
+    required String hostId,
+    required int deltaLines,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(hostId, serializer);
+          sse_encode_i_32(deltaLines, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_String,
+        ),
         constMeta: kCrateApiHostScrollTerminalConstMeta,
         argValues: [hostId, deltaLines],
         apiImpl: this,
@@ -988,6 +1036,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiHostScrollTerminalConstMeta => const TaskConstMeta(
     debugName: "host_scroll_terminal",
     argNames: ["hostId", "deltaLines"],
+  );
+
+  @override
+  Future<String> crateApiHostSelectionText({
+    required String hostId,
+    required int epoch,
+    required int startRow,
+    required int startCol,
+    required int endRow,
+    required int endCol,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(hostId, serializer);
+          sse_encode_u_32(epoch, serializer);
+          sse_encode_u_32(startRow, serializer);
+          sse_encode_u_16(startCol, serializer);
+          sse_encode_u_32(endRow, serializer);
+          sse_encode_u_16(endCol, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_String,
+        ),
+        constMeta: kCrateApiHostSelectionTextConstMeta,
+        argValues: [hostId, epoch, startRow, startCol, endRow, endCol],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiHostSelectionTextConstMeta => const TaskConstMeta(
+    debugName: "host_selection_text",
+    argNames: ["hostId", "epoch", "startRow", "startCol", "endRow", "endCol"],
   );
 
   @override
@@ -1008,7 +1098,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1044,7 +1134,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1084,7 +1174,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1116,7 +1206,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1147,7 +1237,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1177,7 +1267,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1207,7 +1297,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1235,7 +1325,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1269,7 +1359,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1303,7 +1393,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1333,7 +1423,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1367,7 +1457,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1401,7 +1491,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1430,7 +1520,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1961,8 +2051,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TerminalSnapshot dco_decode_terminal_snapshot(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return TerminalSnapshot(
       fullRedraw: dco_decode_bool(arr[0]),
       cols: dco_decode_u_16(arr[1]),
@@ -1976,6 +2066,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       altScreen: dco_decode_bool(arr[9]),
       bracketedPaste: dco_decode_bool(arr[10]),
       appCursorKeys: dco_decode_bool(arr[11]),
+      historyTop: dco_decode_u_32(arr[12]),
+      historyEpoch: dco_decode_u_32(arr[13]),
     );
   }
 
@@ -2706,6 +2798,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_altScreen = sse_decode_bool(deserializer);
     var var_bracketedPaste = sse_decode_bool(deserializer);
     var var_appCursorKeys = sse_decode_bool(deserializer);
+    var var_historyTop = sse_decode_u_32(deserializer);
+    var var_historyEpoch = sse_decode_u_32(deserializer);
     return TerminalSnapshot(
       fullRedraw: var_fullRedraw,
       cols: var_cols,
@@ -2719,6 +2813,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       altScreen: var_altScreen,
       bracketedPaste: var_bracketedPaste,
       appCursorKeys: var_appCursorKeys,
+      historyTop: var_historyTop,
+      historyEpoch: var_historyEpoch,
     );
   }
 
@@ -3350,6 +3446,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.altScreen, serializer);
     sse_encode_bool(self.bracketedPaste, serializer);
     sse_encode_bool(self.appCursorKeys, serializer);
+    sse_encode_u_32(self.historyTop, serializer);
+    sse_encode_u_32(self.historyEpoch, serializer);
   }
 
   @protected

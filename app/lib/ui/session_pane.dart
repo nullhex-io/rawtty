@@ -1012,6 +1012,8 @@ class _SessionPaneState extends State<SessionPane> {
                                         },
                                         onArrowKeys: _pressArrowKeys,
                                         onScrollLines: ctrl.scrollTerminal,
+                                        onScrollHistory: ctrl.scrollHistory,
+                                        onSelectionText: ctrl.selectionText,
                                         onOpenUrl: (url) =>
                                             unawaited(_openExternalUrl(url)),
                                         onOpenLabelLink: (url) =>

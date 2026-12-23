@@ -85,6 +85,34 @@ Future<void> hostScrollTerminal({
   deltaLines: deltaLines,
 );
 
+/// Scrolls the history kept on the phone. Does nothing where the program does its own
+/// scrolling, and never sends anything to the host.
+Future<void> hostScrollHistory({
+  required String hostId,
+  required int deltaLines,
+}) => RustLib.instance.api.crateApiHostScrollHistory(
+  hostId: hostId,
+  deltaLines: deltaLines,
+);
+
+/// The text of the attached terminal between two cells, both included. Rows are the numbers
+/// of `TerminalSnapshot::history_top`, valid for `epoch` only.
+Future<String> hostSelectionText({
+  required String hostId,
+  required int epoch,
+  required int startRow,
+  required int startCol,
+  required int endRow,
+  required int endCol,
+}) => RustLib.instance.api.crateApiHostSelectionText(
+  hostId: hostId,
+  epoch: epoch,
+  startRow: startRow,
+  startCol: startCol,
+  endRow: endRow,
+  endCol: endCol,
+);
+
 Future<PromptSendOutcome> hostSendPrompt({
   required String hostId,
   required String terminalId,

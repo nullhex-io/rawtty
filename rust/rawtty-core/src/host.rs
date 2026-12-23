@@ -340,6 +340,17 @@ enum HostCmd {
         attach_gen: u64,
         terminal_id: String,
         delta_lines: i32,
+        /// Never sends the scroll to the program.
+        history_only: bool,
+    },
+    SelectionText {
+        conn_epoch: u64,
+        attach_gen: u64,
+        terminal_id: String,
+        epoch: u32,
+        start: (u32, u16),
+        end: (u32, u16),
+        reply: oneshot::Sender<Result<String, String>>,
     },
     Rpc {
         method: String,
@@ -508,7 +519,11 @@ pub fn host_send_resize(
     Ok(())
 }
 
-pub fn host_scroll_terminal(host_id: &str, delta_lines: i32) -> Result<(), String> {
+pub fn host_scroll_terminal(
+    host_id: &str,
+    delta_lines: i32,
+    history_only: bool,
+) -> Result<(), String> {
     let entry = get_entry(host_id)?;
     let Some((conn_epoch, attach_gen, terminal_id)) = entry.input_gate.snapshot_ready() else {
         return Ok(());
@@ -518,8 +533,40 @@ pub fn host_scroll_terminal(host_id: &str, delta_lines: i32) -> Result<(), Strin
         attach_gen,
         terminal_id,
         delta_lines,
+        history_only,
     });
     Ok(())
+}
+
+pub fn host_selection_text(
+    host_id: &str,
+    epoch: u32,
+    start: (u32, u16),
+    end: (u32, u16),
+) -> Result<String, String> {
+    const LOST: &str = "The session is not connected";
+    let entry = get_entry(host_id)?;
+    let (conn_epoch, attach_gen, terminal_id) = entry.input_gate.snapshot_ready().ok_or(LOST)?;
+    let (reply, rx) = oneshot::channel();
+    entry
+        .cmd_tx
+        .try_send(HostCmd::SelectionText {
+            conn_epoch,
+            attach_gen,
+            terminal_id,
+            epoch,
+            start,
+            end,
+            reply,
+        })
+        .map_err(|_| "Host command queue busy".to_string())?;
+    // An unanswered command is dropped when the connection or the attach has gone.
+    runtime().block_on(async move {
+        match timeout(PING_TIMEOUT, rx).await {
+            Ok(Ok(res)) => res,
+            _ => Err(LOST.into()),
+        }
+    })
 }
 
 fn call_host_rpc_blocking(
@@ -2323,10 +2370,33 @@ where
                         Instant::now() + RESIZE_DEBOUNCE_INTERVAL,
                     ));
                 }
-                Some(HostCmd::Scroll { conn_epoch: ep, attach_gen: gen, terminal_id, delta_lines }) => {
+                Some(HostCmd::SelectionText {
+                    conn_epoch: ep,
+                    attach_gen: gen,
+                    terminal_id,
+                    epoch,
+                    start,
+                    end,
+                    reply,
+                }) => {
                     if let Some(ref mut att) = active_attach {
                         if ep == conn_epoch && att.attach_gen == gen && att.terminal_id == terminal_id {
-                            if let Some(bytes) = att.vt.encode_scroll_bytes(delta_lines) {
+                            let _ = reply.send(att.vt.selection_text(epoch, start, end));
+                        }
+                    }
+                }
+                Some(HostCmd::Scroll {
+                    conn_epoch: ep,
+                    attach_gen: gen,
+                    terminal_id,
+                    delta_lines,
+                    history_only,
+                }) => {
+                    if let Some(ref mut att) = active_attach {
+                        if ep == conn_epoch && att.attach_gen == gen && att.terminal_id == terminal_id {
+                            if history_only {
+                                att.dirty_pending |= att.vt.scroll_history(delta_lines as isize);
+                            } else if let Some(bytes) = att.vt.encode_scroll_bytes(delta_lines) {
                                 if !bytes.is_empty() {
                                     let _ = norm_tx.try_send(Frame::data(att.channel, bytes));
                                 }

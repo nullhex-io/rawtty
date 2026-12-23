@@ -5722,6 +5722,160 @@ duplicate Telegram loop completely stopped.
       ios.detach();
     },
   );
+
+  group('selection past the edge of the screen', () {
+    // A view of 20 rows onto a history of 100 numbered lines.
+    TerminalSnapshot at(int top, {int epoch = 7, String Function(int)? text}) => TerminalSnapshot(
+          cols: 40,
+          rows: 20,
+          defaultFgArgb: 0xFFE6EAF0,
+          defaultBgArgb: 0xFF0C0E12,
+          cursor: const CursorSnapshot(x: 0, y: 0, visible: false, style: 1),
+          dirtyRows: [
+            for (var y = 0; y < 20; y++)
+              DirtyRow(
+                y: y,
+                runs: [
+                  TerminalRun(
+                    startCol: 0,
+                    colSpan: 8,
+                    text: text?.call(top + y) ?? 'line ${100 + top + y}',
+                    fgArgb: 0xFFE6EAF0,
+                    bgArgb: 0xFF0C0E12,
+                    flags: 0,
+                    isWide: false,
+                  ),
+                ],
+              ),
+          ],
+          fullRedraw: true,
+          title: '',
+          altScreen: false,
+          bracketedPaste: false,
+          appCursorKeys: false,
+          historyTop: top,
+          historyEpoch: epoch,
+        );
+
+    Future<(Offset, double)> pumpCanvas(
+      WidgetTester tester,
+      TerminalViewModel vm, {
+      required void Function(int) onScrollHistory,
+      required List<List<int>> copies,
+      double height = 400,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 360,
+                height: height,
+                child: TerminalCanvasWidget(
+                  viewModel: vm,
+                  fontSize: 12,
+                  onGridSizeChanged: (_, _) {},
+                  onTap: () {},
+                  onScrollLines: (_) {},
+                  onScrollHistory: onScrollHistory,
+                  onSelectionText: (epoch, startRow, startCol, endRow, endCol) async {
+                    copies.add([epoch, startRow, startCol, endRow, endCol]);
+                    throw 'too long';
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final dpr = tester.view.devicePixelRatio;
+      final cell = TerminalCellMetrics.measure(fontSize: 12, devicePixelRatio: dpr);
+      return (tester.getTopLeft(find.byType(TerminalCanvasWidget)), cell.cellHeight);
+    }
+
+    testWidgets('dragging to the edge scrolls and extends until the finger lifts', (tester) async {
+      final vm = TerminalViewModel()..applySnapshot(at(50));
+      final scrolls = <int>[];
+      final copies = <List<int>>[];
+      // Shorter than the 20 rows, as with the keyboard open: rows 10 to 19 show.
+      final cellH = TerminalCellMetrics.measure(
+        fontSize: 12,
+        devicePixelRatio: tester.view.devicePixelRatio,
+      ).cellHeight;
+      final (origin, _) = await pumpCanvas(
+        tester,
+        vm,
+        height: cellH * 10,
+        copies: copies,
+        onScrollHistory: (n) {
+          scrolls.add(n);
+          vm.applySnapshot(at((vm.historyTop + n).clamp(0, 80)));
+        },
+      );
+
+      // From "line" of number 65 (view row 5) up into the top row.
+      final drag = await tester.startGesture(origin + Offset(4, cellH * 5.5));
+      await tester.pump(const Duration(milliseconds: 600));
+      await drag.moveTo(origin + Offset(4, cellH * 0.9));
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(scrolls, isNotEmpty);
+      expect(scrolls.every((n) => n == -1), isTrue);
+      // Deeper is faster.
+      await drag.moveTo(origin + Offset(4, -cellH * 2));
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(scrolls.last, lessThan(-1));
+
+      await drag.up();
+      final steps = scrolls.length;
+      final top = vm.historyTop;
+      await tester.pump(const Duration(seconds: 1));
+      expect(scrolls, hasLength(steps));
+
+      // The start is under the finger, the end is where the drag began, now off screen.
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copies, [
+        [7, top + 10, 0, 65, 0],
+      ]);
+      expect(find.text('too long'), findsOneWidget);
+      vm.dispose();
+    });
+
+    testWidgets('a selection follows its text and goes when the text does', (tester) async {
+      final vm = TerminalViewModel()..applySnapshot(at(50));
+      final copies = <List<int>>[];
+      final (origin, cellH) =
+          await pumpCanvas(tester, vm, copies: copies, onScrollHistory: (_) {});
+
+      await tester.longPressAt(origin + Offset(4, cellH * 5.5));
+      await tester.pump();
+      vm.applySnapshot(at(53));
+      await tester.pump();
+      vm.applySnapshot(at(70));
+      await tester.pump();
+      await tester.tap(find.text('Copy'));
+      await tester.pump();
+      expect(copies, [
+        [7, 55, 0, 55, 3],
+      ]);
+
+      vm.applySnapshot(at(50));
+      await tester.pump();
+      expect(find.text('Copy'), findsOneWidget);
+      vm.applySnapshot(at(50, text: (n) => n == 55 ? 'other' : 'line ${100 + n}'));
+      await tester.pump();
+      expect(find.text('Copy'), findsNothing);
+
+      await tester.longPressAt(origin + Offset(4, cellH * 7.5));
+      await tester.pump();
+      expect(find.text('Copy'), findsOneWidget);
+      vm.applySnapshot(at(50, epoch: 8));
+      await tester.pump();
+      expect(find.text('Copy'), findsNothing);
+      vm.dispose();
+    });
+  });
 }
 
 int _absSum(List<int> lines) => lines.fold(0, (a, b) => a + b.abs());

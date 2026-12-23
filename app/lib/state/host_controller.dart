@@ -1081,6 +1081,42 @@ class HostController extends ChangeNotifier {
     );
   }
 
+  /// Scrolls the history kept on this phone, never the program. For a selection dragged to
+  /// the edge of the screen.
+  void scrollHistory(int deltaLines) {
+    final host = _activeHost;
+    if (host == null) return;
+    // Only up: scrolling down cannot leave the live screen.
+    if (deltaLines < 0 && !_viewScrolled) {
+      _viewScrolled = true;
+      notifyListeners();
+    }
+    unawaited(
+      RawttyBridge.hostScrollHistory(host.id, deltaLines).catchError((_) {}),
+    );
+  }
+
+  /// Text of the open session between two cells, both included, with the rows numbered as in
+  /// [TerminalSnapshot.historyTop]. Throws a message to show when it cannot be read.
+  Future<String> selectionText(
+    int epoch,
+    int startRow,
+    int startCol,
+    int endRow,
+    int endCol,
+  ) async {
+    final host = _activeHost;
+    if (host == null) throw 'The session is not connected';
+    return RawttyBridge.hostSelectionText(
+      hostId: host.id,
+      epoch: epoch,
+      startRow: startRow,
+      startCol: startCol,
+      endRow: endRow,
+      endCol: endCol,
+    );
+  }
+
   Future<String> interruptTerminal(String terminalId) async {
     final host = _activeHost;
     if (host == null || _connectionState != 'connected') {

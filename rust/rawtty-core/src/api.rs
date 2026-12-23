@@ -90,7 +90,26 @@ pub fn host_send_resize(
 }
 
 pub fn host_scroll_terminal(host_id: String, delta_lines: i32) -> Result<(), String> {
-    host::host_scroll_terminal(&host_id, delta_lines)
+    host::host_scroll_terminal(&host_id, delta_lines, false)
+}
+
+/// Scrolls the history kept on the phone. Does nothing where the program does its own
+/// scrolling, and never sends anything to the host.
+pub fn host_scroll_history(host_id: String, delta_lines: i32) -> Result<(), String> {
+    host::host_scroll_terminal(&host_id, delta_lines, true)
+}
+
+/// The text of the attached terminal between two cells, both included. Rows are the numbers
+/// of `TerminalSnapshot::history_top`, valid for `epoch` only.
+pub fn host_selection_text(
+    host_id: String,
+    epoch: u32,
+    start_row: u32,
+    start_col: u16,
+    end_row: u32,
+    end_col: u16,
+) -> Result<String, String> {
+    host::host_selection_text(&host_id, epoch, (start_row, start_col), (end_row, end_col))
 }
 
 pub fn host_send_prompt(

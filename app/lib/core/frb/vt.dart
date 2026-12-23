@@ -155,6 +155,7 @@ class TerminalRun {
           isWide == other.isWide;
 }
 
+/// The defaults keep snapshots built in Dart (tests) free of the row numbers.
 class TerminalSnapshot {
   final bool fullRedraw;
   final int cols;
@@ -169,6 +170,15 @@ class TerminalSnapshot {
   final bool bracketedPaste;
   final bool appCursorKeys;
 
+  /// The number of the main-screen row at the top of the view. A line of text keeps its
+  /// number (this plus its row in the view) through output, scrolling and the loss of old
+  /// history, for as long as `history_epoch` stays the same.
+  final int historyTop;
+
+  /// Changes whenever row numbers from before cannot be compared with those after. No two
+  /// engines share a value, so numbers from an earlier attach never match by chance.
+  final int historyEpoch;
+
   const TerminalSnapshot({
     required this.fullRedraw,
     required this.cols,
@@ -182,6 +192,8 @@ class TerminalSnapshot {
     required this.altScreen,
     required this.bracketedPaste,
     required this.appCursorKeys,
+    this.historyTop = 0,
+    this.historyEpoch = 0,
   });
 
   @override
@@ -197,7 +209,9 @@ class TerminalSnapshot {
       programStatus.hashCode ^
       altScreen.hashCode ^
       bracketedPaste.hashCode ^
-      appCursorKeys.hashCode;
+      appCursorKeys.hashCode ^
+      historyTop.hashCode ^
+      historyEpoch.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -215,5 +229,7 @@ class TerminalSnapshot {
           programStatus == other.programStatus &&
           altScreen == other.altScreen &&
           bracketedPaste == other.bracketedPaste &&
-          appCursorKeys == other.appCursorKeys;
+          appCursorKeys == other.appCursorKeys &&
+          historyTop == other.historyTop &&
+          historyEpoch == other.historyEpoch;
 }

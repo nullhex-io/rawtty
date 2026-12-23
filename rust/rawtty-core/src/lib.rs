@@ -218,6 +218,86 @@ mod tests {
         assert!(VtEngine::snapshot_visible_lines(&live).iter().any(|l| l == "line 29"));
     }
 
+    /// The numbered rows of a full snapshot: (number, text).
+    fn numbered_rows(vt: &mut VtEngine) -> (u32, Vec<(u32, String)>) {
+        let snap = vt.take_snapshot(true).unwrap().expect("snapshot");
+        let rows = snap
+            .dirty_rows
+            .iter()
+            .map(|r| {
+                let text: String = r.runs.iter().map(|run| run.text.as_str()).collect();
+                (snap.history_top + u32::from(r.y), text.trim_end().to_string())
+            })
+            .collect();
+        (snap.history_epoch, rows)
+    }
+
+    #[test]
+    fn vt_a_line_keeps_its_row_number_until_the_numbers_are_renewed() {
+        let mut vt = VtEngine::new(80, 10).expect("vt init");
+        let lines = |from: usize, to: usize| -> Vec<u8> {
+            (from..to).flat_map(|i| format!("line {i}\r\n").into_bytes()).collect()
+        };
+        vt.write_bytes(&lines(0, 5));
+        let (epoch, _) = numbered_rows(&mut vt);
+        // Far more than the history holds, so its oldest rows are thrown away many times.
+        for i in (5..20_005).step_by(100) {
+            vt.write_bytes(&lines(i, i + 100));
+            vt.scroll_viewport(-30);
+            let (now, rows) = numbered_rows(&mut vt);
+            assert_eq!(now, epoch);
+            for (number, text) in rows {
+                assert_eq!(text, format!("line {number}"));
+            }
+            vt.scroll_to_bottom();
+        }
+        let first_kept = vt.selection_text(epoch, (0, 0), (0, 3));
+        assert!(first_kept.is_err(), "row 0 was thrown away: {first_kept:?}");
+        assert_eq!(vt.selection_text(epoch, (20_000, 0), (20_000, 79)).unwrap(), "line 20000");
+
+        // Output leaves a scrolled-back view where it is.
+        vt.scroll_viewport(-50);
+        let before = numbered_rows(&mut vt);
+        vt.write_bytes(&lines(20_005, 20_015));
+        assert_eq!(numbered_rows(&mut vt), before);
+
+        // A height change moves no text; the others make the old numbers meaningless.
+        vt.resize(80, 14, 8, 16).unwrap();
+        assert_eq!(numbered_rows(&mut vt).0, epoch);
+        let mut last = epoch;
+        for change in ["\x1b[3J", "\x1bc", "\x1b[?1049h", "\x1b[?1049l"] {
+            vt.write_bytes(change.as_bytes());
+            let (now, _) = numbered_rows(&mut vt);
+            assert_ne!(now, last, "{change:?}");
+            assert!(vt.selection_text(last, (0, 0), (0, 0)).is_err());
+            last = now;
+            assert_eq!(numbered_rows(&mut vt).0, last);
+            vt.write_bytes(&lines(0, 40));
+        }
+        vt.resize(40, 14, 8, 16).unwrap();
+        assert_ne!(numbered_rows(&mut vt).0, last);
+        let mut other = VtEngine::new(80, 10).expect("vt init");
+        assert_ne!(numbered_rows(&mut other).0, numbered_rows(&mut vt).0);
+    }
+
+    #[test]
+    fn vt_selection_text_joins_wrapped_lines_from_the_history_to_the_screen() {
+        let mut vt = VtEngine::new(10, 4).expect("vt init");
+        vt.write_bytes("first\r\nabcdefghijklmno  \r\n\r\na\u{65e5}b\r\nx\r\nlast one".as_bytes());
+        let (epoch, rows) = numbered_rows(&mut vt);
+        // Rows 0 to 2 are in the history: the wrapped line fills rows 1 and 2.
+        assert_eq!(rows[0], (3, String::new()));
+        assert_eq!(
+            vt.selection_text(epoch, (0, 2), (6, 3)).unwrap(),
+            "rst\nabcdefghijklmno\n\na\u{65e5}b\nx\nlast"
+        );
+        // Either half of a wide character stands for all of it.
+        assert_eq!(vt.selection_text(epoch, (4, 2), (4, 2)).unwrap(), "\u{65e5}");
+        assert_eq!(vt.selection_text(epoch, (4, 0), (4, 1)).unwrap(), "a\u{65e5}");
+        assert!(vt.selection_text(epoch + 1, (0, 2), (6, 3)).is_err());
+        assert!(vt.selection_text(epoch, (0, 2), (7, 0)).is_err());
+    }
+
     #[test]
     fn frame_tick_keeps_the_free_running_8ms_phase() {
         use crate::host::next_frame_offset;
