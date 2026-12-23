@@ -250,7 +250,7 @@ class _SessionPaneState extends State<SessionPane> {
     // Pasting is typing: take over now, so the session is ready when the upload is done.
     widget.controller.takeOver();
     try {
-      final remotePath = await widget.controller.putImageToActiveTerminal(
+      final remotePath = await widget.controller.putFileToActiveTerminal(
         name: img.name,
         bytes: img.bytes,
       );

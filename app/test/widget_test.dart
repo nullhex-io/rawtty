@@ -891,7 +891,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byIcon(Icons.add_photo_alternate_outlined));
+      await tester.tap(find.byIcon(Icons.attach_file));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Paste clipboard image'));
       await tester.pumpAndSettle();

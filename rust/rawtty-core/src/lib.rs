@@ -358,6 +358,7 @@ mod tests {
         assert_eq!(crate::host::sanitize_put_filename("../../etc/passwd.png"), "passwd.png");
         assert_eq!(crate::host::sanitize_put_filename("my screenshot (1).jpg"), "my_screenshot_-1-.jpg");
         assert_eq!(crate::host::sanitize_put_filename("..."), "paste.png");
+        assert_eq!(crate::host::sanitize_put_filename("文書.pdf"), "file.pdf");
         let long_name = format!("{}.png", "a".repeat(80));
         let sanitized = crate::host::sanitize_put_filename(&long_name);
         assert!(sanitized.len() <= 64);

@@ -6,7 +6,7 @@ const MethodChannel kRawttyVaultChannel = MethodChannel(
   'io.nullhex.rawtty/vault',
 );
 
-/// Normalized image payload returned by native clipboard or system photo picker.
+/// An image from the native clipboard or photo picker, normalized, or a picked file as it is.
 class NativeImagePayload {
   const NativeImagePayload({required this.name, required this.bytes});
 
@@ -27,6 +27,9 @@ abstract class NativeVault {
   Future<String?> scanQrCode();
   Future<NativeImagePayload?> getClipboardImage();
   Future<NativeImagePayload?> pickImage();
+
+  /// Any file from the system's file picker. Throws when it is empty or over 8 MB.
+  Future<NativeImagePayload?> pickFile();
   Future<bool> openExternalUrl(String url);
 
   /// Shows a page from the host's tunnel inside the app, and completes when it has closed. True
@@ -164,6 +167,11 @@ class MethodChannelNativeVault implements NativeVault {
   }
 
   @override
+  Future<NativeImagePayload?> pickFile() async => _decodeImageMap(
+    await kRawttyVaultChannel.invokeMapMethod<String, dynamic>('pickFile'),
+  );
+
+  @override
   Future<bool> openExternalUrl(String url) async {
     final safe = parseSafeHttpUrl(url);
     if (safe == null) return false;
@@ -211,6 +219,7 @@ class InMemoryNativeVault implements NativeVault {
   String? nextScanResult;
   NativeImagePayload? nextClipboardImage;
   NativeImagePayload? nextPickedImage;
+  NativeImagePayload? nextPickedFile;
 
   @override
   Future<String> getAppSupportDir() async => dirPath;
@@ -250,6 +259,9 @@ class InMemoryNativeVault implements NativeVault {
 
   @override
   Future<NativeImagePayload?> pickImage() async => nextPickedImage;
+
+  @override
+  Future<NativeImagePayload?> pickFile() async => nextPickedFile;
 
   @override
   Future<bool> openExternalUrl(String url) async {

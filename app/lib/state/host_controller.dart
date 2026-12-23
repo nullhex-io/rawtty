@@ -1418,9 +1418,9 @@ class HostController extends ChangeNotifier {
     return "'$escaped'";
   }
 
-  /// Uploads an image beside the active live terminal via `herdr-core`'s `terminal.put` RPC
+  /// Uploads an image or another file beside the active live terminal via `herdr-core`'s `terminal.put` RPC
   /// and returns its remote path on the terminal's machine (types nothing into the PTY).
-  Future<String> putImageToActiveTerminal({
+  Future<String> putFileToActiveTerminal({
     required String name,
     required Uint8List bytes,
   }) async {
@@ -1430,13 +1430,13 @@ class HostController extends ChangeNotifier {
       throw StateError('Not connected to a live session');
     }
     if (bytes.isEmpty) {
-      throw ArgumentError('Image is empty');
+      throw StateError('The file is empty');
     }
     if (bytes.length > 8 * 1024 * 1024) {
-      throw ArgumentError('Image exceeds 8 MiB limit');
+      throw StateError('The file is larger than 8 MB');
     }
     if (_uploadingImage) {
-      throw StateError('Another image upload is already in progress');
+      throw StateError('Another upload is still running');
     }
 
     _uploadingImage = true;

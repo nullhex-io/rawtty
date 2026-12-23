@@ -27,6 +27,7 @@ import UserNotifications
   private var pendingTerminalId: String?
   private var dartPushReady = false
   private var activePhotoPickerDelegate: RawttyPhotoPickerDelegate?
+  private var activeFilePickerDelegate: RawttyFilePickerDelegate?
   private var hostPage: RawttyHostPage?
 
   override func application(
@@ -187,6 +188,8 @@ import UserNotifications
       readClipboardImage(result: result)
     case "pickImage":
       presentNativePhotoPicker(result: result)
+    case "pickFile":
+      presentNativeFilePicker(result: result)
     case "shareFile":
       guard let name = args?["name"] as? String, !name.isEmpty,
             let bytes = args?["bytes"] as? FlutterStandardTypedData else {
@@ -430,6 +433,33 @@ import UserNotifications
       picker.presentationController?.delegate = delegate
       rootVc.present(picker, animated: true)
     }
+  }
+
+  private func presentNativeFilePicker(result: @escaping FlutterResult) {
+    guard activeFilePickerDelegate == nil else {
+      result(FlutterError(code: "BUSY", message: "File picker already open", details: nil))
+      return
+    }
+    guard let rootVc = topViewController() else {
+      result(FlutterError(code: "NO_UI", message: "No active view controller", details: nil))
+      return
+    }
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+    let delegate = RawttyFilePickerDelegate { [weak self] picked in
+      self?.activeFilePickerDelegate = nil
+      switch picked {
+      case .success(let file):
+        guard let file else { return result(nil) }
+        result(["name": file.name, "bytes": FlutterStandardTypedData(bytes: file.data)] as [String: Any])
+      case .failure(let error):
+        result(
+          FlutterError(code: "FILE_PICK_FAILED", message: error.localizedDescription, details: nil))
+      }
+    }
+    activeFilePickerDelegate = delegate
+    picker.delegate = delegate
+    picker.presentationController?.delegate = delegate
+    rootVc.present(picker, animated: true)
   }
 
   static func normalizeImageForUpload(
@@ -1014,6 +1044,55 @@ private final class RawttyHostPage: NSObject, SFSafariViewControllerDelegate {
       SFSafariViewController.DataStore.default.clearWebsiteData(completionHandler: nil)
     }
     onClosed(leftApp)
+  }
+}
+
+private final class RawttyFilePickerDelegate: NSObject,
+  UIDocumentPickerDelegate,
+  UIAdaptivePresentationControllerDelegate
+{
+  typealias Picked = Result<(name: String, data: Data)?, Error>
+
+  private static let maxBytes = 8 * 1024 * 1024
+  private var onFinish: ((Picked) -> Void)?
+
+  init(onFinish: @escaping (Picked) -> Void) {
+    self.onFinish = onFinish
+    super.init()
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    guard let url = urls.first else { return finish(.success(nil)) }
+    // `asCopy` leaves the app its own copy, which is no longer needed once it is read.
+    DispatchQueue.global(qos: .userInitiated).async {
+      let picked = Picked {
+        defer { try? FileManager.default.removeItem(at: url) }
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size <= Self.maxBytes else { throw Self.error("The file is larger than 8 MB") }
+        let data = try Data(contentsOf: url)
+        guard !data.isEmpty else { throw Self.error("The file is empty") }
+        return (name: url.lastPathComponent, data: data)
+      }
+      DispatchQueue.main.async { self.finish(picked) }
+    }
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    finish(.success(nil))
+  }
+
+  func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+    finish(.success(nil))
+  }
+
+  private static func error(_ message: String) -> NSError {
+    NSError(domain: "rawtty", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+  }
+
+  private func finish(_ picked: Picked) {
+    let done = onFinish
+    onFinish = nil
+    done?(picked)
   }
 }
 

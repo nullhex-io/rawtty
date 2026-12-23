@@ -1034,6 +1034,9 @@ pub(crate) fn sanitize_put_filename(raw: &str) -> String {
     if trimmed.is_empty() {
         return "paste.png".to_string();
     }
+    // Only the extension is left of a name without one ASCII letter: do not make it hidden.
+    let named = format!("file{trimmed}");
+    let trimmed = if trimmed.starts_with('.') { &named } else { trimmed };
     if trimmed.len() <= 64 {
         return trimmed.to_string();
     }
