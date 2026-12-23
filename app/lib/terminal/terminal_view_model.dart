@@ -155,8 +155,8 @@ bool looksLikeFilePath(String text) {
       (text.contains('/') || _fileExtension.hasMatch(text));
 }
 
-/// What can stand right before a path: a quote, a bracket, or a call as in `Update(lib/a.dart)`.
-final _pathOpener = RegExp(r"""^(\w*\(|["'`])""");
+/// What can stand right before a path: quotes, brackets, or a call as in `Update(lib/a.dart)`.
+final _pathOpener = RegExp(r"""^(\w*\(|["'`])+""");
 
 /// Incremental dirty-row view model fed by `rawtty-core` FRB snapshots.
 class TerminalViewModel extends ChangeNotifier {

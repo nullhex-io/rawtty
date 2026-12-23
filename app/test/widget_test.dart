@@ -3764,6 +3764,7 @@ duplicate Telegram loop completely stopped.
       ('⏺ Update(lib/a.dart)', 4, 'Update(lib/a.dart)'),
       ('(in ~/dev/a-b_c.md:3).', 8, '~/dev/a-b_c.md:3'),
       ('open "app/(group)/page.tsx",', 8, 'app/(group)/page.tsx'),
+      ('see (`src/parse.rs`).', 8, 'src/parse.rs'),
       ('(group)/page.tsx', 9, '(group)/page.tsx'),
       ('print(self.name),', 8, 'print(self.name),'),
       ('</div>', 3, '</div>'),

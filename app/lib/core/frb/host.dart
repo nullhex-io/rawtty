@@ -15,6 +15,8 @@ class HostEvent {
   /// - "state_sync" (`core_id`, `core_name`, `terminals`, `spaces`)
   /// - "attach_ready" (`terminal_address`, `attach_gen`)
   /// - "terminal_snapshot" (`terminal_address`, `attach_gen`, `snapshot`)
+  /// - "clipboard" (`terminal_address`, `attach_gen`, `detail`: the text a program copied,
+  ///   or none when it was too large to take)
   /// - "terminal_ended" (`terminal_address`, `attach_gen`, `exit_code`, `detail`)
   /// - "activity" (`terminal_address`, `state`, `detail`, `turn`)
   /// - "error" (`detail`)
