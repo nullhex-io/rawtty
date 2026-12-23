@@ -26,13 +26,8 @@ final class WatchButtonTest {
 
   func schedule(routes: [String]) {
     // Exactly 160 characters, numbered so a cut is easy to see on the watch.
-    var command = "echo TEST-ONLY-nothing-runs"
-    var n = 1
-    while command.count < 156 {
-      command += String(format: " w%02d", n)
-      n += 1
-    }
-    command += String(repeating: ".", count: 157 - command.count) + "END"
+    let words = (1...40).map { String(format: " w%02d", $0) }.joined()
+    let command = ("echo TEST-ONLY-nothing-runs" + words).prefix(157) + "END"
     let steps = [
       "1 of 3: on the WATCH tap Approve",
       "2 of 3: on the WATCH tap Deny",
@@ -41,7 +36,7 @@ final class WatchButtonTest {
     for (i, title) in steps.enumerated() {
       let content = UNMutableNotificationContent()
       content.title = title
-      content.body = command
+      content.body = String(command)
       content.sound = .default
       content.categoryIdentifier = Self.category
       content.userInfo = ["watch_test_step": i + 1, "watch_test_routes": routes]
@@ -83,8 +78,8 @@ final class WatchButtonTest {
       result.title = "Result \(step): \(button) arrived"
       result.body = [
         "iPhone \(locked ? "locked" : "NOT locked"), app \(background ? "in background" : "open").",
-        reached.map { "Reached dex via \($0) in \(String(format: "%.1f", Date().timeIntervalSince(started))) s." }
-          ?? "Could NOT reach dex.",
+        reached.map { "Reached the host via \($0) in \(String(format: "%.1f", Date().timeIntervalSince(started))) s." }
+          ?? "Could NOT reach the host.",
         left < 1000 ? "iOS allowed \(Int(left)) s." : "No time limit reported.",
       ].joined(separator: " ")
       UNUserNotificationCenter.current().add(
