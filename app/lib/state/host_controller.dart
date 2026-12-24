@@ -409,25 +409,26 @@ class HostController extends ChangeNotifier {
   /// True after the user scrolled Raw VT and before input or a re-attach brought it back.
   bool get viewScrolled => _viewScrolled;
 
-  // Sessions whose permission prompt was answered from the prompt bar, with the time of
-  // the status report that prompt came with. Kept here, not in the bar, so leaving and
-  // returning to the session cannot offer a second answer. An entry goes when its session
-  // stops being blocked or reports again, which is how a following prompt gets its keys.
-  final Map<String, BigInt?> _answeredPrompts = <String, BigInt?>{};
+  // Sessions whose permission prompt was answered from the prompt bar, with the session's
+  // turn at that prompt. Kept here, not in the bar, so leaving and returning to the session
+  // cannot offer a second answer. An entry goes when its session stops being blocked or its
+  // turn moves, which the host does for every new prompt, also for one queued right behind
+  // the answered one. (Status events carry no time, so `statusMs` cannot tell them apart.)
+  final Map<String, BigInt> _answeredPrompts = <String, BigInt>{};
 
   bool permissionAnswered(String terminalId) => _answeredPrompts.containsKey(terminalId);
 
   void markPermissionAnswered(String terminalId) {
     for (final t in _terminals) {
-      if (t.address == terminalId) _answeredPrompts[terminalId] = t.statusMs;
+      if (t.address == terminalId) _answeredPrompts[terminalId] = t.turn;
     }
     notifyListeners();
   }
 
   void _pruneAnsweredPrompts() {
     _answeredPrompts.removeWhere(
-      (id, statusMs) => !_terminals.any(
-        (t) => t.address == id && t.statusState == 'blocked' && t.statusMs == statusMs,
+      (id, turn) => !_terminals.any(
+        (t) => t.address == id && t.statusState == 'blocked' && t.turn == turn,
       ),
     );
   }
