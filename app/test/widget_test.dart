@@ -2987,7 +2987,7 @@ duplicate Telegram loop completely stopped.
       final sent = <List<int>>[];
       controller.sendRawBytesOverride = sent.add;
 
-      void show(String fixture, String kind, {int? statusMs}) {
+      void show(String fixture, String kind, {int turn = 1}) {
         final rows = File('test/fixtures/prompts/$fixture.txt').readAsLinesSync();
         controller.debugSeedSession(
           connectionState: 'connected',
@@ -3001,7 +3001,7 @@ duplicate Telegram loop completely stopped.
               statusState: kind == 'working' ? 'working' : 'blocked',
               statusKind: kind == 'working' ? null : kind,
               statusApp: 'claude-code',
-              statusMs: statusMs,
+              turn: turn,
             ),
           ],
         );
@@ -3072,8 +3072,8 @@ duplicate Telegram loop completely stopped.
       expect(find.text('Approve'), findsNothing);
       // The lock is the controller's, so it survives the bar being rebuilt from scratch.
       expect(controller.permissionAnswered('t1'), isTrue);
-      // A new status report while still blocked is the next prompt: its keys come back.
-      show('cc-write', 'permission', statusMs: 2000);
+      // The turn counter moving while still blocked is the next prompt: its keys come back.
+      show('cc-write', 'permission', turn: 2);
       await tester.pump();
       expect(find.text('Approve'), findsOneWidget);
       await tester.tap(find.text('Approve'));
@@ -3082,8 +3082,8 @@ duplicate Telegram loop completely stopped.
 
       // The screen decides the keys: a status still saying "question" over a permission
       // dialog must not turn its "don't ask again" options into number keys.
-      // The same status report under a redrawn screen is still the answered prompt.
-      show('cc-bash', 'question', statusMs: 2000);
+      // The same turn under a redrawn screen is still the answered prompt.
+      show('cc-bash', 'question', turn: 2);
       await tester.pump();
       expect(find.text(sentLabel), findsOneWidget);
       show('cc-ask', 'working');
