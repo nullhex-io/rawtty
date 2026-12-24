@@ -25,6 +25,9 @@ class ScreenPrompt {
 final RegExp _claudeOption = RegExp(r'^( *)(❯ |  )(\d+)\. (\S.*)$');
 final RegExp _codexOption = RegExp(r'^( *)(› |  )(\d+)\. (\S.*)$');
 
+// Stands in for the blank line above the footer when the dialog is taller than the screen.
+final RegExp _claudeClipped = RegExp(r'^ ↑ \d+ more lines?$');
+
 /// Reads the option block that ends the screen: options numbered `1..n` (at most 9, one
 /// key each) in one column with exactly one marker, ending on an option line, then a
 /// blank line and a footer of at most three lines containing [footerText]. Returns the
@@ -109,7 +112,9 @@ final RegExp _codexOption = RegExp(r'^( *)(› |  )(\d+)\. (\S.*)$');
 /// dialog with a "Yes" or "No" option returns null, so its options that grant more than
 /// once are never offered as number keys.
 ScreenPrompt? matchClaudeCodePrompt(List<String> rows) {
-  final lines = [for (final r in rows) r.trimRight()];
+  final lines = [
+    for (final r in rows) _claudeClipped.hasMatch(r.trimRight()) ? '' : r.trimRight(),
+  ];
   final block = _optionBlock(lines, _claudeOption, 'Esc to cancel');
   if (block == null) return null;
   final (labels, first) = block;

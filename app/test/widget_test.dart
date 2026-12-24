@@ -3080,10 +3080,17 @@ duplicate Telegram loop completely stopped.
       await tester.pump();
       expect(sent.last, [0x31]);
 
+      // A dialog too tall for the screen has "↑ N more lines" where the blank line was.
+      show('cc-bash-clipped', 'permission', turn: 3);
+      await tester.pump();
+      await tester.tap(find.text('Deny'));
+      await tester.pump();
+      expect(sent.last, [0x33]);
+
       // The screen decides the keys: a status still saying "question" over a permission
       // dialog must not turn its "don't ask again" options into number keys.
       // The same turn under a redrawn screen is still the answered prompt.
-      show('cc-bash', 'question', turn: 2);
+      show('cc-bash', 'question', turn: 3);
       await tester.pump();
       expect(find.text(sentLabel), findsOneWidget);
       show('cc-ask', 'working');

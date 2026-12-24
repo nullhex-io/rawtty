@@ -1,0 +1,28 @@
+ │ rep('item 11 old text here','item 11 new text here')
+ │ rep('item 12 old text here','item 12 new text here')
+ │ rep('item 13 old text here','item 13 new text here')
+ │ rep('item 14 old text here','item 14 new text here')
+ │ rep('item 15 old text here','item 15 new text here')
+ │ rep('item 16 old text here','item 16 new text here')
+ │ rep('item 17 old text here','item 17 new text here')
+ │ rep('item 18 old text here','item 18 new text here')
+ │ rep('item 19 old text here','item 19 new text here')
+ │ rep('item 20 old text here','item 20 new text here')
+ │ rep('item 21 old text here','item 21 new text here')
+ │ rep('item 22 old text here','item 22 new text here')
+ │ EOF
+ │ grep -n 'const \$\$' x.html | cut -c1-200; awk
+ │  '/^<script>$/{f=1;next}f' x.html > $L/check.js; rm -rf
+ │  $L/out/*
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ A variable in this command can't be checked before it runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto mode handles
+      these prompts for you
+   3. No
+ ↑ 17 more lines
+ tab to amend · ctrl+x ctrl+k twice to sto… · esc to cancel
+───────────────────────────────────────────────── ─session ─
