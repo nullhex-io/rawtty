@@ -409,9 +409,10 @@ pub fn parse_claude_usage_json(raw: &str) -> Vec<UsageProvider> {
             continue;
         };
         // "Dec 14, 1am (Europe/London)" -> "Dec 14, 1am": the zone does not fit the app's row.
+        // Newer versions put "· day 6 of 7" before the reset.
         let reset_label = after
-            .trim()
-            .strip_prefix("· resets ")
+            .split_once("· resets ")
+            .map(|(_, r)| r.trim())
             .map(|r| match r.rfind(" (") {
                 Some(i) if r.ends_with(')') => r[..i].trim(),
                 _ => r.trim(),
@@ -475,7 +476,9 @@ fn collect_claude() -> Vec<UsageProvider> {
     if let Some(home) = std::env::var_os("HOME").filter(|h| Path::new(h).is_dir()) {
         cmd.current_dir(home);
     }
-    match run_command_with_timeout(cmd, Duration::from_secs(10)) {
+    // It also reads the local session history, which takes 12 to 15 s with a lot of it on a busy
+    // host. The app's own refresh gives up after 25 s.
+    match run_command_with_timeout(cmd, Duration::from_secs(20)) {
         Some(raw) => parse_claude_usage_json(&raw),
         None => Vec::new(),
     }
@@ -792,7 +795,7 @@ mod tests {
             "total_cost_usd": 0,
             "result": "You are currently using your subscription\n\n\
 Current session: 12.4% used · resets 3pm (Europe/London)\n\
-Current week (all models): 15% used · resets Dec 14, 1am (Europe/London)\n\
+Current week (all models): 15% used · day 6 of 7 · resets Dec 14, 1am (Europe/London)\n\
 Current week (Fable): 27% used · resets Dec 14, 1am (Europe/London)\n\n\
 Last 24h · 753 requests · 11 sessions\n  76%  Start fresh when you switch tasks"
         })
