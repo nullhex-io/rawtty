@@ -2785,6 +2785,26 @@ duplicate Telegram loop completely stopped.
       expect(alertsBlocked.workingCount, equals(0));
       expect(alertsBlocked.shortChipText, equals('Action'));
 
+      // An unseen turn of an agent that is working again is not a finished one.
+      final alertsBusyAgain = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [
+          _term(
+            address: 't5',
+            reported: true,
+            statusState: 'working',
+            turn: 5,
+            seenTurn: 4,
+          ),
+        ],
+        pinnedIds: const {},
+        scope: 'alerts',
+      );
+      expect(alertsBusyAgain.active, isFalse);
+
       // Scope = 'pinned' ignores unpinned blocked agents.
       final pinnedOnly = LiveActivitySummary.fromHost(
         enabled: true,
@@ -3186,6 +3206,45 @@ duplicate Telegram loop completely stopped.
       expect(callArgs.last.containsKey('show_details'), isFalse);
     },
   );
+
+  testWidgets('LiveActivityService ends an activity whose start is still in flight', (tester) async {
+    const ch = MethodChannel('io.nullhex.rawtty/test_live_activity_order');
+    final calls = <String>[];
+    final started = Completer<bool>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (call) async {
+      calls.add(call.method);
+      return call.method == 'updateLiveActivity' ? await started.future : true;
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
+    });
+    final svc = LiveActivityService(channel: ch);
+    await svc.sync(LiveActivitySummary.inactive);
+
+    final update = svc.sync(
+      const LiveActivitySummary(
+        active: true,
+        hostId: 'h1',
+        hostName: 'dex',
+        workingCount: 0,
+        blockedCount: 1,
+        unreadCount: 0,
+        headlineTitle: 'claude',
+        headlineStatus: 'blocked',
+        headlineDetail: 'Allow Bash command?',
+        targetTerminalId: 't1',
+        shortChipText: 'Action',
+      ),
+    );
+    // The prompt was answered elsewhere before the native side replied.
+    final end = svc.sync(LiveActivitySummary.inactive);
+    await tester.pump();
+    started.complete(true);
+    await update;
+    await end;
+
+    expect(calls, ['endLiveActivity', 'updateLiveActivity', 'endLiveActivity']);
+  });
 
   test('Raw VT draws box-drawing characters on the cell grid, not as text', () {
     TerminalRun run(String text) => TerminalRun(

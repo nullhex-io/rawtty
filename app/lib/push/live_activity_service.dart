@@ -117,7 +117,9 @@ class LiveActivitySummary {
       } else if (SessionClassifier.isBusy(t)) {
         working.add(t);
       }
-      if (SessionClassifier.isUnread(t)) {
+      // The alerts scope hides running agents, so one would show here as finished.
+      if (SessionClassifier.isUnread(t) &&
+          !(scope == 'alerts' && SessionClassifier.isBusy(t))) {
         unread.add(t);
       }
       if (pinnedIds.contains(t.address)) {
@@ -295,8 +297,28 @@ class LiveActivityService {
   String? _lastSyncedPrefKey;
   bool _wasActive = false;
   bool _wasDisabled = false;
+  Future<void>? _tail;
 
-  Future<void> sync(LiveActivitySummary summary) async {
+  /// Runs native calls one at a time, so each one is decided from what the previous one
+  /// left behind.
+  Future<void> _serialised(Future<void> Function() call) {
+    final prev = _tail;
+    return _tail = prev == null ? call() : prev.then((_) => call());
+  }
+
+  Future<void> sync(LiveActivitySummary summary) =>
+      _serialised(() => _sync(summary));
+
+  Future<void> end({
+    bool disabled = false,
+    String? scope,
+    bool? showDetails,
+  }) =>
+      _serialised(
+        () => _end(disabled: disabled, scope: scope, showDetails: showDetails),
+      );
+
+  Future<void> _sync(LiveActivitySummary summary) async {
     final key = summary.dedupeKey;
     final prefKey = '${summary.scope}|${summary.showDetails}';
     final prefsChanged = _lastSyncedPrefKey != prefKey;
@@ -346,10 +368,10 @@ class LiveActivityService {
     }
   }
 
-  Future<void> end({
-    bool disabled = false,
-    String? scope,
-    bool? showDetails,
+  Future<void> _end({
+    required bool disabled,
+    required String? scope,
+    required bool? showDetails,
   }) async {
     final prefKey = (scope != null && showDetails != null)
         ? '$scope|$showDetails'
