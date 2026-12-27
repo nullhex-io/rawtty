@@ -16,6 +16,8 @@ import 'chat_transcript_parser.dart';
 import 'message_composer.dart';
 import 'open_link.dart';
 
+typedef _OpenUrl = void Function(String url, String shown);
+
 /// Pluggable data-source contract for Chat View (Option 3C):
 /// Combines universal `herdr-core` `terminal.read` history + live `libghostty-vt` primary screen.
 abstract class ChatDataSource {
@@ -107,6 +109,9 @@ class _ChatActivityViewState extends State<ChatActivityView> {
   int _lastContentSignature = 0;
   double _lastViewportHeight = 0;
   final Set<String> _expandedTools = <String>{};
+  // Per unconfirmed send: the prompts with its text the feed held when it was first shown, or
+  // -1 once one more appeared. Static, to outlive a visit to Raw VT.
+  static final Map<String, int> _sameTextAtSend = <String, int>{};
 
   // Memoized parse result keyed on exact content identity so cursor-only ticks never re-parse.
   (String?, String, int, int)? _memoKey;
@@ -122,6 +127,14 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     _lastSeenContentVersion = vm.contentVersion;
     _feedContentVersion.value = vm.contentVersion;
     vm.addListener(_onTerminalVmChanged);
+    _showLiveScreen();
+  }
+
+  /// Raw VT can be left scrolled back, and Chat reads the grid as the live screen.
+  void _showLiveScreen() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.controller.showLiveScreen();
+    });
   }
 
   @override
@@ -282,7 +295,16 @@ class _ChatActivityViewState extends State<ChatActivityView> {
               ),
               onTap: () {
                 Navigator.of(ctx).pop();
-                unawaited(_jumpToBlock(blocks[index].id));
+                // Ids are positions, which a history refresh moves while the list is open:
+                // find the prompt again by its text, counted from the latest one.
+                bool same(ChatBlock b) =>
+                    b.kind == ChatBlockKind.user && b.text == blocks[index].text;
+                var later = blocks.skip(index + 1).where(same).length;
+                for (final b in _shownBlocks.reversed) {
+                  if (!same(b) || later-- > 0) continue;
+                  unawaited(_jumpToBlock(b.id));
+                  break;
+                }
               },
             );
           },
@@ -381,15 +403,14 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     }
   }
 
-  Future<void> _openUrl(String url) async {
+  /// Opens a tapped link. One whose [shown] text is not its address asks first.
+  void _openUrl(String url, String shown) {
     if (widget.store.prefs.hapticsEnabled) {
       unawaited(HapticFeedback.selectionClick());
     }
-    await openTappedLink(
-      context,
-      store: widget.store,
-      controller: widget.controller,
-      url: url,
+    final open = shown == url ? openTappedLink : confirmTappedLink;
+    unawaited(
+      open(context, store: widget.store, controller: widget.controller, url: url),
     );
   }
 
@@ -403,8 +424,11 @@ class _ChatActivityViewState extends State<ChatActivityView> {
           // which consumes MediaQuery.viewInsets.bottom) -> auto-scroll back to bottom!
           _pinnedToBottom = true;
           _scrollToBottom();
+          _lastViewportHeight = h;
+        } else if (h > _lastViewportHeight) {
+          // Only upwards: the keyboard slides in over many frames of a few dp each.
+          _lastViewportHeight = h;
         }
-        _lastViewportHeight = h;
 
         return ListenableBuilder(
       listenable: Listenable.merge([
@@ -429,6 +453,8 @@ class _ChatActivityViewState extends State<ChatActivityView> {
         final showSlimStatus = !isLive || isWorking || blockedOrAlt || isError;
 
         _scheduleTerminalSync(tid, term, isLive, isWorking);
+        // The blocked-prompt bar's page keys scroll too.
+        if (ctrl.viewScrolled && !blockedOrAlt) _showLiveScreen();
 
         // Clean proportional body size (slightly larger & easier to scan than fixed monospace grid).
         final bodyFontSize = (prefs.fontSize + 1.8).clamp(11.5, 19.0);
@@ -563,8 +589,10 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                   for (var i = activities.length - 1; i >= 0; i--) {
                     final a = activities[i];
                     if (a.kind == 'user_prompt') {
+                      // Unknown stays too: the composer has let go of the text.
                       if (a.deliveryState == PromptDeliveryState.sending ||
-                          a.deliveryState == PromptDeliveryState.waitingForDraft) {
+                          a.deliveryState == PromptDeliveryState.waitingForDraft ||
+                          a.deliveryState == PromptDeliveryState.unknown) {
                         latestPending = a;
                       }
                       break;
@@ -573,17 +601,18 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                   if (latestPending != null) {
                     final normPending =
                         ChatTranscriptParser.normalizeWhitespace(latestPending.text);
-                    final tailStart = blocks.length > 6 ? blocks.length - 6 : 0;
-                    var alreadyEchoed = false;
-                    for (var i = blocks.length - 1; i >= tailStart; i--) {
-                      if (blocks[i].kind == ChatBlockKind.user &&
-                          ChatTranscriptParser.normalizeWhitespace(blocks[i].text) ==
-                              normPending) {
-                        alreadyEchoed = true;
-                        break;
-                      }
-                    }
-                    if (!alreadyEchoed) {
+                    final same = blocks
+                        .where(
+                          (b) =>
+                              b.kind == ChatBlockKind.user &&
+                              ChatTranscriptParser.normalizeWhitespace(b.text) == normPending,
+                        )
+                        .length;
+                    // Its echo is one prompt more than before; an older one is not it.
+                    final before = _sameTextAtSend[latestPending.id] ??= same;
+                    if (before < 0 || same > before) {
+                      _sameTextAtSend[latestPending.id] = -1;
+                    } else {
                       blocks.add(
                         ChatBlock(
                           id: 'pending:${latestPending.id}',
@@ -649,8 +678,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                             height: prefs.lineHeight,
                                             color: theme.terminalFg,
                                           ),
-                                          onOpenUrl: (url) =>
-                                              unawaited(_openUrl(url)),
+                                          onOpenUrl: _openUrl,
                                         ),
                                       ),
                                     ],
@@ -658,9 +686,14 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                 )
                               : RefreshIndicator(
                                   onRefresh: () async {
-                                    if (tid != null) {
-                                      await ctrl.refreshBackfill(tid, lines: 300);
-                                    }
+                                    if (tid == null) return;
+                                    final ok = await ctrl.refreshBackfill(tid, lines: 300);
+                                    if (ok || !context.mounted) return;
+                                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Could not refresh the history'),
+                                      ),
+                                    );
                                   },
                                   child: SelectionArea(
                                     focusNode: _selectionFocusNode,
@@ -707,9 +740,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     theme: theme,
                                                     fontFamily: fontFamily,
                                                     fontSize: bodyFontSize,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                   );
                                                 case ChatBlockKind.tool:
                                                   final expanded =
@@ -722,9 +753,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     theme: theme,
                                                     fontFamily: fontFamily,
                                                     codeFontSize: codeFontSize - 0.5,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                     onToggle: () => setState(() {
                                                       if (expanded) {
                                                         _expandedTools.remove(block.id);
@@ -741,9 +770,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     bodyFontSize: bodyFontSize,
                                                     codeFontSize: codeFontSize,
                                                     hapticsEnabled: prefs.hapticsEnabled,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                   );
                                                 case ChatBlockKind.agent:
                                                   return _AgentMessageBlock(
@@ -755,9 +782,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     lineHeight: (prefs.lineHeight + 0.15)
                                                         .clamp(1.2, 1.55),
                                                     hapticsEnabled: prefs.hapticsEnabled,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                   );
                                               }
                                             },
@@ -892,7 +917,7 @@ class _UserChatBubble extends StatelessWidget {
   final RawttyThemePreset theme;
   final String fontFamily;
   final double fontSize;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
   final String? deliveryHint;
 
   @override
@@ -971,7 +996,7 @@ class _ToolChipRow extends StatelessWidget {
   final RawttyThemePreset theme;
   final String fontFamily;
   final double codeFontSize;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
   final VoidCallback onToggle;
 
   @override
@@ -1072,7 +1097,7 @@ class _RichInlineText extends StatefulWidget {
   final double bodyFontSize;
   final double codeFontSize;
   final double lineHeight;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
   final bool parseMarkdown;
   final bool parseHeadings;
   final TextStyle? baseStyle;
@@ -1322,7 +1347,7 @@ class _RichInlineTextState extends State<_RichInlineText> {
           final url = p.url!;
           final rec = TapGestureRecognizer()
             ..onTap = () {
-              widget.onOpenUrl(url);
+              widget.onOpenUrl(url, p.text);
             };
           _recognizers.add(rec);
           children.add(
@@ -1379,7 +1404,7 @@ class _AgentMessageBlock extends StatelessWidget {
   final double codeFontSize;
   final double lineHeight;
   final bool hapticsEnabled;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -1508,7 +1533,7 @@ class _ChatTableBlock extends StatelessWidget {
   final double bodyFontSize;
   final double codeFontSize;
   final bool hapticsEnabled;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
 
   Widget _buildCellText(String raw, {bool isHeader = false}) {
     final cellBodySize = (bodyFontSize - 1.0).clamp(10.5, 15.0);

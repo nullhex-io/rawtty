@@ -1476,6 +1476,45 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  test('ChatTranscriptParser keeps prompts and history apart from agent output', () {
+    String shape(List<String> lines) => ChatTranscriptParser.parse(lines)
+        .map((b) => '${b.kind.name}: ${b.text.split('\n').first}')
+        .join(' / ');
+
+    // Indented quotes and tool output are not the user speaking.
+    expect(
+      shape(['⏺ The docs say:', '', '  > quoted text', '', '⏺ Bash(npx vitest)', '     ❯ a.test.ts']),
+      'agent: The docs say: / tool: ⏺ Bash(npx vitest)',
+    );
+    // Footer words in a sentence do not make it a footer.
+    expect(
+      shape(['Press esc to interrupt if it hangs', '', '> what does bypass permissions do']),
+      'agent: Press esc to interrupt if it hangs / user: what does bypass permissions do',
+    );
+    for (final footer in ['esc to interrupt', '(12s · esc to interrupt)', '97% context left']) {
+      expect(shape(['Done.', '', footer]), 'agent: Done.', reason: footer);
+    }
+
+    // A last line edited in place replaces its stale copy.
+    expect(
+      ChatTranscriptParser.mergeHistoryAndLive(
+        backfillText: '\$ make\ncompiling\nlink',
+        liveLines: ['\$ make', 'compiling', 'linking...'],
+      ),
+      ['\$ make', 'compiling', 'linking...'],
+    );
+    // A repeated line anchors where the following lines match, not at its last copy.
+    const call = '⏺ Bash(cargo test --workspace)';
+    final screen = [call, '  ⎿  first run', 'middle text', call, '  ⎿  second run'];
+    expect(
+      ChatTranscriptParser.mergeHistoryAndLive(
+        backfillText: [...screen, 'old spinner'].join('\n'),
+        liveLines: [...screen, 'new spinner'],
+      ),
+      [...screen, 'new spinner'],
+    );
+  });
+
   test('HostUsageSnapshot parses multi-provider quota JSON cleanly', () {
     const raw = '''
     {
@@ -3949,6 +3988,29 @@ duplicate Telegram loop completely stopped.
                 ),
               ],
             ),
+            DirtyRow(
+              y: 2,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 19,
+                  text: 'https://ja.example/',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+                TerminalRun(
+                  startCol: 19,
+                  colSpan: 2,
+                  text: '本',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: true,
+                ),
+              ],
+            ),
           ],
           fullRedraw: true,
           title: '',
@@ -3967,6 +4029,8 @@ duplicate Telegram loop completely stopped.
       expect(vm.urlAt(0, 3), isNull);
       // Non-HTTP schemes strictly rejected.
       expect(vm.urlsInRow(1), isEmpty);
+      // A wide last character is part of the link on both its cells.
+      expect(vm.urlAt(2, 20)?.url, equals('https://ja.example/本'));
     },
   );
 
@@ -4228,7 +4292,12 @@ duplicate Telegram loop completely stopped.
       for (final s in linkSpans) {
         (s.recognizer! as TapGestureRecognizer).onTap?.call();
       }
-      await tester.pump();
+      await tester.pumpAndSettle();
+      // A label hides where it goes: its address is shown and nothing opens before Open.
+      expect(vault.openedUrls, ['https://github.com/nullhex-io/rawtty']);
+      expect(find.text('https://nullhex.io/rawtty'), findsOneWidget);
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
       expect(
         vault.openedUrls,
         containsAll([
@@ -4644,6 +4713,114 @@ duplicate Telegram loop completely stopped.
     store.dispose();
   });
 
+  testWidgets('Chat keeps an unconfirmed prompt in view and never reads scrollback as live', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_chat_pending_');
+    addTearDown(() {
+      deleteTemp(tmp);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() => store.load());
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: const SavedHost(
+        id: 'h1',
+        name: 'devbox',
+        routes: ['192.0.2.10:22'],
+        username: 'dev',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      ),
+      selectedTerminalId: 't1',
+      terminals: [_term(address: 't1', name: 'claude', statusState: 'idle')],
+    );
+    void screen(List<String> lines) => controller.terminalViewModel.applySnapshot(
+      TerminalSnapshot(
+        cols: 60,
+        rows: 12,
+        defaultFgArgb: 0xFFE6EAF0,
+        defaultBgArgb: 0xFF0C0E12,
+        cursor: const CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+        dirtyRows: [
+          for (var i = 0; i < lines.length; i++)
+            DirtyRow(
+              y: i,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: lines[i].length,
+                  text: lines[i],
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+        ],
+        fullRedraw: true,
+        title: '',
+        altScreen: false,
+        bracketedPaste: false,
+        appCursorKeys: false,
+      ),
+    );
+    final older = ['> continue', '', 'short reply'];
+    screen(older);
+    controller.scrollHistory(-5);
+    expect(controller.viewScrolled, isTrue);
+    final reply = Completer<PromptSendOutcome>();
+    controller.sendPromptOverride = (tid, text) => reply.future;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatActivityView(
+            store: store,
+            controller: controller,
+            onSwitchToVt: () {},
+            onBackToSessions: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.viewScrolled, isFalse);
+
+    // The same words as an earlier prompt are still a new send.
+    unawaited(controller.sendChatPrompt('continue'));
+    await tester.pump();
+    expect(find.text('Sending…'), findsOneWidget);
+    reply.complete(
+      PromptSendOutcome(
+        delivered: false,
+        status: 'delivery_unknown',
+        turn: BigInt.zero,
+        detail: '',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Check Raw VT'), findsOneWidget);
+
+    screen([...older, '', '> continue']);
+    await tester.pumpAndSettle();
+    expect(find.text('Check Raw VT'), findsNothing);
+    // Seen once, it stays gone, also after the echo has left the screen.
+    screen(['much later output']);
+    await tester.pumpAndSettle();
+    expect(find.text('Check Raw VT'), findsNothing);
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets(
     'ChatActivityView opens anchored immediately at latest bottom message without scrolling from top',
     (tester) async {
@@ -5030,7 +5207,7 @@ duplicate Telegram loop completely stopped.
       vm.applySnapshot(
         const TerminalSnapshot(
           cols: 24,
-          rows: 4,
+          rows: 6,
           defaultFgArgb: 0xFFE6EAF0,
           defaultBgArgb: 0xFF0C0E12,
           cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
@@ -5094,6 +5271,35 @@ duplicate Telegram loop completely stopped.
                 ),
               ],
             ),
+            // A list of links: the first ends exactly in the last column
+            DirtyRow(
+              y: 4,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 24,
+                  text: 'https://a.example/aaaaaa',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 5,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 19,
+                  text: 'https://b.example/b',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
           ],
           fullRedraw: true,
           title: '',
@@ -5113,6 +5319,8 @@ duplicate Telegram loop completely stopped.
       expect(row3.length, equals(1));
       expect(row3.first.startCol, equals(2));
       expect(row3.first.url, equals('https://a.co/x'));
+      expect(vm.urlAt(4, 3)?.url, equals('https://a.example/aaaaaa'));
+      expect(vm.urlAt(5, 3)?.url, equals('https://b.example/b'));
     },
   );
 
@@ -5305,8 +5513,12 @@ duplicate Telegram loop completely stopped.
       await tester.pumpAndSettle();
       expect(scrollableState.position.pixels, greaterThan(100.0));
 
-      // Soft keyboard comes out (viewInsets.bottom rises to 260) -> auto-scrolls to 0.0 (bottom)!
-      kbInset.value = 260.0;
+      // Soft keyboard comes out (viewInsets.bottom rises to 260, a few dp a frame) ->
+      // auto-scrolls to 0.0 (bottom)!
+      for (var inset = 20.0; inset <= 260.0; inset += 20.0) {
+        kbInset.value = inset;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       await tester.pumpAndSettle();
       expect(scrollableState.position.pixels, equals(0.0));
       expect(find.textContaining('response line number 44'), findsOneWidget);

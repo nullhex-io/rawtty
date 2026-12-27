@@ -365,37 +365,12 @@ class _SessionPaneState extends State<SessionPane> {
     }
   }
 
-  /// A link shown as a label hides where it goes: show the address and ask first.
-  Future<void> _confirmOpenUrl(String url) async {
-    // Asks by itself, with the address.
-    if (hostPageUri(url) != null) return _openUrl(url);
-    final theme = RawttyThemePreset.byId(widget.store.prefs.themeId);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: theme.surfaceBg,
-        title: Text(
-          'Open link?',
-          style: TextStyle(fontSize: 16, color: theme.textPrimary),
-        ),
-        content: SelectableText(
-          url,
-          style: TextStyle(fontSize: 13, color: theme.textMuted),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Open'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true && mounted) await _openUrl(url);
-  }
+  Future<void> _confirmOpenUrl(String url) => confirmTappedLink(
+    context,
+    store: widget.store,
+    controller: widget.controller,
+    url: url,
+  );
 
   Future<void> _openUrl(String url) => openTappedLink(
     context,

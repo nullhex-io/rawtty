@@ -1118,6 +1118,17 @@ class HostController extends ChangeNotifier {
     );
   }
 
+  /// Brings a view scrolled back on this phone to the live screen, typing nothing, for Chat,
+  /// which reads the grid as the live screen. Not waiting for a snapshot: none comes when the
+  /// view was already at the bottom.
+  void showLiveScreen() {
+    // A full-screen program hides the history; it is still scrolled when the program leaves.
+    if (!_viewScrolled || terminalViewModel.altScreen) return;
+    scrollHistory(1 << 30);
+    _viewScrolled = false;
+    notifyListeners();
+  }
+
   /// Text of the open session between two cells, both included, with the rows numbered as in
   /// [TerminalSnapshot.historyTop]. Throws a message to show when it cannot be read.
   Future<String> selectionText(
