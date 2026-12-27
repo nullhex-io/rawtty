@@ -53,10 +53,11 @@ Build and install the host binaries on the Linux or macOS machine running `herdr
 ```bash
 cd rust
 cargo build --release -p rawtty-cli
+mkdir -p ~/.local/bin
 install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/
 
-rawtty doctor
-rawtty pair
+~/.local/bin/rawtty doctor
+~/.local/bin/rawtty pair
 ```
 
 Scan the terminal QR payload (`rawtty://pair?...`) in the mobile app and confirm the 6-digit SAS. Full protocol, `push-v1` crypto, and CLI details are in the [documentation](https://nullhex-io.github.io/rawtty/docs.html). Every network connection, and what it sends, is listed on the [connections page](https://nullhex-io.github.io/rawtty/connections.html).
@@ -80,7 +81,7 @@ Pure-Swift NSE (<5 MB) / Android Keystore FCM          `- writes multi-provider 
 
 ## Building
 
-Requires Rust stable (`aarch64-linux-android` + `cargo-ndk`, `aarch64-apple-ios`), Flutter `3.50.2`, Zig (fetched by [`scripts/build-libghostty-vt.sh`](scripts/build-libghostty-vt.sh)), and Android NDK `27.2.12479018` or Xcode 27+.
+Requires Rust stable (`aarch64-linux-android` + `cargo-ndk`, `aarch64-apple-ios`), Flutter `3.50.2`, and Android NDK `27.2.12479018` or Xcode 27+. The Android and Linux builds of [`libghostty-vt`](scripts/build-libghostty-vt.sh) also need Zig `0.17.0` installed (on `PATH`, at `~/sdks/zig-0.17.0`, or named by `ZIG_BIN`); iOS does not.
 
 ```bash
 # Android (arm64-v8a, 16 KB ELF page-aligned)
@@ -97,12 +98,16 @@ Requires Rust stable (`aarch64-linux-android` + `cargo-ndk`, `aarch64-apple-ios`
 # iOS (Runner + Pure-Swift NSE + ActivityKit)
 ./scripts/build-libghostty-vt.sh ios
 (cd rust && cargo build -p rawtty-core --release --target aarch64-apple-ios)
-(cd app && flutter pub get && ruby ios/scripts/wire_nse.rb)
+gem install xcodeproj cocoapods
+(cd app && flutter pub get && ruby ios/scripts/wire_nse.rb && flutter build ios --release --no-codesign)
 ```
+
+The iOS build is unsigned. To install it on a phone, sign it in Xcode with your own team and bundle identifiers.
 
 ### Tests
 
 ```bash
+./scripts/build-libghostty-vt.sh linux   # on macOS: ios
 (cd rust && cargo test --workspace)
 (cd app && flutter analyze && flutter test)
 (cd app/android && ./gradlew :app:testDebugUnitTest --no-daemon)

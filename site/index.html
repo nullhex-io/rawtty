@@ -148,14 +148,15 @@
             <div class="code-block">
               <pre><code>cd rust
 cargo build --release -p rawtty-cli
+mkdir -p ~/.local/bin
 install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/</code></pre>
             </div>
           </li>
           <li>
             <h3>Check the host and start pairing</h3>
             <div class="code-block">
-              <pre><code>rawtty doctor
-rawtty pair</code></pre>
+              <pre><code>~/.local/bin/rawtty doctor
+~/.local/bin/rawtty pair</code></pre>
             </div>
           </li>
           <li>
