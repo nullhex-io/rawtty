@@ -52,7 +52,8 @@ class ChatTranscriptParser {
   );
   static final RegExp _doubleBarRun = RegExp(r'(?:--|──|━━|══|==|⎯⎯|┄┄|┅┅|┈┈|┉┉)');
   static final RegExp _emptyPromptLine = RegExp(r'^\s*[>❯›»]\s*$');
-  static final RegExp _userPromptStart = RegExp(r'^\s*([>❯›])\s+(.+)$');
+  // Agents echo a prompt at the left edge; their own quotes and tool output are indented.
+  static final RegExp _userPromptStart = RegExp(r'^ ?([>❯›])\s+(.+)$');
   static final RegExp _pickerOptionLine = RegExp(r'^\d+\.\s+');
   static final RegExp _toolStart = RegExp(
     r'^\s*(?:[●⏺▸▹✓✔✗✘]\s+(?:Ran|Read|Edit|Edited|Write|Wrote|Bash|Search|Grep|Glob|Thought|Thinking|Worked|Running|Calling|Fetch|Web|MCP)\b|'
@@ -66,12 +67,11 @@ class ChatTranscriptParser {
     r'^(?:'
     r'\?\s*for shortcuts\b.*|'
     r'.*\?\s*for shortcuts.*|'
-    r'.*\besc to interrupt\b.*|'
-    r'.*\bctrl\+o to expand\b.*|'
-    r'.*\bshift\+tab to cycle\b.*|'
-    r'.*\baccept edits on\b.*|'
-    r'.*\bbypass permissions\b.*|'
-    r'.*\b\d+%\s+context left\b.*|'
+    r'(?:.*·\s*)?esc to interrupt(?:\s*·.*)?|'
+    r'.*\([^)]*\besc to interrupt\b[^)]*\)(?:\s*·.*)?|'
+    r'.*\(ctrl\+o to expand\)|'
+    r'.*\(shift\+tab to cycle\).*|'
+    r'(?:.*·\s*)?\d+%\s+context left(?:\s*·.*)?|'
     r'⏵⏵.*|'
     r'[╭╰]─.*|'
     r'(?:Gemini|Claude|GPT|Codex|Antigravity)[^.\n]*·\s*(?:low|medium|high|xhigh|max)\s*$'
@@ -336,7 +336,10 @@ class ChatTranscriptParser {
       bodyEntries = dataEntries.skip(1).toList();
     }
 
-    final hasInternalRowDividers = bodyEntries.any((r) => r.isDivider);
+    // Box tables wrap a cell and divide every row; elsewhere a second divider sets off a
+    // total or a group, and the rows around it stay rows.
+    final hasInternalRowDividers =
+        firstLine.startsWith('│') && bodyEntries.any((r) => r.isDivider);
     final mergedRows = <List<String>>[];
 
     if (hasInternalRowDividers) {
@@ -457,6 +460,24 @@ class ChatTranscriptParser {
       }
     }
 
+    // The same overlap with the backfill's last line since edited in place.
+    final last = backTrim.length - 1;
+    for (var k = last < liveTrim.length - 1 ? last : liveTrim.length - 1; k >= 0; k--) {
+      if (!liveTrim[k].startsWith(backTrim[last]) || !isStrongMatch(last - k, k + 1)) {
+        continue;
+      }
+      var match = true;
+      for (var i = 0; i < k; i++) {
+        if (backTrim[last - k + i] != liveTrim[i]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) {
+        return [...rawBackfill.sublist(0, last), ...cleanLive.sublist(k)];
+      }
+    }
+
     // Secondary anchor: look for the first 2 consecutive non-blank lines (or a >=16-char line)
     // of `cleanLive` inside the last 100 lines of `rawBackfill`.
     // A divider rule repeats through the transcript, so it can never identify a position.
@@ -469,13 +490,29 @@ class ChatTranscriptParser {
       final anchor2 = nextIdx >= 0 ? liveTrim[nextIdx] : null;
       final searchStart = backTrim.length > 100 ? backTrim.length - 100 : 0;
 
+      // A line can repeat: take the copy the most following lines agree with, the later one
+      // on a tie. A run that gets to the backfill's end is a copy the snapshot cut short.
+      var best = -1;
+      var bestScore = 0;
       for (var i = backTrim.length - 1; i >= searchStart; i--) {
         if (backTrim[i] != anchor1) continue;
         final secondMatches = anchor2 == null ||
             (i + 1 < backTrim.length && backTrim[i + 1] == anchor2);
-        if (secondMatches || anchor1.length >= 24) {
-          return [...rawBackfill.sublist(0, i), ...cleanLive.sublist(firstIdx)];
+        if (!secondMatches && anchor1.length < 24) continue;
+        var run = 1;
+        while (i + run < backTrim.length &&
+            firstIdx + run < liveTrim.length &&
+            backTrim[i + run] == liveTrim[firstIdx + run]) {
+          run++;
         }
+        final score = i + run == backTrim.length ? run + backTrim.length : run;
+        if (score > bestScore) {
+          best = i;
+          bestScore = score;
+        }
+      }
+      if (best >= 0) {
+        return [...rawBackfill.sublist(0, best), ...cleanLive.sublist(firstIdx)];
       }
     }
 
@@ -540,7 +577,8 @@ class ChatTranscriptParser {
       toolBuf.clear();
       if (body.isNotEmpty) {
         final summary = firstLine.length > 78
-            ? '${firstLine.substring(0, 77)}…'
+            // Not between the two halves of an emoji.
+            ? '${firstLine.substring(0, (firstLine.codeUnitAt(76) & 0xFC00) == 0xD800 ? 76 : 77)}…'
             : firstLine;
         final occ = (toolOccurrences[summary] ?? 0) + 1;
         toolOccurrences[summary] = occ;
@@ -570,10 +608,16 @@ class ChatTranscriptParser {
 
       if (inFence) {
         // Recover cleanly from an orphaned fence if backfill started inside a code block.
+        final quotedPrompt = line.startsWith('> ') &&
+            i > 0 &&
+            (rawLines[i - 1].trim().isEmpty || _isHorizontalRule(rawLines[i - 1]));
         if (trimmed.startsWith('❯ ') ||
             trimmed.startsWith('› ') ||
-            trimmed.startsWith('⏺ ')) {
+            trimmed.startsWith('⏺ ') ||
+            quotedPrompt) {
           inFence = false;
+          // The skipped lines never set it, and a '>' prompt is read only after a boundary.
+          if (quotedPrompt) prevWasBoundary = true;
         } else {
           agentBuf.add(line.trimRight());
           continue;
@@ -591,6 +635,12 @@ class ChatTranscriptParser {
               (prevWasRule && _isRuleTailFragment(trimmed)) ||
               _emptyPromptLine.hasMatch(trimmed))) {
         flushTool();
+        // Not after a table row: this can be the wrapped tail of a wide table divider.
+        if (agentBuf.isNotEmpty &&
+            agentBuf.last.isNotEmpty &&
+            !_isTableRowCandidate(agentBuf.last)) {
+          agentBuf.add('');
+        }
         prevWasBoundary = true;
         prevWasRule = !_emptyPromptLine.hasMatch(trimmed);
         continue;
@@ -672,8 +722,7 @@ class ChatTranscriptParser {
       }
 
       if (toolBuf.isNotEmpty &&
-          (line.startsWith('  ') || trimmed.startsWith('⎿')) &&
-          toolBuf.length < 30) {
+          (line.startsWith('  ') || trimmed.startsWith('⎿'))) {
         toolBuf.add(line);
         prevWasBoundary = false;
         continue;

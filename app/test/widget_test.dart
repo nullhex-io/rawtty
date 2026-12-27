@@ -1469,6 +1469,45 @@ duplicate Telegram loop completely stopped.
     },
   );
 
+  test('ChatTranscriptParser keeps prompts and history apart from agent output', () {
+    String shape(List<String> lines) => ChatTranscriptParser.parse(lines)
+        .map((b) => '${b.kind.name}: ${b.text.split('\n').first}')
+        .join(' / ');
+
+    // Indented quotes and tool output are not the user speaking.
+    expect(
+      shape(['⏺ The docs say:', '', '  > quoted text', '', '⏺ Bash(npx vitest)', '     ❯ a.test.ts']),
+      'agent: The docs say: / tool: ⏺ Bash(npx vitest)',
+    );
+    // Footer words in a sentence do not make it a footer.
+    expect(
+      shape(['Press esc to interrupt if it hangs', '', '> what does bypass permissions do']),
+      'agent: Press esc to interrupt if it hangs / user: what does bypass permissions do',
+    );
+    for (final footer in ['esc to interrupt', '(12s · esc to interrupt)', '97% context left']) {
+      expect(shape(['Done.', '', footer]), 'agent: Done.', reason: footer);
+    }
+
+    // A last line edited in place replaces its stale copy.
+    expect(
+      ChatTranscriptParser.mergeHistoryAndLive(
+        backfillText: '\$ make\ncompiling\nlink',
+        liveLines: ['\$ make', 'compiling', 'linking...'],
+      ),
+      ['\$ make', 'compiling', 'linking...'],
+    );
+    // A repeated line anchors where the following lines match, not at its last copy.
+    const call = '⏺ Bash(cargo test --workspace)';
+    final screen = [call, '  ⎿  first run', 'middle text', call, '  ⎿  second run'];
+    expect(
+      ChatTranscriptParser.mergeHistoryAndLive(
+        backfillText: [...screen, 'old spinner'].join('\n'),
+        liveLines: [...screen, 'new spinner'],
+      ),
+      [...screen, 'new spinner'],
+    );
+  });
+
   test('HostUsageSnapshot parses multi-provider quota JSON cleanly', () {
     const raw = '''
     {
