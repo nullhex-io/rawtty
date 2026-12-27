@@ -2,6 +2,7 @@ package io.nullhex.rawtty
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -275,7 +276,11 @@ class MainActivity : FlutterActivity() {
                         blockedIds = blockedIds,
                         unreadIds = unreadIds,
                     )
-                    result.success(true)
+                    // Without the permission the post is dropped silently. Answering false
+                    // makes the app try again.
+                    result.success(
+                        getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+                    )
                 }
                 "endLiveActivity" -> {
                     val disabled = call.argument<Boolean>("disabled") ?: false
