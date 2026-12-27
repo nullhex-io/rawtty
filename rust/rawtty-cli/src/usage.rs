@@ -585,7 +585,7 @@ fn default_usage_script() -> Option<PathBuf> {
         .map(|h| PathBuf::from(h).join("dev/infra/cw/lib/herdr_usage.py"))
 }
 
-fn collect_script_usage(script: Option<PathBuf>) -> Vec<UsageProvider> {
+fn collect_script_usage(script: Option<PathBuf>, timeout: Duration) -> Vec<UsageProvider> {
     let Some(script) = script.filter(|p| p.is_file()) else {
         return Vec::new();
     };
@@ -594,21 +594,25 @@ fn collect_script_usage(script: Option<PathBuf>) -> Vec<UsageProvider> {
     };
     let mut cmd = Command::new(py_bin);
     cmd.arg(&script).arg("--json");
-    match run_command_with_timeout(cmd, Duration::from_secs(22)) {
+    match run_command_with_timeout(cmd, timeout) {
         Some(raw) => parse_herdr_usage_json(&raw),
         None => Vec::new(),
     }
 }
 
-/// Collects live display-only quota across installed providers in parallel.
-pub fn collect_usage_snapshot() -> UsageSnapshot {
+const SCRIPT_TIMEOUT: Duration = Duration::from_secs(22);
+
+/// Collects live display-only quota across installed providers in parallel. `limit` is how long
+/// the caller can wait in all, for the one collector that starts after another.
+pub fn collect_usage_snapshot(limit: Option<Duration>) -> UsageSnapshot {
+    let started = Instant::now();
     let t_agy = thread::spawn(collect_agy);
     let t_codex = thread::spawn(collect_codex);
     let t_claude = thread::spawn(collect_claude);
     // A script the user configured runs alongside the rest. The default script is slow (it runs
     // its own collectors one after another), so it runs only when the CLI gave no Claude figure.
     let t_script = configured_usage_script()
-        .map(|s| thread::spawn(move || collect_script_usage(Some(s))));
+        .map(|s| thread::spawn(move || collect_script_usage(Some(s), SCRIPT_TIMEOUT)));
 
     let mut providers = Vec::new();
     if let Ok(mut agy) = t_agy.join() {
@@ -619,7 +623,15 @@ pub fn collect_usage_snapshot() -> UsageSnapshot {
     providers.append(&mut claude);
     let mut script = match t_script {
         Some(t) => t.join().unwrap_or_default(),
-        None if !have_claude => collect_script_usage(default_usage_script()),
+        None if !have_claude => {
+            let left = limit.map_or(SCRIPT_TIMEOUT, |l| l.saturating_sub(started.elapsed()));
+            // Under a second it could not finish.
+            if left < Duration::from_secs(1) {
+                Vec::new()
+            } else {
+                collect_script_usage(default_usage_script(), left.min(SCRIPT_TIMEOUT))
+            }
+        }
         None => Vec::new(),
     };
     // The script's Claude figure (all-models week only) is the fallback, not a duplicate.

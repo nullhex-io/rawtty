@@ -1,8 +1,8 @@
 //! `rawtty-gate` - stable forced-command SSH entry shim.
 //!
 //! Installed in `~/.ssh/authorized_keys` as:
-//!   - Permanent device: `command="<path>/rawtty-gate --device <id>",restrict ssh-ed25519 ... rawtty:<id>`
-//!   - 2-min bootstrap:  `command="<path>/rawtty-gate enroll <nonce>",restrict,expiry-time="..." ssh-ed25519 ... rawtty:bootstrap:<nonce>`
+//!   - Permanent device: `command="'<path>/rawtty-gate' --device <id>",restrict ssh-ed25519 ... rawtty:<id>`
+//!   - 2-min bootstrap:  `command="'<path>/rawtty-gate' enroll <nonce>",restrict,expiry-time="..." ssh-ed25519 ... rawtty:bootstrap:<nonce>`
 //!
 //! Security invariants:
 //! - Never executes arbitrary `SSH_ORIGINAL_COMMAND` input; strictly allowlists `connect` (default),
@@ -37,7 +37,7 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const MAX_STDIN_JSON_BYTES: usize = 8192;
 const MAX_TUNNELS_PER_DEVICE: usize = 8;
@@ -446,9 +446,9 @@ fn run_enroll_mode(nonce: &str) -> ExitCode {
         let _ = atomic_write_0600(&req_path, &encoded);
     }
 
-    // Wait for host CLI `rawtty pair` SAS confirmation decision until session expires.
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while Instant::now() < deadline && now_unix_secs() <= meta.expires_at + 15 {
+    // Outlast `rawtty pair`, which commits an approval up to `expires_at + 15` and may then
+    // spend 10 s sealing the push token: the phone must not give up on a device that is added.
+    while now_unix_secs() <= meta.expires_at + 30 {
         if let Ok(raw) = fs::read_to_string(&dec_path) {
             if let Ok(dec) = serde_json::from_str::<EnrollDecision>(&raw) {
                 let out = serde_json::json!({

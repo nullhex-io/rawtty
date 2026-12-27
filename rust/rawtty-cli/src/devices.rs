@@ -50,12 +50,9 @@ pub struct RelayConfig {
     pub seal_token: String,
 }
 
+/// Not `XDG_CONFIG_HOME`: the gate that sshd starts does not see a shell's setting of it, and
+/// must find what `rawtty` wrote.
 pub fn config_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("rawtty");
-        }
-    }
     let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
     PathBuf::from(home).join(".config").join("rawtty")
 }

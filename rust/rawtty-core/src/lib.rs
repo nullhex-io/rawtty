@@ -103,6 +103,7 @@ mod tests {
                 "192.168.1.5".into(),
                 "fd7a:115c:a1e0::5".into(),
                 "[fd7a:115c:a1e0::5]:2222".into(),
+                "[fd7a:115c:a1e0::5]".into(),
             ],
             username: "u".into(),
             private_key_pem: String::new(),
@@ -115,7 +116,8 @@ mod tests {
             vec![
                 "192.168.1.5:22",
                 "[fd7a:115c:a1e0::5]:22",
-                "[fd7a:115c:a1e0::5]:2222"
+                "[fd7a:115c:a1e0::5]:2222",
+                "[fd7a:115c:a1e0::5]:22"
             ]
         );
     }

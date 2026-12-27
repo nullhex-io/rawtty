@@ -8,7 +8,7 @@
 //!   preserves `0600` permissions + trailing newline, fsyncs file & directory, and re-parses.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
@@ -163,13 +163,13 @@ fn ensure_ssh_dir_safe(auth_keys_path: &Path) -> Result<PathBuf, String> {
 
 fn atomic_replace_authorized_keys(
     auth_keys_path: &Path,
-    new_lines: &[String],
+    new_lines: &[Vec<u8>],
 ) -> Result<(), String> {
     let ssh_dir = ensure_ssh_dir_safe(auth_keys_path)?;
-    let mut content = String::new();
+    let mut content = Vec::new();
     for line in new_lines {
-        content.push_str(line);
-        content.push('\n');
+        content.extend_from_slice(line);
+        content.push(b'\n');
     }
 
     // Write backup if file already exists
@@ -199,21 +199,15 @@ fn atomic_replace_authorized_keys(
             .map_err(|e| format!("create tmp {}: {e}", tmp_path.display()))?;
         fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))
             .map_err(|e| format!("chmod tmp: {e}"))?;
-        f.write_all(content.as_bytes())
+        f.write_all(&content)
             .and_then(|_| f.sync_all())
             .map_err(|e| format!("write/fsync tmp: {e}"))?;
     }
 
-    // Re-parse our rawtty lines before swapping into place.
-    let verify_raw = fs::read_to_string(&tmp_path).map_err(|e| format!("re-read tmp: {e}"))?;
-    for (idx, line) in verify_raw.lines().enumerate() {
-        if line.contains(RAWTTY_TAG_PREFIX) && !line.contains("ssh-ed25519 ") {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!(
-                "Verification failed: malformed rawtty entry on line {}",
-                idx + 1
-            ));
-        }
+    // Read back before swapping into place. Our own lines were validated when formatted.
+    if fs::read(&tmp_path).map_err(|e| format!("re-read tmp: {e}"))? != content {
+        let _ = fs::remove_file(&tmp_path);
+        return Err("Verification failed: the written authorized_keys does not read back".into());
     }
 
     fs::rename(&tmp_path, auth_keys_path).map_err(|e| {
@@ -226,15 +220,18 @@ fn atomic_replace_authorized_keys(
     Ok(())
 }
 
-fn read_existing_lines(auth_keys_path: &Path) -> Result<Vec<String>, String> {
+/// The lines as bytes: a foreign line need not be UTF-8, and is written back as it was.
+fn read_existing_lines(auth_keys_path: &Path) -> Result<Vec<Vec<u8>>, String> {
     if !auth_keys_path.exists() {
         return Ok(Vec::new());
     }
-    let mut raw = String::new();
-    File::open(auth_keys_path)
-        .and_then(|mut f| f.read_to_string(&mut raw))
+    let raw = fs::read(auth_keys_path)
         .map_err(|e| format!("read {}: {e}", auth_keys_path.display()))?;
-    Ok(raw.lines().map(|l| l.to_string()).collect())
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let body = raw.strip_suffix(b"\n").unwrap_or(&raw);
+    Ok(body.split(|b| *b == b'\n').map(<[u8]>::to_vec).collect())
 }
 
 /// Builds a forced-command `authorized_keys` line for a permanent paired device.
@@ -245,11 +242,12 @@ pub fn format_permanent_key_line(
 ) -> Result<String, String> {
     validate_device_id(device_id)?;
     let pubkey = canonicalize_ed25519_pubkey(canonical_pubkey)?;
-    if gate_path.contains('"') || gate_path.contains('\n') || gate_path.contains('\r') {
+    if gate_path.contains(['"', '\'', '\n', '\r']) {
         return Err("Invalid gate_path".into());
     }
+    // Single quotes: sshd hands the command to the user's shell, which would split the path.
     Ok(format!(
-        "command=\"{gate_path} --device {device_id}\",restrict {pubkey} {RAWTTY_TAG_PREFIX}{device_id}"
+        "command=\"'{gate_path}' --device {device_id}\",restrict {pubkey} {RAWTTY_TAG_PREFIX}{device_id}"
     ))
 }
 
@@ -260,14 +258,14 @@ pub fn format_bootstrap_key_line(
     expires_unix_secs: u64,
     canonical_pubkey: &str,
 ) -> Result<String, String> {
-    if gate_path.contains('"') || gate_path.contains('\n') || gate_path.contains('\r') || gate_path.contains('\\') {
+    if gate_path.contains(['"', '\'', '\n', '\r', '\\']) {
         return Err("Invalid gate_path".into());
     }
     validate_device_id(nonce)?;
     let pubkey = canonicalize_ed25519_pubkey(canonical_pubkey)?;
     let expiry = format_openssh_expiry_utc(expires_unix_secs);
     Ok(format!(
-        "command=\"{gate_path} enroll {nonce}\",restrict,expiry-time=\"{expiry}\" {pubkey} {RAWTTY_BOOTSTRAP_PREFIX}{nonce}"
+        "command=\"'{gate_path}' enroll {nonce}\",restrict,expiry-time=\"{expiry}\" {pubkey} {RAWTTY_BOOTSTRAP_PREFIX}{nonce}"
     ))
 }
 
@@ -281,8 +279,8 @@ pub fn upsert_tagged_key(
     let _lock = acquire_exclusive_lock(lock_path)?;
     let mut lines = read_existing_lines(auth_keys_path)?;
     let suffix = format!(" {tag}");
-    lines.retain(|l| !l.trim_end().ends_with(&suffix));
-    lines.push(new_line);
+    lines.retain(|l| !String::from_utf8_lossy(l).trim_end().ends_with(&suffix));
+    lines.push(new_line.into_bytes());
     atomic_replace_authorized_keys(auth_keys_path, &lines)
 }
 
@@ -299,6 +297,7 @@ pub fn remove_device_keys(
     let tag_suffix = format!(" {RAWTTY_TAG_PREFIX}{device_id}");
     let key_blob = canonical_pubkey.and_then(|k| k.split_whitespace().nth(1));
     lines.retain(|l| {
+        let l = String::from_utf8_lossy(l);
         let t = l.trim_end();
         if t.ends_with(&tag_suffix) {
             return false;
@@ -334,9 +333,12 @@ pub fn sweep_bootstrap_keys(
     let mut lines = read_existing_lines(auth_keys_path)?;
     let before = lines.len();
     lines.retain(|l| match specific_nonce {
-        Some(n) => !l.trim_end().ends_with(&format!(" {RAWTTY_BOOTSTRAP_PREFIX}{n}")),
+        Some(n) => !String::from_utf8_lossy(l)
+            .trim_end()
+            .ends_with(&format!(" {RAWTTY_BOOTSTRAP_PREFIX}{n}")),
         None => {
-            let trimmed = l.trim_end();
+            let line = String::from_utf8_lossy(l);
+            let trimmed = line.trim_end();
             let Some(pos) = trimmed.rfind(RAWTTY_BOOTSTRAP_PREFIX) else {
                 return true;
             };
@@ -381,7 +383,9 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let ak = dir.join("authorized_keys");
         let lock = dir.join("ak.lock");
-        fs::write(&ak, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMattRealKey matt@pc\n").unwrap();
+        // Lines of the user's own: a comment in Latin-1, and one that names our tag.
+        let own = b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMattRealKey matt@caf\xe9\n# rawtty: my phones\n";
+        fs::write(&ak, own).unwrap();
 
         let mut seed = [0u8; 32];
         rand_core::OsRng.fill_bytes(&mut seed);
@@ -392,20 +396,18 @@ mod tests {
         assert!(canonicalize_ed25519_pubkey(&format!("{pub_str}\nssh-ed25519 evil")).is_err());
         assert!(validate_device_id("../evil").is_err());
 
-        let line = format_permanent_key_line("/home/u/.local/bin/rawtty-gate", "dev-01", &pub_str)
+        let line = format_permanent_key_line("/home/u/My Tools/rawtty-gate", "dev-01", &pub_str)
             .unwrap();
+        assert!(line.starts_with("command=\"'/home/u/My Tools/rawtty-gate' --device dev-01\","));
         upsert_tagged_key(&ak, &lock, "rawtty:dev-01", line).unwrap();
 
-        let after = fs::read_to_string(&ak).unwrap();
-        assert_eq!(after.lines().count(), 2);
-        assert!(after.contains("matt@pc"));
-        assert!(after.contains("rawtty:dev-01"));
+        let after = fs::read(&ak).unwrap();
+        assert!(after.starts_with(own));
+        assert!(String::from_utf8_lossy(&after).ends_with(" rawtty:dev-01\n"));
 
         let removed = remove_device_keys(&ak, &lock, "dev-01", Some(&pub_str)).unwrap();
         assert_eq!(removed, 1);
-        let final_content = fs::read_to_string(&ak).unwrap();
-        assert_eq!(final_content.lines().count(), 1);
-        assert!(final_content.contains("matt@pc"));
+        assert_eq!(fs::read(&ak).unwrap(), own);
         let _ = fs::remove_dir_all(&dir);
     }
 }

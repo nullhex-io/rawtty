@@ -68,14 +68,15 @@
         <div class="code-block">
           <pre><code>cd rust
 cargo build --release -p rawtty-cli
+mkdir -p ~/.local/bin
 install -m 755 target/release/rawtty target/release/rawtty-gate ~/.local/bin/</code></pre>
         </div>
         <p>
           Verify host prerequisites, then start an interactive QR pairing session:
         </p>
         <div class="code-block">
-          <pre><code>rawtty doctor
-rawtty pair</code></pre>
+          <pre><code>~/.local/bin/rawtty doctor
+~/.local/bin/rawtty pair</code></pre>
         </div>
         <p>
           <code>rawtty pair</code> opens a short-lived SSH bootstrap token and renders a half-block terminal QR code (<code>rawtty://pair?...</code>). Scan the QR code in the mobile app and confirm the 6-digit Short Authentication String (SAS) derived from both public keys. On confirmation, the host appends a forced-command entry restricted to <code>rawtty-gate</code> in <code>~/.ssh/authorized_keys</code> and pins the server's Ed25519 SHA-256 fingerprint on the phone.
@@ -213,7 +214,7 @@ Pure-Swift NSE (&lt;5 MB) / Android Keystore FCM          `- writes multi-provid
               </tr>
               <tr>
                 <td><code>rawtty doctor</code></td>
-                <td>Check <code>herdr-core</code> socket, <code>sshd</code>, <code>rawtty-gate</code> path, <code>authorized_keys</code> permissions, and print the relay settings.</td>
+                <td>Check the <code>herdr-core</code> socket, <code>rawtty-gate</code> path, routes, host key and <code>authorized_keys</code> permissions, and print the relay settings.</td>
               </tr>
             </tbody>
           </table>
@@ -223,7 +224,7 @@ Pure-Swift NSE (&lt;5 MB) / Android Keystore FCM          `- writes multi-provid
       <section id="building">
         <h2>Building from Source</h2>
         <p>
-          Requires Rust stable (<code>aarch64-linux-android</code> + <code>cargo-ndk</code> for Android; <code>aarch64-apple-ios</code> for iOS), Flutter <code>3.50.2</code>, Zig (fetched automatically by <code>scripts/build-libghostty-vt.sh</code>), and Android NDK <code>27.2.12479018</code> or Xcode 27+.
+          Requires Rust stable (<code>aarch64-linux-android</code> + <code>cargo-ndk</code> for Android; <code>aarch64-apple-ios</code> for iOS), Flutter <code>3.50.2</code>, and Android NDK <code>27.2.12479018</code> or Xcode 27+. The Android and Linux builds of <code>libghostty-vt</code> also need Zig <code>0.17.0</code> installed (on <code>PATH</code>, at <code>~/sdks/zig-0.17.0</code>, or named by <code>ZIG_BIN</code>); iOS does not.
         </p>
 
         <h3>Android (arm64-v8a, 16 KB ELF alignment)</h3>
@@ -246,15 +247,20 @@ flutter build apk --release --target-platform android-arm64</code></pre>
         <div class="code-block">
           <pre><code>./scripts/build-libghostty-vt.sh ios
 (cd rust &amp;&amp; cargo build -p rawtty-core --release --target aarch64-apple-ios)
-(cd app &amp;&amp; flutter pub get &amp;&amp; ruby ios/scripts/wire_nse.rb)</code></pre>
+gem install xcodeproj cocoapods
+(cd app &amp;&amp; flutter pub get &amp;&amp; ruby ios/scripts/wire_nse.rb &amp;&amp; flutter build ios --release --no-codesign)</code></pre>
         </div>
+        <p>
+          The iOS build is unsigned. To install it on a phone, sign it in Xcode with your own team and bundle identifiers.
+        </p>
         <p>
           Signed archive builds, NSE linkage/size gates (<code>&lt;5 MB</code>), FRB symbol checks, and TestFlight uploads are defined in <a href="https://github.com/nullhex-io/rawtty/blob/main/.github/workflows/ci-ios.yml">.github/workflows/ci-ios.yml</a>.
         </p>
 
         <h3>Test Suites</h3>
         <div class="code-block">
-          <pre><code>(cd rust &amp;&amp; cargo test --workspace)
+          <pre><code>./scripts/build-libghostty-vt.sh linux   # on macOS: ios
+(cd rust &amp;&amp; cargo test --workspace)
 (cd app &amp;&amp; flutter analyze &amp;&amp; flutter test)
 (cd app/android &amp;&amp; ./gradlew :app:testDebugUnitTest --no-daemon)
 (cd app/ios/RawttyPushCrypto &amp;&amp; swift test)   # macOS</code></pre>

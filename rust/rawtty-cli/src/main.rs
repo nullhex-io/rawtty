@@ -15,7 +15,7 @@ use auth_keys::{
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use devices::{
-    atomic_write_0600, authorized_keys_path, load_devices, load_relay_config, lock_path,
+    atomic_write_0600, authorized_keys_path, config_dir, load_devices, load_relay_config, lock_path,
     pairing_dir, remove_device_record, seal_push_token_host_side, terminate_device_sessions,
     upsert_device, EnrolledDevice,
 };
@@ -27,13 +27,30 @@ use russh::keys::{HashAlg, PrivateKey};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{self, IsTerminal, Write};
+use std::net::UdpSocket;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const PAIR_TTL_SECS: u64 = 120;
+
+static PAIR_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn cancel_pairing(_: libc::c_int) {
+    PAIR_CANCELLED.store(true, Ordering::SeqCst);
+}
+
+fn on_interrupt(handler: libc::sighandler_t) {
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        // Safety: the only handler installed stores an atomic.
+        unsafe {
+            libc::signal(signal, handler);
+        }
+    }
+}
 
 #[derive(Debug, Serialize)]
 struct PairingSessionMeta {
@@ -97,20 +114,34 @@ fn is_cgnat_ipv4(ip: &str) -> bool {
     a == 100 && (64..=127).contains(&b)
 }
 
+/// Not loopback, the docker bridge, or Tailscale's 100.64.0.0/10 CGNAT range.
+fn is_lan_ipv4(ip: &str) -> bool {
+    ip.contains('.') && !ip.starts_with("127.") && !ip.starts_with("172.17.") && !is_cgnat_ipv4(ip)
+}
+
+/// The address this host would use to reach the outside, for systems without `hostname -I`
+/// (macOS). Connecting a UDP socket sends nothing.
+fn outbound_ipv4() -> Option<String> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    Some(socket.local_addr().ok()?.ip().to_string())
+}
+
 fn detect_host_routes(ssh_port: u16) -> Vec<String> {
     let mut routes = Vec::new();
-    // 1. Primary LAN IPv4 (skip loopback, docker bridge, and Tailscale 100.64.0.0/10 CGNAT)
-    if let Ok(out) = Command::new("hostname").arg("-I").output() {
-        for ip in String::from_utf8_lossy(&out.stdout).split_whitespace() {
-            if ip.contains('.')
-                && !ip.starts_with("127.")
-                && !ip.starts_with("172.17.")
-                && !is_cgnat_ipv4(ip)
-            {
-                routes.push(format!("{ip}:{ssh_port}"));
-                break;
-            }
-        }
+    // 1. Primary LAN IPv4
+    let listed = Command::new("hostname")
+        .arg("-I")
+        .output()
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+    let lan = listed
+        .split_whitespace()
+        .find(|ip| is_lan_ipv4(ip))
+        .map(str::to_string)
+        .or_else(|| outbound_ipv4().filter(|ip| is_lan_ipv4(ip)));
+    if let Some(ip) = lan {
+        routes.push(format!("{ip}:{ssh_port}"));
     }
     // 2. Tailscale IPv4 (check Tailscale SSH warning too)
     if let Ok(out) = Command::new("tailscale").args(["ip", "-4"]).output() {
@@ -290,6 +321,8 @@ fn cmd_pair(args: &[String]) -> ExitCode {
         expires_at,
     })
     .unwrap();
+    // From here to the end of the wait, Ctrl-C has to leave the QR screen and clean up.
+    on_interrupt(cancel_pairing as extern "C" fn(libc::c_int) as libc::sighandler_t);
     if let Err(e) = atomic_write_0600(&meta_path, &meta_bytes) {
         eprintln!("ERROR: {e}");
         return ExitCode::from(1);
@@ -351,7 +384,7 @@ fn cmd_pair(args: &[String]) -> ExitCode {
     // Wait for `rawtty-gate enroll <nonce>` to write pending request.
     let deadline = Instant::now() + Duration::from_secs(PAIR_TTL_SECS);
     let mut pending_req: Option<PendingEnrollFile> = None;
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && !PAIR_CANCELLED.load(Ordering::SeqCst) {
         if let Ok(raw) = fs::read_to_string(&req_path) {
             if let Ok(req) = serde_json::from_str::<PendingEnrollFile>(&raw) {
                 pending_req = Some(req);
@@ -369,6 +402,7 @@ fn cmd_pair(args: &[String]) -> ExitCode {
 
     // Always clean up bootstrap key on exit.
     let _ = sweep_bootstrap_keys(&ak_path, &lk_path, Some(&nonce), Some(&pdir));
+    on_interrupt(libc::SIG_DFL);
 
     let cleanup_temp = || {
         let _ = fs::remove_file(&meta_path);
@@ -377,6 +411,11 @@ fn cmd_pair(args: &[String]) -> ExitCode {
         let _ = fs::remove_file(&consumed_path);
     };
 
+    if PAIR_CANCELLED.load(Ordering::SeqCst) {
+        cleanup_temp();
+        eprintln!("Pairing cancelled. Bootstrap key removed.");
+        return ExitCode::from(1);
+    }
     let Some(req) = pending_req else {
         eprintln!("Pairing timed out after {PAIR_TTL_SECS}s. Bootstrap key removed.");
         cleanup_temp();
@@ -481,7 +520,18 @@ fn cmd_pair(args: &[String]) -> ExitCode {
             let relay = load_relay_config(relay_override.as_deref(), seal_token_override.as_deref());
             if !relay.relay_url.is_empty() && !relay.seal_token.is_empty() {
                 match seal_push_token_host_side(&relay, &req.platform, token, seal_device_id) {
-                    Ok(h) => sealed_handle = Some(h),
+                    Ok(h) => {
+                        sealed_handle = Some(h);
+                        // The gate and the watcher see neither flag.
+                        let kept = load_relay_config(None, None);
+                        if kept.relay_url != relay.relay_url || kept.seal_token != relay.seal_token {
+                            eprintln!(
+                                "Note: --relay/--seal-token applied to this pairing only. Put RAWTTY_RELAY_URL \
+                                 and RAWTTY_SEAL_TOKEN in {} or alerts and token updates will not work.",
+                                config_dir().join("relay.env").display()
+                            );
+                        }
+                    }
                     Err(e) => eprintln!("Note: push sealing skipped ({e})"),
                 }
             }
@@ -591,6 +641,10 @@ fn cmd_revoke(device_id: &str) -> ExitCode {
         }
     };
     let killed = terminate_device_sessions(device_id);
+    if !had_error && removed_rec.is_none() && removed_keys == 0 && killed == 0 {
+        eprintln!("ERROR: no paired device '{device_id}'; nothing was revoked (see `rawtty devices`)");
+        return ExitCode::from(1);
+    }
     println!(
         "Revoked '{device_id}': removed {removed_keys} authorized_keys entry(s), terminated {killed} live session(s)."
     );
@@ -603,7 +657,8 @@ fn cmd_revoke(device_id: &str) -> ExitCode {
 
 fn cmd_usage(args: &[String]) -> ExitCode {
     let publish = args.iter().any(|a| a == "--publish");
-    let snap = usage::collect_usage_snapshot();
+    // The app gives up on this command after 25 s.
+    let snap = usage::collect_usage_snapshot(Some(Duration::from_secs(22)));
     // Never overwrite an existing cached usage doc with an empty snapshot on transient failures.
     if publish && !snap.providers.is_empty() {
         let sock = notify::herdr_socket_path();
@@ -612,6 +667,11 @@ fn cmd_usage(args: &[String]) -> ExitCode {
             if let Err(e) = rt.block_on(usage::publish_usage_doc(&sock, &snap)) {
                 eprintln!("WARN: publish usage doc failed: {e}");
             }
+        } else {
+            eprintln!(
+                "WARN: herdr-core socket not found at {}; usage was not published",
+                sock.display()
+            );
         }
     }
     match serde_json::to_string_pretty(&snap) {
@@ -626,12 +686,32 @@ fn cmd_usage(args: &[String]) -> ExitCode {
     }
 }
 
+/// With `StrictModes`, its default, sshd ignores a key file that others could rewrite.
+fn print_key_file_modes() {
+    let keys = authorized_keys_path();
+    for path in keys.ancestors().take(3) {
+        let Ok(meta) = fs::metadata(path) else {
+            println!("  mode:         {} (not found)", path.display());
+            continue;
+        };
+        let mode = meta.permissions().mode() & 0o777;
+        println!("  mode:         {mode:03o} {}", path.display());
+        if mode & 0o022 != 0 {
+            println!(
+                "  WARNING: sshd may ignore authorized_keys; run `chmod go-w {}`",
+                path.display()
+            );
+        }
+    }
+}
+
 fn cmd_doctor() -> ExitCode {
     println!("rawtty doctor:");
     println!("  herdr socket: {} (exists={})", notify::herdr_socket_path().display(), notify::herdr_socket_path().exists());
     println!("  rawtty-gate:  {:?}", resolve_gate_path());
     println!("  routes:       {:?}", detect_host_routes(22));
     println!("  host key fps: {}", read_local_ssh_host_fingerprints());
+    print_key_file_modes();
     let relay = load_relay_config(None, None);
     println!("  relay url:    {}", if relay.relay_url.is_empty() { "(not configured)" } else { &relay.relay_url });
     println!("  seal token:   {}", if relay.seal_token.is_empty() { "(not configured)" } else { "(configured)" });

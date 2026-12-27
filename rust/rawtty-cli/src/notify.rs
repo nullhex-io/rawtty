@@ -9,7 +9,7 @@
 use crate::auth_keys::{now_unix_secs, try_acquire_exclusive_lock};
 use crate::devices::{
     atomic_write_0600, config_dir, load_devices, load_relay_config, mark_device_push_disabled,
-    RelayConfig,
+    DevicesFile, RelayConfig,
 };
 use rawtty_crypto::{encrypt_alert, truncate_utf8_bytes, PushAlertPayload};
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,9 @@ const BLOCKED_DEBOUNCE: Duration = Duration::from_secs(2);
 const DONE_DEBOUNCE: Duration = Duration::from_secs(5);
 const BURST_WINDOW: Duration = Duration::from_secs(60);
 const MAX_PUSHES_PER_DEVICE_PER_MIN: usize = 8;
+/// Four more tries over 2 minutes, which outlasts the burst window.
+const RETRY_DELAY: Duration = Duration::from_secs(30);
+const MAX_RETRIES: u8 = 4;
 
 #[derive(Debug, Clone)]
 struct LiveTermState {
@@ -166,6 +169,7 @@ struct PendingAlert {
     expected_state: String,
     expected_turn: u64,
     fire_at: Instant,
+    retries: u8,
 }
 
 pub fn herdr_socket_path() -> PathBuf {
@@ -247,7 +251,7 @@ pub async fn run_notify_daemon(relay_override: Option<String>) -> Result<(), Str
             if !sock.exists() {
                 continue;
             }
-            if let Ok(snap) = tokio::task::spawn_blocking(crate::usage::collect_usage_snapshot).await {
+            if let Ok(snap) = tokio::task::spawn_blocking(|| crate::usage::collect_usage_snapshot(None)).await {
                 if !snap.providers.is_empty() {
                     if let Err(e) = crate::usage::publish_usage_doc(&sock, &snap).await {
                         eprintln!("rawtty-notify: usage publish skipped ({e})");
@@ -383,7 +387,7 @@ async fn run_notify_session(
                     .filter(|p| now >= p.fire_at)
                     .cloned()
                     .collect();
-                for alert in due {
+                for mut alert in due {
                     pending.remove(&alert.terminal_id);
                     let Some(term) = terms.get(&alert.terminal_id) else {
                         continue;
@@ -399,7 +403,23 @@ async fn run_notify_session(
                     if relay.relay_url.is_empty() {
                         continue;
                     }
-                    dispatch_alert_to_devices(&relay, &core_id, term, ledger, device_bursts);
+                    if !relay.relay_url.starts_with("https://") {
+                        eprintln!("rawtty-notify: Relay URL must use https://");
+                        continue;
+                    }
+                    let Ok(df) = load_devices() else {
+                        continue;
+                    };
+                    let unsent = dispatch_alert_to_devices(
+                        &relay, &df, &core_id, term, ledger, device_bursts,
+                    );
+                    // The checks above drop it if the session has moved on by then, and the
+                    // ledger skips the devices that have it.
+                    if unsent && alert.retries < MAX_RETRIES {
+                        alert.retries += 1;
+                        alert.fire_at = Instant::now() + RETRY_DELAY;
+                        pending.insert(alert.terminal_id.clone(), alert);
+                    }
                 }
             }
         }
@@ -468,6 +488,7 @@ fn apply_core_event(
                                 expected_state: "done".to_string(),
                                 expected_turn: t.turn,
                                 fire_at: Instant::now() + delay,
+                                retries: 0,
                             });
                         }
                     } else if let Some(p) = pending.get_mut(tid) {
@@ -503,6 +524,7 @@ fn apply_core_event(
                                 expected_state: new_state,
                                 expected_turn: t.turn,
                                 fire_at: Instant::now() + delay,
+                                retries: 0,
                             });
                         } else {
                             pending.remove(tid);
@@ -515,16 +537,16 @@ fn apply_core_event(
     }
 }
 
+/// Returns whether a device was left out for a reason that can pass.
 fn dispatch_alert_to_devices(
     relay: &RelayConfig,
+    df: &DevicesFile,
     core_id: &str,
     term: &LiveTermState,
     ledger: &mut NotifyLedger,
     device_bursts: &mut HashMap<String, VecDeque<Instant>>,
-) {
-    let Ok(df) = load_devices() else {
-        return;
-    };
+) -> bool {
+    let mut unsent = false;
     let payload = build_alert_payload(term, &df.host_id);
     let collapse_id = format!("rawtty-{}", term.address.replace('/', "-"));
     let mut ledger_dirty = false;
@@ -557,6 +579,7 @@ fn dispatch_alert_to_devices(
             hist.pop_front();
         }
         if hist.len() >= MAX_PUSHES_PER_DEVICE_PER_MIN {
+            unsent = true;
             continue;
         }
 
@@ -598,6 +621,10 @@ fn dispatch_alert_to_devices(
                 let _ = mark_device_push_disabled(&dev.device_id, handle);
             }
             Err(e) => {
+                unsent |= match &e {
+                    ureq::Error::Status(code, _) => *code == 429 || *code >= 500,
+                    ureq::Error::Transport(_) => true,
+                };
                 eprintln!("rawtty-notify: dispatch error for {}: {e}", dev.device_id);
             }
             Ok(_) => {}
@@ -607,6 +634,7 @@ fn dispatch_alert_to_devices(
     if ledger_dirty {
         ledger.save();
     }
+    unsent
 }
 
 pub fn install_systemd_user_unit() -> Result<(), String> {
@@ -687,6 +715,49 @@ mod tests {
         // Different terminal creation incarnation or turn -> not suppressed!
         assert!(!ledger.already_notified("d1", "c1", "t7", 2000, 3, "blocked"));
         assert!(!ledger.already_notified("d1", "c1", "t7", 1000, 4, "blocked"));
+    }
+
+    /// A local stand-in for the relay. No answer here saves anything: only a 2xx writes the
+    /// ledger and only a 410 writes devices.json.
+    #[test]
+    fn a_passing_relay_failure_keeps_the_alert_for_another_try() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let relay = RelayConfig {
+            relay_url: format!("http://{}", server.local_addr().unwrap()),
+            seal_token: String::new(),
+        };
+        let replies = ["429 Too Many Requests", "502 Bad Gateway", "400 Bad Request"];
+        std::thread::spawn(move || {
+            for status in replies {
+                let (mut stream, _) = server.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !request.ends_with(b"}") {
+                    let n = stream.read(&mut buf).unwrap();
+                    request.extend_from_slice(&buf[..n]);
+                }
+                let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        let df: DevicesFile = serde_json::from_value(json!({"devices": [{
+            "device_id": "d1", "device_name": "d", "platform": "ios", "ssh_pubkey": "k",
+            "ssh_fingerprint": "f", "push_pubkey_b64": "CQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "sealed_handle": "h", "created_at": 1,
+        }]}))
+        .unwrap();
+        let term = LiveTermState::from_wire(&json!({"address": "t7", "status": {"state": "blocked"}}))
+            .unwrap();
+        let mut ledger = NotifyLedger::default();
+        let mut bursts = HashMap::new();
+        let mut send = |relay: &RelayConfig| {
+            dispatch_alert_to_devices(relay, &df, "c1", &term, &mut ledger, &mut bursts)
+        };
+        assert!(send(&relay), "429");
+        assert!(send(&relay), "502");
+        assert!(!send(&relay), "400");
+        assert!(send(&relay), "nothing is listening any more");
     }
 
     /// The order herdr-core 0.1.20 sends when a turn ends: `status` first, then `turn`.

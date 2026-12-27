@@ -10,7 +10,6 @@ fn start_tunnel(home: &Path, port: u16) -> Child {
     Command::new(env!("CARGO_BIN_EXE_rawtty-gate"))
         .args(["--device", "dev1"])
         .env("HOME", home)
-        .env_remove("XDG_CONFIG_HOME")
         .env("SSH_ORIGINAL_COMMAND", format!("tunnel {port}"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -53,13 +52,18 @@ fn revoke_ends_a_live_tunnel_and_refuses_the_next_one() {
     assert_eq!(rest, "rawtty-tunnel-open\n");
     assert!(closed.wait().unwrap().success());
 
-    let revoked = Command::new(env!("CARGO_BIN_EXE_rawtty"))
-        .args(["revoke", "dev1"])
-        .env("HOME", &home)
-        .env_remove("XDG_CONFIG_HOME")
-        .output()
-        .unwrap();
-    assert!(revoked.status.success());
+    let revoke = |id: &str| {
+        Command::new(env!("CARGO_BIN_EXE_rawtty"))
+            .args(["revoke", id])
+            .env("HOME", &home)
+            // The gate under sshd never sees a shell's setting, so revoke must not follow it.
+            .env("XDG_CONFIG_HOME", home.join("elsewhere"))
+            .output()
+            .unwrap()
+    };
+    // A mistyped id must not read as done.
+    assert!(!revoke("dev2").status.success());
+    assert!(revoke("dev1").status.success());
     let deadline = Instant::now() + Duration::from_secs(5);
     while live.try_wait().unwrap().is_none() {
         if Instant::now() > deadline {
