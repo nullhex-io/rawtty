@@ -157,12 +157,13 @@ class _MessageComposerState extends State<MessageComposer> {
   }) async {
     if (_picking || widget.controller.uploadingImage) return;
     _picking = true;
-    final tid = widget.terminalId;
+    final tid = widget.controller.selectedTerminalId;
     final host = widget.controller.activeHost?.id;
     try {
       final file = await pick();
       if (!mounted) return;
-      if (widget.terminalId != tid || widget.controller.activeHost?.id != host) {
+      if (file != null &&
+          (widget.controller.selectedTerminalId != tid || widget.controller.activeHost?.id != host)) {
         throw 'another session was opened';
       }
       if (file != null) {

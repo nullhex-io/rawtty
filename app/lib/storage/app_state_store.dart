@@ -609,9 +609,15 @@ class AppStateStore extends ChangeNotifier {
         'Cannot remove host: saved state uses a newer schema version (read-only).',
       );
     }
+    Object? keyError;
     final existing = hostById(hostId);
     if (existing != null && existing.sshKeyRef.isNotEmpty) {
-      await _vault.deleteSecret(existing.sshKeyRef);
+      try {
+        await _vault.deleteSecret(existing.sshKeyRef);
+      } catch (e) {
+        // The host still goes; the caller is told about the key at the end.
+        keyError = e;
+      }
     }
     _hosts = _hosts.where((h) => h.id != hostId).toList();
     final prefix = '$hostId::';
@@ -628,6 +634,7 @@ class AppStateStore extends ChangeNotifier {
     }
     notifyListeners();
     await _saveHostsNow();
+    if (keyError != null) throw keyError;
   }
 
   Future<String?> loadHostPrivateKey(SavedHost host) async {

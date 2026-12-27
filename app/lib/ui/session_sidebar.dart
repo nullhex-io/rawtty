@@ -1210,9 +1210,8 @@ class _HostHeader extends StatelessWidget {
       await store.deleteHost(target.id);
     } catch (e) {
       messenger?.showSnackBar(
-        SnackBar(content: Text('Could not remove ${target.name}: $e')),
+        SnackBar(content: Text('Could not fully remove ${target.name}: $e')),
       );
-      return;
     }
     if (store.hosts.isNotEmpty && controller.activeHost == null) {
       unawaited(controller.selectHost(store.hosts.first));

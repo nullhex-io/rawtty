@@ -350,6 +350,7 @@ class LiveActivityService {
       if (summary.active) {
         // Also when it is not shown, the native side keeps the counts until it is told to end.
         _lastKey = null;
+        _wasActive = true;
         final ok = await _channel.invokeMethod<bool>(
           'updateLiveActivity',
           summary.toChannelMap(),
@@ -359,7 +360,6 @@ class LiveActivityService {
         if (ok == true) {
           _lastKey = key;
           _lastSyncedPrefKey = prefKey;
-          _wasActive = true;
           _wasDisabled = false;
         }
       } else {

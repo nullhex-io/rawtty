@@ -428,7 +428,7 @@ class ChatTranscriptParser {
     final backTrim = rawBackfill.map((l) => l.trim()).toList(growable: false);
     final liveTrim = cleanLive.map((l) => l.trim()).toList(growable: false);
 
-    bool isStrongMatch(int startBack, int count) {
+    bool isStrongMatch(int startBack, int count, {int oneLine = 12}) {
       var nonBlank = 0;
       var maxLen = 0;
       for (var i = 0; i < count; i++) {
@@ -438,7 +438,7 @@ class ChatTranscriptParser {
           if (s.length > maxLen) maxLen = s.length;
         }
       }
-      return nonBlank >= 2 || maxLen >= 12;
+      return nonBlank >= 2 || maxLen >= oneLine;
     }
 
     // Compare suffix of backfill against prefix of live (also allowing the last live line to be
@@ -465,7 +465,7 @@ class ChatTranscriptParser {
     for (var k = last < liveTrim.length - 1 ? last : liveTrim.length - 1; k >= 0; k--) {
       // Longer now, or another text (a progress counter) after lines that place it by themselves.
       final grown = liveTrim[k].startsWith(backTrim[last]) && isStrongMatch(last - k, k + 1);
-      if (!grown && !isStrongMatch(last - k, k)) continue;
+      if (!grown && !isStrongMatch(last - k, k, oneLine: 24)) continue;
       var match = true;
       for (var i = 0; i < k; i++) {
         if (backTrim[last - k + i] != liveTrim[i]) {

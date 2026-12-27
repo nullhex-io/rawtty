@@ -1730,6 +1730,8 @@ where
         use_auto_input: bool,
         unacked_credit: u32,
         dirty_pending: bool,
+        /// The next snapshot is sent whole, also when nothing changed.
+        full_pending: bool,
     }
     let mut active_attach: Option<ActiveAttach> = None;
     let mut events_unacked_credit: u32 = 0;
@@ -1808,6 +1810,7 @@ where
                                     use_auto_input: hello_supports_auto_input && att.automatic_input,
                                     unacked_credit: 0,
                                     dirty_pending: true,
+                                    full_pending: false,
                                 });
                             }
                             Err(e) => {
@@ -2177,8 +2180,9 @@ where
                     // While DEC 2026 holds the render, keep the frame pending. Otherwise one
                     // attempt settles it: `None` means the bytes changed nothing visible.
                     if att.dirty_pending && !att.vt.is_render_held() {
-                        if let Ok(snap) = att.vt.take_snapshot(false) {
+                        if let Ok(snap) = att.vt.take_snapshot(att.full_pending) {
                             att.dirty_pending = false;
+                            att.full_pending = false;
                             if let Some(snap) = snap {
                                 if !emit(HostEvent::terminal_snapshot(
                                     att.terminal_id.clone(),
@@ -2320,6 +2324,7 @@ where
                                             use_auto_input: hello_supports_auto_input && att.automatic_input,
                                             unacked_credit: 0,
                                             dirty_pending: true,
+                                            full_pending: false,
                                         });
                                     }
                                     Err(e) => {
@@ -2402,7 +2407,13 @@ where
                 }) => {
                     if let Some(ref mut att) = active_attach {
                         if ep == conn_epoch && att.attach_gen == gen && att.terminal_id == terminal_id {
-                            if history_only {
+                            if history_only && delta_lines == i32::MAX {
+                                // Back to the live screen. The app offers no answer to a prompt
+                                // until it is painted, so a snapshot has to follow.
+                                att.vt.scroll_to_bottom();
+                                att.dirty_pending = true;
+                                att.full_pending = true;
+                            } else if history_only {
                                 att.dirty_pending |= att.vt.scroll_history(delta_lines as isize);
                             } else if let Some(bytes) = att.vt.encode_scroll_bytes(delta_lines) {
                                 if !bytes.is_empty() {

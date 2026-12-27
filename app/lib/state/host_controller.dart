@@ -1124,7 +1124,7 @@ class HostController extends ChangeNotifier {
   void showLiveScreen() {
     // A full-screen program hides the history; it is still scrolled when the program leaves.
     if (!_viewScrolled || terminalViewModel.altScreen) return;
-    scrollHistory(1 << 30);
+    scrollHistory(0x7fffffff); // The core takes this as "to the end" and always repaints.
     _viewScrolled = false;
     _awaitingSnapshot = true;
     notifyListeners();
