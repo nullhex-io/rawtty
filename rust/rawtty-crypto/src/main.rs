@@ -67,6 +67,7 @@ fn main() {
                 body,
                 status,
                 ts,
+                host_id: None,
             };
             match encrypt_alert(&pubkey, &device_id, &payload) {
                 Ok(ct) => println!("{ct}"),

@@ -8,14 +8,18 @@ public struct PushAlertPayload: Codable, Equatable, Sendable {
     public let body: String
     public let status: String
     public let ts: UInt64
+    /// Nil from a host too old to send it.
+    public let host_id: String?
 
-    public init(v: Int, terminal_id: String, title: String, body: String, status: String, ts: UInt64) {
+    public init(v: Int, terminal_id: String, title: String, body: String, status: String, ts: UInt64,
+                host_id: String? = nil) {
         self.v = v
         self.terminal_id = terminal_id
         self.title = title
         self.body = body
         self.status = status
         self.ts = ts
+        self.host_id = host_id
     }
 }
 

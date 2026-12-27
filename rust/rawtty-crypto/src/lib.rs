@@ -108,6 +108,10 @@ pub struct PushAlertPayload {
     pub body: String,
     pub status: String,
     pub ts: u64,
+    /// The host's own id, which pairing gave the app; session ids repeat across hosts.
+    /// Absent from older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -354,6 +358,7 @@ pub fn build_standard_test_vectors() -> TestVectorFile {
         body: "Claude Code is Blocked".into(),
         status: "blocked".into(),
         ts: 1765200000,
+        host_id: None,
     };
     let json_1 = serde_json::to_string(&payload_1).unwrap();
     let env_1 = encrypt_bytes_deterministic(
@@ -376,6 +381,7 @@ pub fn build_standard_test_vectors() -> TestVectorFile {
         body: "Build finished ✓ 日本語".into(),
         status: "done".into(),
         ts: 1765200123,
+        host_id: None,
     };
     let json_2 = serde_json::to_string(&payload_2).unwrap();
     let env_2 = encrypt_bytes_deterministic(
@@ -461,6 +467,7 @@ mod tests {
             body: "Needs approval".into(),
             status: "blocked".into(),
             ts: 1765200999,
+            host_id: Some("host-1".into()),
         };
         let ct = encrypt_alert(&kp.public_key_b64, "device-1", &alert).unwrap();
         let decoded = decrypt_alert(&kp.private_key_b64, "device-1", &ct).unwrap();
