@@ -172,8 +172,12 @@ import UserNotifications
         kSecAttrAccount as String: keyRef,
         kSecAttrAccessGroup as String: appPrivateAccessGroup(),
       ]
-      SecItemDelete(q as CFDictionary)
-      result(true)
+      let st = SecItemDelete(q as CFDictionary)
+      if st == errSecSuccess || st == errSecItemNotFound {
+        result(true)
+      } else {
+        result(FlutterError(code: "KEYCHAIN_DELETE", message: "OSStatus \(st)", details: nil))
+      }
     case "purgeAllSecrets":
       let q: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,

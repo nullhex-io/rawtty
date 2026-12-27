@@ -503,7 +503,11 @@ class AppStateStore extends ChangeNotifier {
       await _vault.purgeAllSecrets();
       _installId = _randomId();
       _hosts = const [];
-      await _saveHostsNow();
+      try {
+        await _saveHostsNow();
+      } catch (_) {
+        // A full disk must not keep the app from starting.
+      }
     } else if (!hostsFile.existsSync() && !hostsBak.existsSync() && hasQuarantinedHosts) {
       _loadWarning =
           'Saved hosts file was quarantined after corruption. Re-pair or restore to continue.';
@@ -571,7 +575,8 @@ class AppStateStore extends ChangeNotifier {
     final hasKey =
         host.sshKeyRef.isNotEmpty && await _vault.hasSecret(host.sshKeyRef);
     final cleanHost = host.copyWith(needsRepair: !hasKey);
-    final next = List<SavedHost>.from(_hosts);
+    final previous = _hosts;
+    final next = List<SavedHost>.from(previous);
     final idx = next.indexWhere((h) => h.id == cleanHost.id);
     if (idx >= 0) {
       next[idx] = cleanHost;
@@ -580,7 +585,13 @@ class AppStateStore extends ChangeNotifier {
     }
     _hosts = next;
     notifyListeners();
-    await _saveHostsNow();
+    try {
+      await _saveHostsNow();
+    } catch (_) {
+      if (identical(_hosts, next)) _hosts = previous;
+      notifyListeners();
+      rethrow;
+    }
   }
 
   Future<void> deleteHost(String hostId) async {
@@ -723,7 +734,6 @@ class AppStateStore extends ChangeNotifier {
         keyboardAutocorrect: 'chat',
         liveActivityEnabled: true,
         liveActivityScope: 'needs_input',
-        liveActivityShowDetails: true,
         agentDefaultView: 'remember',
       ),
     );
@@ -777,7 +787,11 @@ class AppStateStore extends ChangeNotifier {
     final payload = jsonEncode(_prefs.toJson());
     final prev = (_writeChain ?? Future<void>.value()).catchError((_) {});
     final next = prev.then((_) async {
-      await _atomicWriteFile('$_dirPath/prefs.json', payload);
+      try {
+        await _atomicWriteFile('$_dirPath/prefs.json', payload);
+      } catch (_) {
+        // The settings stay as they are in memory; the next change writes them again.
+      }
     });
     _writeChain = next;
     return next;
@@ -798,6 +812,7 @@ class AppStateStore extends ChangeNotifier {
       try {
         if (tmp.existsSync()) tmp.deleteSync();
       } catch (_) {}
+      rethrow;
     }
   }
 

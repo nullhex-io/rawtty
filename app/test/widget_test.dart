@@ -127,6 +127,10 @@ void main() {
         equals('\x1b[200~echo hievil\r\x1b[201~'),
       );
 
+      // Taking one marker out must not leave another behind.
+      adapter.sendPasteText('a\x1b[20\x1b[201~1~b\x1b[2\x1b[200~01~c');
+      expect(String.fromCharCodes(received.last), equals('\x1b[200~abc\x1b[201~'));
+
       // Raw paste when bracketed paste mode is off.
       bracketed = false;
       adapter.sendPasteText('ok');
@@ -1001,11 +1005,14 @@ void main() {
 
       // Reset clears custom wallpaper file on disk too.
       final oldBg = store.customBackgroundPath!;
+      store.updatePrefs((p) => p.copyWith(liveActivityShowDetails: false));
       await tester.runAsync(() => store.resetAppearanceDefaults());
       expect(store.prefs.themeId, equals('midnight'));
       expect(store.prefs.fontId, equals('system'));
       expect(store.prefs.backdropId, equals('solid'));
       expect(File(oldBg).existsSync(), isFalse);
+      // Names hidden on the lock screen stay hidden.
+      expect(store.prefs.liveActivityShowDetails, isFalse);
 
       reloaded.dispose();
       store.dispose();

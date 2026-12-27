@@ -151,39 +151,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       const Spacer(),
                       TextButton.icon(
                         onPressed: () async {
-                          if (hasSavedPhoto) {
-                            final ok = await showDialog<bool>(
-                              context: context,
-                              builder: (ctx) => AlertDialog(
-                                backgroundColor: theme.surfaceBg,
-                                title: Text(
-                                  'Reset appearance settings?',
-                                  style: TextStyle(color: theme.textPrimary),
-                                ),
-                                content: Text(
-                                  'This restores default fonts and theme and removes your saved background photo.',
-                                  style: TextStyle(color: theme.textMuted),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () => Navigator.of(ctx).pop(false),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  FilledButton(
-                                    onPressed: () => Navigator.of(ctx).pop(true),
-                                    child: const Text('Reset'),
-                                  ),
-                                ],
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              backgroundColor: theme.surfaceBg,
+                              title: Text(
+                                'Reset settings?',
+                                style: TextStyle(color: theme.textPrimary),
                               ),
-                            );
-                            if (ok != true) return;
-                          }
+                              content: Text(
+                                'This resets fonts, theme, cursor, keyboard, controls and live notifications to their '
+                                'defaults${hasSavedPhoto ? ' and removes your background photo' : ''}.',
+                                style: TextStyle(color: theme.textMuted),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                FilledButton(
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('Reset'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (ok != true) return;
                           await widget.store.resetAppearanceDefaults();
                           if (!context.mounted) return;
                           ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                             const SnackBar(
                               duration: Duration(seconds: 2),
-                              content: Text('Reset appearance settings to defaults'),
+                              content: Text('Reset settings to defaults'),
                             ),
                           );
                         },
@@ -749,28 +748,27 @@ class _LivePreviewCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final previewSize = fontSize.clamp(9.0, 20.0);
     final baseStyle = TextStyle(
       fontFamily: fontFamily,
-      fontSize: previewSize,
+      fontSize: fontSize,
       height: lineHeight,
       color: theme.terminalFg,
     );
     final cursorWidget = switch (cursorStyle) {
       'bar' => Container(
           width: 2,
-          height: previewSize * lineHeight,
+          height: fontSize * lineHeight,
           color: theme.cursorColor,
         ),
       'underline' => Container(
-          width: previewSize * 0.62,
+          width: fontSize * 0.62,
           height: 2,
-          margin: EdgeInsets.only(top: previewSize * lineHeight - 2),
+          margin: EdgeInsets.only(top: fontSize * lineHeight - 2),
           color: theme.cursorColor,
         ),
       _ => Container(
-          width: previewSize * 0.62,
-          height: previewSize * lineHeight,
+          width: fontSize * 0.62,
+          height: fontSize * lineHeight,
           color: theme.cursorColor.withValues(alpha: 0.55),
         ),
     };
