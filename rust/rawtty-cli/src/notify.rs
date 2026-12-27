@@ -250,7 +250,7 @@ pub async fn run_notify_daemon(relay_override: Option<String>) -> Result<(), Str
             if !sock.exists() {
                 continue;
             }
-            if let Ok(snap) = tokio::task::spawn_blocking(crate::usage::collect_usage_snapshot).await {
+            if let Ok(snap) = tokio::task::spawn_blocking(|| crate::usage::collect_usage_snapshot(None)).await {
                 if !snap.providers.is_empty() {
                     if let Err(e) = crate::usage::publish_usage_doc(&sock, &snap).await {
                         eprintln!("rawtty-notify: usage publish skipped ({e})");
@@ -386,7 +386,7 @@ async fn run_notify_session(
                     .filter(|p| now >= p.fire_at)
                     .cloned()
                     .collect();
-                for alert in due {
+                for mut alert in due {
                     pending.remove(&alert.terminal_id);
                     let Some(term) = terms.get(&alert.terminal_id) else {
                         continue;

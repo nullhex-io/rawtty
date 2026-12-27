@@ -657,7 +657,8 @@ fn cmd_revoke(device_id: &str) -> ExitCode {
 
 fn cmd_usage(args: &[String]) -> ExitCode {
     let publish = args.iter().any(|a| a == "--publish");
-    let snap = usage::collect_usage_snapshot();
+    // The app gives up on this command after 25 s.
+    let snap = usage::collect_usage_snapshot(Some(Duration::from_secs(22)));
     // Never overwrite an existing cached usage doc with an empty snapshot on transient failures.
     if publish && !snap.providers.is_empty() {
         let sock = notify::herdr_socket_path();
@@ -666,6 +667,11 @@ fn cmd_usage(args: &[String]) -> ExitCode {
             if let Err(e) = rt.block_on(usage::publish_usage_doc(&sock, &snap)) {
                 eprintln!("WARN: publish usage doc failed: {e}");
             }
+        } else {
+            eprintln!(
+                "WARN: herdr-core socket not found at {}; usage was not published",
+                sock.display()
+            );
         }
     }
     match serde_json::to_string_pretty(&snap) {
