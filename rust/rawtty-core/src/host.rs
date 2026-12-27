@@ -32,7 +32,6 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{timeout, Instant};
 
 const HIGH_WRITER_CAP: usize = 256;
-const NORM_WRITER_CAP: usize = 256;
 const DEMUX_FRAME_QUEUE_CAP: usize = 512;
 const MAX_EVENT_LINE_BUF_BYTES: usize = 4 * 1024 * 1024;
 const CMD_QUEUE_CAP: usize = 128;
@@ -1109,7 +1108,11 @@ pub fn host_get_usage(host_id: &str, force_refresh: bool) -> Result<String, Stri
         );
         let should_fallback = match &res {
             Err(msg) => !msg.contains("timed out"),
-            Ok(v) => v.get("exit_code").and_then(|x| x.as_i64()).unwrap_or(0) != 0,
+            // A run that timed out is not repeated: it would take another 25 s.
+            Ok(v) => {
+                !v.get("timed_out").and_then(|x| x.as_bool()).unwrap_or(false)
+                    && v.get("code").and_then(|x| x.as_i64()) != Some(0)
+            }
         };
         if should_fallback {
             let _ = call_host_rpc_blocking(
@@ -1512,7 +1515,9 @@ where
 
     // 2. Prioritized writer task (high_rx always beats norm_rx).
     let (high_tx, mut high_rx) = mpsc::channel::<Frame>(HIGH_WRITER_CAP);
-    let (norm_tx, mut norm_rx) = mpsc::channel::<Frame>(NORM_WRITER_CAP);
+    // No limit: a large upload holds the writer for tens of seconds, and a key dropped meanwhile
+    // would let a later Enter run a line with letters missing. Keepalives end a dead link.
+    let (norm_tx, mut norm_rx) = mpsc::unbounded_channel::<Frame>();
     let (io_err_tx, mut io_err_rx) = mpsc::channel::<String>(4);
 
     let io_err_tx_w = io_err_tx.clone();
@@ -1609,7 +1614,7 @@ where
         let enqueue_ok = if priority {
             high_tx.try_send(frame).is_ok()
         } else {
-            norm_tx.try_send(frame).is_ok()
+            norm_tx.send(frame).is_ok()
         };
         if !enqueue_ok {
             pending_rpcs
@@ -2103,7 +2108,7 @@ where
                                     } else {
                                         Frame::data(att.channel, replies)
                                     };
-                                    let _ = norm_tx.try_send(f);
+                                    let _ = norm_tx.send(f);
                                 }
                                 if let Some(copied) = att.vt.take_clipboard() {
                                     if !emit(HostEvent::clipboard(
@@ -2158,7 +2163,7 @@ where
                         if let Some(ref mut att) = active_attach {
                             if ep == conn_epoch && att.attach_gen == gen_v && att.terminal_id == tid_v {
                                 let _ = att.vt.resize(cols_v, rows_v, 8, 16);
-                                let _ = norm_tx.try_send(Frame::resize(att.channel, cols_v, rows_v));
+                                let _ = norm_tx.send(Frame::resize(att.channel, cols_v, rows_v));
                                 att.dirty_pending = true;
                             }
                         }
@@ -2353,7 +2358,7 @@ where
                             // even when the key itself echoes nothing.
                             att.vt.scroll_to_bottom();
                             att.dirty_pending = true;
-                            let _ = norm_tx.try_send(Frame::data(att.channel, data));
+                            let _ = norm_tx.send(Frame::data(att.channel, data));
                         }
                     }
                 }
@@ -2401,7 +2406,7 @@ where
                                 att.dirty_pending |= att.vt.scroll_history(delta_lines as isize);
                             } else if let Some(bytes) = att.vt.encode_scroll_bytes(delta_lines) {
                                 if !bytes.is_empty() {
-                                    let _ = norm_tx.try_send(Frame::data(att.channel, bytes));
+                                    let _ = norm_tx.send(Frame::data(att.channel, bytes));
                                 }
                             } else {
                                 att.vt.scroll_viewport(delta_lines as isize);
