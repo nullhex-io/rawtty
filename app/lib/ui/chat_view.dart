@@ -16,6 +16,8 @@ import 'chat_transcript_parser.dart';
 import 'message_composer.dart';
 import 'open_link.dart';
 
+typedef _OpenUrl = void Function(String url, String shown);
+
 /// Pluggable data-source contract for Chat View (Option 3C):
 /// Combines universal `herdr-core` `terminal.read` history + live `libghostty-vt` primary screen.
 abstract class ChatDataSource {
@@ -381,15 +383,14 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     }
   }
 
-  Future<void> _openUrl(String url) async {
+  /// Opens a tapped link. One whose [shown] text is not its address asks first.
+  void _openUrl(String url, String shown) {
     if (widget.store.prefs.hapticsEnabled) {
       unawaited(HapticFeedback.selectionClick());
     }
-    await openTappedLink(
-      context,
-      store: widget.store,
-      controller: widget.controller,
-      url: url,
+    final open = shown == url ? openTappedLink : confirmTappedLink;
+    unawaited(
+      open(context, store: widget.store, controller: widget.controller, url: url),
     );
   }
 
@@ -649,8 +650,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                             height: prefs.lineHeight,
                                             color: theme.terminalFg,
                                           ),
-                                          onOpenUrl: (url) =>
-                                              unawaited(_openUrl(url)),
+                                          onOpenUrl: _openUrl,
                                         ),
                                       ),
                                     ],
@@ -707,9 +707,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     theme: theme,
                                                     fontFamily: fontFamily,
                                                     fontSize: bodyFontSize,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                   );
                                                 case ChatBlockKind.tool:
                                                   final expanded =
@@ -722,9 +720,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     theme: theme,
                                                     fontFamily: fontFamily,
                                                     codeFontSize: codeFontSize - 0.5,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                     onToggle: () => setState(() {
                                                       if (expanded) {
                                                         _expandedTools.remove(block.id);
@@ -741,9 +737,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     bodyFontSize: bodyFontSize,
                                                     codeFontSize: codeFontSize,
                                                     hapticsEnabled: prefs.hapticsEnabled,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                   );
                                                 case ChatBlockKind.agent:
                                                   return _AgentMessageBlock(
@@ -755,9 +749,7 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                                     lineHeight: (prefs.lineHeight + 0.15)
                                                         .clamp(1.2, 1.55),
                                                     hapticsEnabled: prefs.hapticsEnabled,
-                                                    onOpenUrl: (url) => unawaited(
-                                                      _openUrl(url),
-                                                    ),
+                                                    onOpenUrl: _openUrl,
                                                   );
                                               }
                                             },
@@ -892,7 +884,7 @@ class _UserChatBubble extends StatelessWidget {
   final RawttyThemePreset theme;
   final String fontFamily;
   final double fontSize;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
   final String? deliveryHint;
 
   @override
@@ -971,7 +963,7 @@ class _ToolChipRow extends StatelessWidget {
   final RawttyThemePreset theme;
   final String fontFamily;
   final double codeFontSize;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
   final VoidCallback onToggle;
 
   @override
@@ -1072,7 +1064,7 @@ class _RichInlineText extends StatefulWidget {
   final double bodyFontSize;
   final double codeFontSize;
   final double lineHeight;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
   final bool parseMarkdown;
   final bool parseHeadings;
   final TextStyle? baseStyle;
@@ -1322,7 +1314,7 @@ class _RichInlineTextState extends State<_RichInlineText> {
           final url = p.url!;
           final rec = TapGestureRecognizer()
             ..onTap = () {
-              widget.onOpenUrl(url);
+              widget.onOpenUrl(url, p.text);
             };
           _recognizers.add(rec);
           children.add(
@@ -1379,7 +1371,7 @@ class _AgentMessageBlock extends StatelessWidget {
   final double codeFontSize;
   final double lineHeight;
   final bool hapticsEnabled;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -1508,7 +1500,7 @@ class _ChatTableBlock extends StatelessWidget {
   final double bodyFontSize;
   final double codeFontSize;
   final bool hapticsEnabled;
-  final void Function(String url) onOpenUrl;
+  final _OpenUrl onOpenUrl;
 
   Widget _buildCellText(String raw, {bool isHeader = false}) {
     final cellBodySize = (bodyFontSize - 1.0).clamp(10.5, 15.0);

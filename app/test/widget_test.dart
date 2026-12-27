@@ -4176,7 +4176,12 @@ duplicate Telegram loop completely stopped.
       for (final s in linkSpans) {
         (s.recognizer! as TapGestureRecognizer).onTap?.call();
       }
-      await tester.pump();
+      await tester.pumpAndSettle();
+      // A label hides where it goes: its address is shown and nothing opens before Open.
+      expect(vault.openedUrls, ['https://github.com/nullhex-io/rawtty']);
+      expect(find.text('https://nullhex.io/rawtty'), findsOneWidget);
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
       expect(
         vault.openedUrls,
         containsAll([

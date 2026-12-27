@@ -18,6 +18,46 @@ Uri? hostPageUri(String raw) {
   return uri;
 }
 
+/// For a link shown as a label, which hides where it goes: shows the address and asks first.
+Future<void> confirmTappedLink(
+  BuildContext context, {
+  required AppStateStore store,
+  required HostController controller,
+  required String url,
+}) async {
+  // A page on the host asks by itself, with the address.
+  if (hostPageUri(url) == null) {
+    final theme = RawttyThemePreset.byId(store.prefs.themeId);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: theme.surfaceBg,
+        title: Text(
+          'Open link?',
+          style: TextStyle(fontSize: 16, color: theme.textPrimary),
+        ),
+        content: SelectableText(
+          url,
+          style: TextStyle(fontSize: 13, color: theme.textMuted),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Open'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+  }
+  if (!context.mounted) return;
+  await openTappedLink(context, store: store, controller: controller, url: url);
+}
+
 /// Opens a link tapped in a session: a page of a dev server on the host after a question, in the
 /// app; everything else in the browser.
 Future<void> openTappedLink(
