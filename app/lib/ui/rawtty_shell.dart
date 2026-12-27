@@ -53,7 +53,8 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
   bool _drawerOpen = false;
   bool _sidebarCollapsed = false;
   double? _draggingSidebarWidth;
-  String? _lastSyncedPushKey;
+  final Set<String> _syncedPushKeys = {};
+  String? _connectedHostId;
 
   @override
   void initState() {
@@ -61,6 +62,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.deepLinkRouter.addListener(_handleDeepLink);
     widget.pushService.addListener(_onPushUpdated);
+    widget.controller.addListener(_onControllerChanged);
     unawaited(_bootstrap());
   }
 
@@ -69,6 +71,7 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.deepLinkRouter.removeListener(_handleDeepLink);
     widget.pushService.removeListener(_onPushUpdated);
+    widget.controller.removeListener(_onControllerChanged);
     _foldKeyboard.dispose();
     super.dispose();
   }
@@ -90,6 +93,8 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
   }
 
   void _handleDeepLink() {
+    // Until then the id waits for _bootstrap.
+    if (!widget.store.loaded) return;
     final tid = widget.deepLinkRouter.consumeTerminalId();
     if (tid == null || tid.isEmpty) return;
     if (widget.controller.activeHost != null) {
@@ -104,19 +109,26 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     }
   }
 
+  /// Offers the push token once per connection, so every host gets it, not only the one that
+  /// was open when the token arrived.
+  void _onControllerChanged() {
+    final ctrl = widget.controller;
+    final id = ctrl.connectionState == 'connected' ? ctrl.activeHost?.id : null;
+    if (id == _connectedHostId) return;
+    _connectedHostId = id;
+    if (id != null) _onPushUpdated();
+  }
+
   void _onPushUpdated() {
     // Auto-sync rotated APNs/FCM token over SSH whenever host is enrolled with rawtty-gate.
     final host = widget.controller.activeHost;
     final token = widget.pushService.pushToken;
     if (token.isNotEmpty && host != null && host.deviceId.isNotEmpty) {
       final key = '${host.id}:$token';
-      if (_lastSyncedPushKey == key) return;
-      _lastSyncedPushKey = key;
+      if (!_syncedPushKeys.add(key)) return;
       unawaited(
         widget.controller.syncPushTokenToActiveHost().then((ok) {
-          if (!ok && _lastSyncedPushKey == key) {
-            _lastSyncedPushKey = null;
-          }
+          if (!ok) _syncedPushKeys.remove(key);
         }),
       );
     }

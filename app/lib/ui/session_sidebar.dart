@@ -39,6 +39,32 @@ class SessionSidebar extends StatelessWidget {
   final bool isInDrawer;
   final VoidCallback? onCollapseSidebar;
 
+  Future<void> _interrupt(BuildContext context, String terminalId) =>
+      _tellIfFailed(context, 'Could not interrupt the session', () async {
+        if (await controller.interruptTerminal(terminalId) == 'offline') {
+          throw 'Not connected to the host.';
+        }
+      });
+
+  Future<void> _kill(BuildContext context, String terminalId) => _tellIfFailed(
+    context,
+    'Could not end the session',
+    () => controller.killTerminal(terminalId),
+  );
+
+  Future<void> _tellIfFailed(
+    BuildContext context,
+    String failure,
+    Future<void> Function() action,
+  ) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await action();
+    } catch (e) {
+      messenger?.showSnackBar(SnackBar(content: Text('$failure: $e')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -332,12 +358,8 @@ class SessionSidebar extends StatelessWidget {
           onTap: () => onSelectTerminal(visible[i].address),
           onTogglePin: () => controller.togglePinTerminal(visible[i].address),
           onMarkRead: () => controller.markTerminalRead(visible[i].address),
-          onInterrupt: () => unawaited(
-            controller.interruptTerminal(visible[i].address).catchError((_) => ''),
-          ),
-          onKill: () => unawaited(
-            controller.killTerminal(visible[i].address).catchError((_) {}),
-          ),
+          onInterrupt: () => unawaited(_interrupt(context, visible[i].address)),
+          onKill: () => unawaited(_kill(context, visible[i].address)),
           onShowChanges: () => showChangesSheet(context, theme, controller, visible[i]),
         ),
       );
@@ -441,12 +463,8 @@ class SessionSidebar extends StatelessWidget {
                   onTap: () => onSelectTerminal(t.address),
                   onTogglePin: () => controller.togglePinTerminal(t.address),
                   onMarkRead: () => controller.markTerminalRead(t.address),
-                  onInterrupt: () => unawaited(
-                    controller.interruptTerminal(t.address).catchError((_) => ''),
-                  ),
-                  onKill: () => unawaited(
-                    controller.killTerminal(t.address).catchError((_) {}),
-                  ),
+                  onInterrupt: () => unawaited(_interrupt(context, t.address)),
+                  onKill: () => unawaited(_kill(context, t.address)),
                   onShowChanges: () => showChangesSheet(context, theme, controller, t),
                 ),
               ),
@@ -1175,6 +1193,7 @@ class _HostHeader extends StatelessWidget {
   }
 
   Future<void> _confirmDeleteHost(BuildContext context, SavedHost target) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1203,7 +1222,13 @@ class _HostHeader extends StatelessWidget {
     if (controller.activeHost?.id == target.id) {
       await controller.disconnectActiveHost();
     }
-    await store.deleteHost(target.id);
+    try {
+      await store.deleteHost(target.id);
+    } catch (e) {
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Could not fully remove ${target.name}: $e')),
+      );
+    }
     if (store.hosts.isNotEmpty && controller.activeHost == null) {
       unawaited(controller.selectHost(store.hosts.first));
     }

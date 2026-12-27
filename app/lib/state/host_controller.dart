@@ -686,7 +686,13 @@ class HostController extends ChangeNotifier {
       await disconnectActiveHost();
     }
     _activeHost = host;
-    store.updatePrefs((p) => p.copyWith(lastHostId: host.id));
+    store.updatePrefs(
+      (p) => p.copyWith(
+        lastHostId: host.id,
+        // Session ids repeat across hosts.
+        clearLastTerminalId: p.lastHostId != host.id,
+      ),
+    );
 
     if (host.needsRepair) {
       _connectionState = 'auth_failed';
@@ -694,6 +700,13 @@ class HostController extends ChangeNotifier {
           'SSH key missing from device Keychain/Keystore. Re-pair this host.';
       notifyListeners();
       return;
+    }
+
+    // Before the wait below, in which a tapped notification may pick another session.
+    if (initialTerminalId != null && initialTerminalId.isNotEmpty) {
+      // A retry of the open session keeps it taken over.
+      if (_selectedTerminalId != initialTerminalId) _resetWatching();
+      _selectedTerminalId = initialTerminalId;
     }
 
     final privPem = await store.loadHostPrivateKey(host);
@@ -707,11 +720,6 @@ class HostController extends ChangeNotifier {
 
     _connectionState = 'connecting';
     _connectionDetail = 'Connecting to ${host.name}...';
-    if (initialTerminalId != null && initialTerminalId.isNotEmpty) {
-      // A retry of the open session keeps it taken over.
-      if (_selectedTerminalId != initialTerminalId) _resetWatching();
-      _selectedTerminalId = initialTerminalId;
-    }
     notifyListeners();
 
     final cfg = HostConfig(
@@ -724,6 +732,9 @@ class HostController extends ChangeNotifier {
     );
 
     await _hostSub?.cancel();
+    // The new connection starts with nothing attached.
+    _activeAttachGen = BigInt.zero;
+    _attachInFlightTid = null;
     _hostSub = RawttyBridge.connectHost(hostId: host.id, config: cfg).listen(
       _onHostEvent,
       onError: (Object err) {
@@ -1381,14 +1392,14 @@ class HostController extends ChangeNotifier {
     return RawttyBridge.hostListTemplates(host.id);
   }
 
-  Future<String?> createNewTerminal({
+  Future<String> createNewTerminal({
     required String commandOrTemplate,
     String? cwd,
     String? name,
     String? spaceId,
   }) async {
     final host = _activeHost;
-    if (host == null || _connectionState != 'connected') return null;
+    if (host == null || _connectionState != 'connected') throw 'Not connected to the host.';
     final address = await RawttyBridge.hostCreateTerminal(
       hostId: host.id,
       commandOrTemplate: commandOrTemplate,
@@ -1396,13 +1407,17 @@ class HostController extends ChangeNotifier {
       name: name,
       spaceId: spaceId,
     );
-    await selectTerminal(address);
+    try {
+      await selectTerminal(address);
+    } catch (_) {
+      // It was started and is in the list, so opening it is not a failure to start.
+    }
     return address;
   }
 
   Future<void> killTerminal(String terminalId) async {
     final host = _activeHost;
-    if (host == null || _connectionState != 'connected') return;
+    if (host == null || _connectionState != 'connected') throw 'Not connected to the host.';
     await RawttyBridge.hostKillTerminal(hostId: host.id, terminalId: terminalId);
     if (isTerminalPinned(terminalId)) {
       togglePinTerminal(terminalId);
@@ -1490,7 +1505,10 @@ class HostController extends ChangeNotifier {
       );
       final res = jsonDecode(resRaw) as Map<String, dynamic>;
       if (res['ok'] == true) {
-        await store.upsertHost(host.copyWith(pushEnrolled: true));
+        // It may have been edited or removed in the meantime.
+        final current = store.hostById(host.id);
+        if (current == null) return false;
+        await store.upsertHost(current.copyWith(pushEnrolled: true));
         return true;
       }
     } catch (_) {}
