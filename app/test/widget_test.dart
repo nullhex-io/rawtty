@@ -5397,8 +5397,12 @@ duplicate Telegram loop completely stopped.
       await tester.pumpAndSettle();
       expect(scrollableState.position.pixels, greaterThan(100.0));
 
-      // Soft keyboard comes out (viewInsets.bottom rises to 260) -> auto-scrolls to 0.0 (bottom)!
-      kbInset.value = 260.0;
+      // Soft keyboard comes out (viewInsets.bottom rises to 260, a few dp a frame) ->
+      // auto-scrolls to 0.0 (bottom)!
+      for (var inset = 20.0; inset <= 260.0; inset += 20.0) {
+        kbInset.value = inset;
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       await tester.pumpAndSettle();
       expect(scrollableState.position.pixels, equals(0.0));
       expect(find.textContaining('response line number 44'), findsOneWidget);

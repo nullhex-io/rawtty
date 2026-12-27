@@ -295,7 +295,16 @@ class _ChatActivityViewState extends State<ChatActivityView> {
               ),
               onTap: () {
                 Navigator.of(ctx).pop();
-                unawaited(_jumpToBlock(blocks[index].id));
+                // Ids are positions, which a history refresh moves while the list is open:
+                // find the prompt again by its text, counted from the latest one.
+                bool same(ChatBlock b) =>
+                    b.kind == ChatBlockKind.user && b.text == blocks[index].text;
+                var later = blocks.skip(index + 1).where(same).length;
+                for (final b in _shownBlocks.reversed) {
+                  if (!same(b) || later-- > 0) continue;
+                  unawaited(_jumpToBlock(b.id));
+                  break;
+                }
               },
             );
           },
@@ -415,8 +424,11 @@ class _ChatActivityViewState extends State<ChatActivityView> {
           // which consumes MediaQuery.viewInsets.bottom) -> auto-scroll back to bottom!
           _pinnedToBottom = true;
           _scrollToBottom();
+          _lastViewportHeight = h;
+        } else if (h > _lastViewportHeight) {
+          // Only upwards: the keyboard slides in over many frames of a few dp each.
+          _lastViewportHeight = h;
         }
-        _lastViewportHeight = h;
 
         return ListenableBuilder(
       listenable: Listenable.merge([
@@ -674,9 +686,14 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                 )
                               : RefreshIndicator(
                                   onRefresh: () async {
-                                    if (tid != null) {
-                                      await ctrl.refreshBackfill(tid, lines: 300);
-                                    }
+                                    if (tid == null) return;
+                                    final ok = await ctrl.refreshBackfill(tid, lines: 300);
+                                    if (ok || !context.mounted) return;
+                                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Could not refresh the history'),
+                                      ),
+                                    );
                                   },
                                   child: SelectionArea(
                                     focusNode: _selectionFocusNode,
