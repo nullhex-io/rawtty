@@ -594,6 +594,15 @@ class AppStateStore extends ChangeNotifier {
     }
   }
 
+  /// Changes only this flag, on the host as it is now. Does nothing for a removed host.
+  Future<void> markPushEnrolled(String hostId) {
+    _hosts = [
+      for (final h in _hosts) h.id == hostId ? h.copyWith(pushEnrolled: true) : h,
+    ];
+    notifyListeners();
+    return _saveHostsNow();
+  }
+
   Future<void> deleteHost(String hostId) async {
     if (_readOnlyHigherSchema) {
       throw StateError(
@@ -732,8 +741,6 @@ class AppStateStore extends ChangeNotifier {
         showDuoRail: true,
         hapticsEnabled: true,
         keyboardAutocorrect: 'chat',
-        liveActivityEnabled: true,
-        liveActivityScope: 'needs_input',
         agentDefaultView: 'remember',
       ),
     );
@@ -776,7 +783,8 @@ class AppStateStore extends ChangeNotifier {
         await _vault.excludeFromBackup('$path.bak');
       }
     });
-    _writeChain = next;
+    // Whoever saved the hosts gets the error; a later flush does not.
+    _writeChain = next.catchError((_) {});
     return next;
   }
 

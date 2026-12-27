@@ -9,6 +9,7 @@ import '../state/host_controller.dart';
 import '../storage/app_state_store.dart';
 import '../theme/rawtty_theme.dart';
 import 'changes_sheet.dart';
+import 'message_composer.dart';
 
 /// Polished Sessions sidebar / drawer featuring:
 /// - Host switcher + connection health + QR Pair / Manual Host / New Session / Push settings
@@ -39,29 +40,12 @@ class SessionSidebar extends StatelessWidget {
   final bool isInDrawer;
   final VoidCallback? onCollapseSidebar;
 
-  Future<void> _interrupt(BuildContext context, String terminalId) =>
-      _tellIfFailed(context, 'Could not interrupt the session', () async {
-        if (await controller.interruptTerminal(terminalId) == 'offline') {
-          throw 'Not connected to the host.';
-        }
-      });
-
-  Future<void> _kill(BuildContext context, String terminalId) => _tellIfFailed(
-    context,
-    'Could not end the session',
-    () => controller.killTerminal(terminalId),
-  );
-
-  Future<void> _tellIfFailed(
-    BuildContext context,
-    String failure,
-    Future<void> Function() action,
-  ) async {
+  Future<void> _kill(BuildContext context, String terminalId) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      await action();
+      await controller.killTerminal(terminalId);
     } catch (e) {
-      messenger?.showSnackBar(SnackBar(content: Text('$failure: $e')));
+      messenger?.showSnackBar(SnackBar(content: Text('Could not end the session: $e')));
     }
   }
 
@@ -358,7 +342,7 @@ class SessionSidebar extends StatelessWidget {
           onTap: () => onSelectTerminal(visible[i].address),
           onTogglePin: () => controller.togglePinTerminal(visible[i].address),
           onMarkRead: () => controller.markTerminalRead(visible[i].address),
-          onInterrupt: () => unawaited(_interrupt(context, visible[i].address)),
+          onInterrupt: () => unawaited(interruptOrTell(context, controller, visible[i].address)),
           onKill: () => unawaited(_kill(context, visible[i].address)),
           onShowChanges: () => showChangesSheet(context, theme, controller, visible[i]),
         ),
@@ -463,7 +447,7 @@ class SessionSidebar extends StatelessWidget {
                   onTap: () => onSelectTerminal(t.address),
                   onTogglePin: () => controller.togglePinTerminal(t.address),
                   onMarkRead: () => controller.markTerminalRead(t.address),
-                  onInterrupt: () => unawaited(_interrupt(context, t.address)),
+                  onInterrupt: () => unawaited(interruptOrTell(context, controller, t.address)),
                   onKill: () => unawaited(_kill(context, t.address)),
                   onShowChanges: () => showChangesSheet(context, theme, controller, t),
                 ),
@@ -1226,8 +1210,9 @@ class _HostHeader extends StatelessWidget {
       await store.deleteHost(target.id);
     } catch (e) {
       messenger?.showSnackBar(
-        SnackBar(content: Text('Could not fully remove ${target.name}: $e')),
+        SnackBar(content: Text('Could not remove ${target.name}: $e')),
       );
+      return;
     }
     if (store.hosts.isNotEmpty && controller.activeHost == null) {
       unawaited(controller.selectHost(store.hosts.first));

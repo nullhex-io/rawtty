@@ -160,8 +160,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: TextStyle(color: theme.textPrimary),
                               ),
                               content: Text(
-                                'This resets fonts, theme, cursor, keyboard, controls and live notifications to their '
-                                'defaults${hasSavedPhoto ? ' and removes your background photo' : ''}.',
+                                  'This resets the font, theme, background, cursor, keyboard, haptics and controls to '
+                                  'their defaults${hasSavedPhoto ? ' and removes your background photo' : ''}.',
                                 style: TextStyle(color: theme.textMuted),
                               ),
                               actions: [

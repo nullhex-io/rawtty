@@ -618,7 +618,13 @@ class _SessionPaneState extends State<SessionPane> {
         case 'ctrl-c':
           // ^C clears the agent's line, so the keyboard buffer must not keep its words.
           _input.resetInputState();
-          unawaited(widget.controller.interruptActiveTerminal());
+          unawaited(
+            interruptOrTell(
+              context,
+              widget.controller,
+              widget.controller.selectedTerminalId,
+            ),
+          );
         case 'paste':
           unawaited(_pasteFromClipboard());
         case 'msg':

@@ -9,6 +9,24 @@ import '../storage/app_state_store.dart';
 import '../storage/native_vault.dart';
 import '../theme/rawtty_theme.dart';
 
+/// Interrupts a session and says so when that did not reach it.
+Future<void> interruptOrTell(
+  BuildContext context,
+  HostController controller,
+  String? terminalId,
+) async {
+  if (terminalId == null) return;
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  try {
+    if (await controller.interruptTerminal(terminalId) != 'offline') return;
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('Not interrupted: not connected to the host.')),
+    );
+  } catch (e) {
+    messenger?.showSnackBar(SnackBar(content: Text('Not interrupted: $e')));
+  }
+}
+
 /// The message field of Chat and Raw VT. It keeps one draft per session, which both share, and
 /// attaches a file by uploading it to the session's machine and adding its path to the text.
 class MessageComposer extends StatefulWidget {
@@ -139,9 +157,14 @@ class _MessageComposerState extends State<MessageComposer> {
   }) async {
     if (_picking || widget.controller.uploadingImage) return;
     _picking = true;
+    final tid = widget.terminalId;
+    final host = widget.controller.activeHost?.id;
     try {
       final file = await pick();
       if (!mounted) return;
+      if (widget.terminalId != tid || widget.controller.activeHost?.id != host) {
+        throw 'another session was opened';
+      }
       if (file != null) {
         await _attach(file);
       } else if (whenNone != null) {
@@ -188,7 +211,7 @@ class _MessageComposerState extends State<MessageComposer> {
         if (tid != null) ctrl.setDraft(tid, text);
       },
       onSend: () => unawaited(_send()),
-      onInterrupt: () => unawaited(ctrl.interruptActiveTerminal()),
+      onInterrupt: () => unawaited(interruptOrTell(context, ctrl, widget.terminalId)),
       onPasteImage: () => unawaited(
         _pick(vault.getClipboardImage, whenNone: 'No image found on clipboard'),
       ),

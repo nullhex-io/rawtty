@@ -1505,10 +1505,7 @@ class HostController extends ChangeNotifier {
       );
       final res = jsonDecode(resRaw) as Map<String, dynamic>;
       if (res['ok'] == true) {
-        // It may have been edited or removed in the meantime.
-        final current = store.hostById(host.id);
-        if (current == null) return false;
-        await store.upsertHost(current.copyWith(pushEnrolled: true));
+        await store.markPushEnrolled(host.id);
         return true;
       }
     } catch (_) {}
