@@ -100,6 +100,8 @@ pub fn normalize_routes(routes: &[String]) -> Vec<String> {
                 }
             } else if r.starts_with('[') && r.contains("]:") {
                 r.to_string()
+            } else if r.starts_with('[') && r.ends_with(']') {
+                format!("{r}:22")
             } else if r.contains(':') {
                 r.to_string()
             } else {
