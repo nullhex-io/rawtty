@@ -521,7 +521,9 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                           )
                         else if (isWorking)
                           GestureDetector(
-                            onTap: () => unawaited(ctrl.interruptActiveTerminal()),
+                            onTap: () => unawaited(
+                              interruptOrTell(context, ctrl, ctrl.selectedTerminalId),
+                            ),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 7,
@@ -877,7 +879,9 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                 onTakeOver: ctrl.watching ? ctrl.takeOver : null,
                 onSendBytes: ctrl.sendRawBytes,
                 onScrollLines: ctrl.scrollTerminal,
-                onInterrupt: () => unawaited(ctrl.interruptActiveTerminal()),
+                onInterrupt: () => unawaited(
+                  interruptOrTell(context, ctrl, ctrl.selectedTerminalId),
+                ),
                 onOpenVt: widget.onSwitchToVt,
               )
             else

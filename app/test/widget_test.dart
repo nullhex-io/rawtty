@@ -4791,6 +4791,7 @@ duplicate Telegram loop completely stopped.
     );
     await tester.pumpAndSettle();
     expect(controller.viewScrolled, isFalse);
+    expect(controller.viewIsLive, isFalse, reason: 'not repainted yet');
 
     // The same words as an earlier prompt are still a new send.
     unawaited(controller.sendChatPrompt('continue'));

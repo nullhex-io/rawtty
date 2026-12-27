@@ -1119,13 +1119,14 @@ class HostController extends ChangeNotifier {
   }
 
   /// Brings a view scrolled back on this phone to the live screen, typing nothing, for Chat,
-  /// which reads the grid as the live screen. Not waiting for a snapshot: none comes when the
-  /// view was already at the bottom.
+  /// which reads the grid as the live screen. [viewIsLive] stays false until the repaint, so
+  /// that no answer is offered for a prompt further up.
   void showLiveScreen() {
     // A full-screen program hides the history; it is still scrolled when the program leaves.
     if (!_viewScrolled || terminalViewModel.altScreen) return;
     scrollHistory(1 << 30);
     _viewScrolled = false;
+    _awaitingSnapshot = true;
     notifyListeners();
   }
 
@@ -1180,12 +1181,6 @@ class HostController extends ChangeNotifier {
       );
       return;
     }
-  }
-
-  Future<String> interruptActiveTerminal() async {
-    final tid = _selectedTerminalId;
-    if (tid == null) return 'offline';
-    return interruptTerminal(tid);
   }
 
   /// Single-flight prompt submission via `terminal.send` (NEVER auto-retried!).

@@ -833,12 +833,14 @@ class _LivePreviewCard extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: ClipRect(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
+                    // Cut off, not shrunk, where a large font does not fit.
+                    child: OverflowBox(
+                      maxWidth: double.infinity,
+                      maxHeight: double.infinity,
                       alignment: Alignment.centerLeft,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           RichText(
                             maxLines: 1,
