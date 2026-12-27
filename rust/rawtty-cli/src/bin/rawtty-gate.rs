@@ -1,8 +1,8 @@
 //! `rawtty-gate` - stable forced-command SSH entry shim.
 //!
 //! Installed in `~/.ssh/authorized_keys` as:
-//!   - Permanent device: `command="<path>/rawtty-gate --device <id>",restrict ssh-ed25519 ... rawtty:<id>`
-//!   - 2-min bootstrap:  `command="<path>/rawtty-gate enroll <nonce>",restrict,expiry-time="..." ssh-ed25519 ... rawtty:bootstrap:<nonce>`
+//!   - Permanent device: `command="'<path>/rawtty-gate' --device <id>",restrict ssh-ed25519 ... rawtty:<id>`
+//!   - 2-min bootstrap:  `command="'<path>/rawtty-gate' enroll <nonce>",restrict,expiry-time="..." ssh-ed25519 ... rawtty:bootstrap:<nonce>`
 //!
 //! Security invariants:
 //! - Never executes arbitrary `SSH_ORIGINAL_COMMAND` input; strictly allowlists `connect` (default),
