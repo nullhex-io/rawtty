@@ -29,9 +29,10 @@ object RawttyLiveActivityManager {
     private const val KEY_SCOPE = "scope"
     private const val KEY_SHOW_DETAILS = "show_details"
     private const val KEY_LAST_HOST = "last_host_name"
+    private const val KEY_LAST_HOST_ID = "last_host_id"
     private const val KEY_LAST_WORKING = "last_working_count"
-    private const val KEY_LAST_BLOCKED = "last_blocked_count"
-    private const val KEY_LAST_UNREAD = "last_unread_count"
+    private const val KEY_BLOCKED_IDS = "blocked_ids"
+    private const val KEY_UNREAD_IDS = "unread_ids"
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
     fun isEnabled(context: Context): Boolean {
@@ -81,8 +82,39 @@ object RawttyLiveActivityManager {
         }
     }
 
+    /** Whose host the capsule shows, and which of its sessions it counts. */
+    data class Counted(
+        val hostId: String,
+        val blocked: Set<String>,
+        val unread: Set<String>,
+    )
+
+    /** What one background push makes of [prev], or null when it leaves the capsule alone. */
+    fun afterPush(
+        prev: Counted,
+        hostId: String,
+        terminalId: String,
+        status: String,
+        scope: String,
+    ): Counted? {
+        val isBlocked = status == "blocked" || status == "error"
+        val otherHost = hostId.isNotEmpty() && prev.hostId.isNotEmpty() && hostId != prev.hostId
+        // Another host's finished turn must not take a wait off the screen.
+        if (otherHost && !isBlocked && prev.blocked.isNotEmpty()) return null
+        val blocked = if (otherHost) emptySet() else prev.blocked
+        val unread = if (otherHost) emptySet() else prev.unread
+        // In needs_input a finished turn matters only when it ends a wait.
+        if (scope == "needs_input" && !isBlocked && terminalId !in blocked) return null
+        return Counted(
+            hostId = hostId.ifEmpty { prev.hostId },
+            blocked = if (isBlocked) blocked + terminalId else blocked - terminalId,
+            unread = if (status == "done" && scope != "needs_input") unread + terminalId else unread,
+        )
+    }
+
     fun update(
         context: Context,
+        hostId: String,
         hostName: String,
         workingCount: Int,
         blockedCount: Int,
@@ -94,6 +126,8 @@ object RawttyLiveActivityManager {
         shortChipText: String,
         scope: String = "needs_input",
         showDetails: Boolean = true,
+        blockedIds: Set<String>,
+        unreadIds: Set<String>,
     ) {
         setEnabled(context, true)
         setScope(context, scope)
@@ -101,9 +135,10 @@ object RawttyLiveActivityManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_LAST_HOST, hostName.trim().ifEmpty { "rawtty" })
+            .putString(KEY_LAST_HOST_ID, hostId)
             .putInt(KEY_LAST_WORKING, workingCount)
-            .putInt(KEY_LAST_BLOCKED, blockedCount)
-            .putInt(KEY_LAST_UNREAD, unreadCount)
+            .putStringSet(KEY_BLOCKED_IDS, blockedIds)
+            .putStringSet(KEY_UNREAD_IDS, unreadIds)
             .apply()
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureChannel(nm)
@@ -181,6 +216,7 @@ object RawttyLiveActivityManager {
             if (targetTerminalId.isNotBlank()) {
                 data = Uri.parse("rawtty://terminal/${Uri.encode(targetTerminalId)}")
                 putExtra("terminal_id", targetTerminalId)
+                if (hostId.isNotEmpty()) putExtra("host_id", hostId)
             }
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -231,28 +267,37 @@ object RawttyLiveActivityManager {
         body: String,
         status: String,
         terminalId: String?,
+        hostId: String,
     ) {
         if (!isEnabled(context)) return
         // While foregrounded, live SSH HostController owns the Live Update state directly.
         if (MainActivity.isAppForeground) return
 
         val scope = getScope(context)
-        val normalized = status.lowercase().trim()
-        val isBlocked = normalized == "blocked" || normalized == "error"
-        // Honor user's Live Activity scope for background alerts too:
-        // - needs_input: ignore non-blocking ("done") alerts
-        // - pinned: background push payload doesn't include pinned state; do not spawn unpinned capsules
-        if (scope == "needs_input" && !isBlocked) return
+        // The push payload has no pinned state, so do not spawn unpinned capsules.
         if (scope == "pinned") return
 
+        val normalized = status.lowercase().trim()
+        val isBlocked = normalized == "blocked" || normalized == "error"
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val showDetails = isShowDetails(context)
-        val prevHost = prefs.getString(KEY_LAST_HOST, "rawtty") ?: "rawtty"
-        val prevWorking = prefs.getInt(KEY_LAST_WORKING, 0)
-        val prevBlocked = prefs.getInt(KEY_LAST_BLOCKED, 0)
-        val prevUnread = prefs.getInt(KEY_LAST_UNREAD, 0)
+        val prev = Counted(
+            hostId = prefs.getString(KEY_LAST_HOST_ID, "") ?: "",
+            blocked = prefs.getStringSet(KEY_BLOCKED_IDS, null).orEmpty(),
+            unread = prefs.getStringSet(KEY_UNREAD_IDS, null).orEmpty(),
+        )
+        val next = afterPush(prev, hostId, terminalId.orEmpty(), normalized, scope) ?: return
+        if (scope == "needs_input" && next.blocked.isEmpty()) {
+            prefs.edit().putStringSet(KEY_BLOCKED_IDS, next.blocked).apply()
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIFICATION_ID)
+            return
+        }
 
-        val nextBlocked = if (isBlocked) prevBlocked + 1 else prevBlocked
+        // Nothing remembered about one host applies to another.
+        val sameHost = prev.hostId.isEmpty() || next.hostId == prev.hostId
+        val prevHost = (if (sameHost) prefs.getString(KEY_LAST_HOST, null) else null) ?: "rawtty"
+        val prevWorking = if (sameHost) prefs.getInt(KEY_LAST_WORKING, 0) else 0
         val nextWorking = if (scope == "needs_input" || scope == "alerts") {
             0
         } else if (normalized == "done") {
@@ -260,60 +305,47 @@ object RawttyLiveActivityManager {
         } else {
             prevWorking
         }
-        val nextUnread = if (scope == "needs_input") 0 else (prevUnread + 1)
-        val chip = when {
-            isBlocked -> if (normalized == "error" && nextBlocked == 1) {
-                "Error"
-            } else if (nextBlocked > 99) {
-                "99+!"
-            } else if (nextBlocked > 1) {
-                "$nextBlocked wait"
-            } else {
-                "Action"
-            }
-            nextWorking > 0 -> if (nextWorking > 99) {
-                "99+ run"
-            } else if (nextWorking > 1) {
-                "$nextWorking live"
-            } else {
-                "Active"
-            }
-            else -> if (nextUnread > 99) {
-                "99+ ok"
-            } else if (nextUnread > 1) {
-                "$nextUnread done"
-            } else {
-                "Done"
-            }
-        }
+        // A turn that finished while another session waits leaves the capsule on the wait.
+        val stillWaiting = !isBlocked && next.blocked.isNotEmpty()
         val safeHost = if (showDetails) prevHost else "rawtty"
-        val safeTitle = if (showDetails) title else "Active Agents"
-        val safeDetail = if (showDetails) {
-            body
-        } else if (isBlocked) {
-            "Waiting for confirmation"
-        } else {
-            "Turn finished"
+        val safeTitle = if (showDetails && !stillWaiting) title else "Active Agents"
+        val safeDetail = when {
+            stillWaiting -> "Waiting for confirmation"
+            showDetails -> body
+            isBlocked -> "Waiting for confirmation"
+            else -> "Turn finished"
         }
         update(
             context = context,
+            hostId = next.hostId,
             hostName = safeHost,
             workingCount = nextWorking,
-            blockedCount = nextBlocked,
-            unreadCount = nextUnread,
+            blockedCount = next.blocked.size,
+            unreadCount = next.unread.size,
             headlineTitle = safeTitle,
-            headlineStatus = normalized.ifEmpty { "done" },
+            headlineStatus = if (stillWaiting) "blocked" else normalized.ifEmpty { "done" },
             headlineDetail = safeDetail,
-            targetTerminalId = terminalId.orEmpty(),
-            shortChipText = chip,
+            targetTerminalId = if (stillWaiting) next.blocked.first() else terminalId.orEmpty(),
+            shortChipText = "",
             scope = scope,
             showDetails = showDetails,
+            blockedIds = next.blocked,
+            unreadIds = next.unread,
         )
     }
 
     fun cancel(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.cancel(NOTIFICATION_ID)
+        // An ended capsule's host and sessions must not come back with the next push.
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_LAST_HOST)
+            .remove(KEY_LAST_HOST_ID)
+            .remove(KEY_LAST_WORKING)
+            .remove(KEY_BLOCKED_IDS)
+            .remove(KEY_UNREAD_IDS)
+            .apply()
     }
 
     private fun ensureChannel(nm: NotificationManager) {

@@ -8,19 +8,34 @@ const MethodChannel kRawttyPushChannel = MethodChannel('io.nullhex.rawtty/push')
 /// and Phase 3 (push notification tap) stay independent until Phase 3.5 integration.
 class DeepLinkRouter extends ChangeNotifier {
   String? _pendingTerminalId;
+  String? _pendingHostId;
 
   String? get pendingTerminalId => _pendingTerminalId;
 
-  void emitTerminalId(String terminalId) {
+  /// The host of [pendingTerminalId], when the link said which. Read it before consuming.
+  String? get pendingHostId => _pendingHostId;
+
+  void emitTerminalId(String terminalId, {String? hostId}) {
     final trimmed = terminalId.trim();
     if (trimmed.isEmpty) return;
     _pendingTerminalId = trimmed;
+    _pendingHostId = hostId;
     notifyListeners();
+  }
+
+  /// A tap passed on by the native side: `terminal_id`, and `host_id` when it is known.
+  void emitNativeLink(Object? link) {
+    if (link is! Map) return;
+    emitTerminalId(
+      link['terminal_id'] as String? ?? '',
+      hostId: link['host_id'] as String?,
+    );
   }
 
   String? consumeTerminalId() {
     final id = _pendingTerminalId;
     _pendingTerminalId = null;
+    _pendingHostId = null;
     return id;
   }
 
@@ -37,12 +52,9 @@ class DeepLinkRouter extends ChangeNotifier {
 
   Future<void> pullColdStartTerminalId() async {
     try {
-      final tid = await kRawttyPushChannel.invokeMethod<String>(
-        'getInitialTerminalId',
+      emitNativeLink(
+        await kRawttyPushChannel.invokeMethod<Object?>('getInitialTerminalId'),
       );
-      if (tid != null && tid.isNotEmpty) {
-        emitTerminalId(tid);
-      }
     } on MissingPluginException {
       // Desktop/widget tests without native push platform channel.
     } on PlatformException {

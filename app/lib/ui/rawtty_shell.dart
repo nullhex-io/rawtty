@@ -77,11 +77,16 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
     await widget.store.load();
     if (!mounted) return;
 
-    final pendingTid = widget.deepLinkRouter.consumeTerminalId();
+    final linkHostId = widget.deepLinkRouter.pendingHostId;
+    final linkHost = widget.store.hostById(linkHostId);
+    var pendingTid = widget.deepLinkRouter.consumeTerminalId();
+    // Another host's session ids mean nothing here.
+    if (linkHostId != null && linkHost == null) pendingTid = null;
     final hosts = widget.store.hosts;
     if (hosts.isNotEmpty && widget.controller.activeHost == null) {
-      final preferred =
-          widget.store.hostById(widget.store.prefs.lastHostId) ?? hosts.first;
+      final preferred = linkHost ??
+          widget.store.hostById(widget.store.prefs.lastHostId) ??
+          hosts.first;
       await widget.controller.selectHost(
         preferred,
         initialTerminalId: pendingTid ?? widget.store.prefs.lastTerminalId,
@@ -90,8 +95,18 @@ class _RawttyShellState extends State<RawttyShell> with WidgetsBindingObserver {
   }
 
   void _handleDeepLink() {
+    final hostId = widget.deepLinkRouter.pendingHostId;
     final tid = widget.deepLinkRouter.consumeTerminalId();
     if (tid == null || tid.isEmpty) return;
+    if (hostId != null) {
+      // Session ids repeat across hosts: open it on the host that sent it, or not at all.
+      final host = widget.store.hostById(hostId);
+      if (host == null) return;
+      if (host.id != widget.controller.activeHost?.id) {
+        unawaited(widget.controller.selectHost(host, initialTerminalId: tid));
+        return;
+      }
+    }
     if (widget.controller.activeHost != null) {
       unawaited(widget.controller.selectTerminal(tid));
     } else if (widget.store.hosts.isNotEmpty) {

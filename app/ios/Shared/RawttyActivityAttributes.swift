@@ -38,6 +38,12 @@ public struct RawttyActivityAttributes: ActivityAttributes {
         public var targetTerminalId: String
         public var shortChipText: String
         public var updatedAt: Date
+        // Optional so that state saved before they existed still decodes.
+        /// Whose host is shown; a push can change it, which the fixed attributes cannot.
+        public var hostId: String?
+        /// The sessions behind `blockedCount` and `unreadCount`.
+        public var blockedIds: [String]?
+        public var unreadIds: [String]?
 
         public init(
             hostName: String,
@@ -49,7 +55,10 @@ public struct RawttyActivityAttributes: ActivityAttributes {
             headlineDetail: String,
             targetTerminalId: String,
             shortChipText: String,
-            updatedAt: Date = Date()
+            updatedAt: Date = Date(),
+            hostId: String? = nil,
+            blockedIds: [String]? = nil,
+            unreadIds: [String]? = nil
         ) {
             self.hostName = hostName
             self.workingCount = workingCount
@@ -61,6 +70,9 @@ public struct RawttyActivityAttributes: ActivityAttributes {
             self.targetTerminalId = targetTerminalId
             self.shortChipText = shortChipText
             self.updatedAt = updatedAt
+            self.hostId = hostId
+            self.blockedIds = blockedIds
+            self.unreadIds = unreadIds
         }
 
         public var deepLinkURL: URL? {
@@ -71,7 +83,12 @@ public struct RawttyActivityAttributes: ActivityAttributes {
             var allowed = CharacterSet.urlPathAllowed
             allowed.remove(charactersIn: "/")
             let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: allowed) ?? trimmed
-            return URL(string: "rawtty://terminal/\(encoded)")
+            var query = ""
+            if let host = hostId, !host.isEmpty,
+               let value = host.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+                query = "?host=\(value)"
+            }
+            return URL(string: "rawtty://terminal/\(encoded)\(query)")
         }
     }
 

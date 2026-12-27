@@ -22,6 +22,8 @@ class LiveActivitySummary {
     required this.shortChipText,
     this.scope = 'needs_input',
     this.showDetails = true,
+    this.blockedIds = const [],
+    this.unreadIds = const [],
   });
 
   final bool active;
@@ -40,6 +42,11 @@ class LiveActivitySummary {
   final String shortChipText;
   final String scope;
   final bool showDetails;
+
+  /// The sessions behind the two counts, so that a background push can tell a session
+  /// it has counted from a new one.
+  final List<String> blockedIds;
+  final List<String> unreadIds;
 
   static const LiveActivitySummary inactive = LiveActivitySummary(
     active: false,
@@ -231,6 +238,10 @@ class LiveActivitySummary {
       shortChipText: _clip(chip, 7),
       scope: scope,
       showDetails: showDetails,
+      blockedIds: [for (final t in blocked) t.address],
+      unreadIds: scope == 'needs_input'
+          ? const []
+          : [for (final t in unread) t.address],
     );
   }
 
@@ -279,11 +290,13 @@ class LiveActivitySummary {
     'short_chip_text': shortChipText,
     'scope': scope,
     'show_details': showDetails,
+    'blocked_ids': blockedIds,
+    'unread_ids': unreadIds,
   };
 
   /// Stable equality signature used to deduplicate native channel calls.
   String get dedupeKey =>
-      '$active|$hostId|$hostName|$workingCount|$blockedCount|$unreadCount|$headlineTitle|$headlineStatus|$headlineDetail|$targetTerminalId|$shortChipText|$scope|$showDetails';
+      '$active|$hostId|$hostName|$workingCount|$blockedCount|$unreadCount|$headlineTitle|$headlineStatus|$headlineDetail|$targetTerminalId|$shortChipText|$scope|$showDetails|$blockedIds|$unreadIds';
 }
 
 /// Bridges [LiveActivitySummary] updates to native iOS ActivityKit Dynamic Island
