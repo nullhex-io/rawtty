@@ -498,6 +498,7 @@ class TerminalViewModel extends ChangeNotifier {
 
   /// Widest gutter an agent TUI indents a wrapped line under (Claude Code's tool output is 5).
   static const int _maxWrapIndent = 8;
+  static final RegExp _startsAddress = RegExp(r'^https?://', caseSensitive: false);
 
   /// Scans all visible rows (joining wrapped URLs that reach the last column and continue on
   /// the next row, at col 0 or under a short indent) and caches row-indexed matches per
@@ -546,6 +547,8 @@ class TerminalViewModel extends ChangeNotifier {
         // skip that indent, but only while the text at the edge is a link in progress.
         final indent = nextCells.indexWhere((c) => c.trim().isNotEmpty);
         if (!reachesEdge || indent < 0 || _isBoxDrawingGlyph(nextCells[indent])) break;
+        // A row that starts an address of its own is the next link of a list.
+        if (_startsAddress.hasMatch(nextCells.sublist(indent).join())) break;
         if (indent > 0) {
           final soFar = buf.toString();
           final tail = soFar.substring(soFar.lastIndexOf(RegExp(r'\s')) + 1);
@@ -553,6 +556,14 @@ class TerminalViewModel extends ChangeNotifier {
         }
         endR++;
         appendRow(endR, fromCol: indent);
+      }
+
+      // A wide glyph's second cell has no text of its own but belongs to the link.
+      int wholeGlyph(int row, int col) {
+        while (col + 1 < allCells[row].length && allCells[row][col + 1].isEmpty) {
+          col++;
+        }
+        return col;
       }
 
       final logicalLine = buf.toString();
@@ -573,7 +584,7 @@ class TerminalViewModel extends ChangeNotifier {
                 TerminalUrlMatch(
                   row: segRow,
                   startCol: segStartCol,
-                  endCol: segEndCol,
+                  endCol: wholeGlyph(segRow, segEndCol),
                   url: d.url,
                 ),
               );
@@ -586,7 +597,7 @@ class TerminalViewModel extends ChangeNotifier {
             TerminalUrlMatch(
               row: segRow,
               startCol: segStartCol,
-              endCol: segEndCol,
+              endCol: wholeGlyph(segRow, segEndCol),
               url: d.url,
             ),
           );

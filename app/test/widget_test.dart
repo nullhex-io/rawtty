@@ -3872,6 +3872,29 @@ duplicate Telegram loop completely stopped.
                 ),
               ],
             ),
+            DirtyRow(
+              y: 2,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 19,
+                  text: 'https://ja.example/',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+                TerminalRun(
+                  startCol: 19,
+                  colSpan: 2,
+                  text: '本',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: true,
+                ),
+              ],
+            ),
           ],
           fullRedraw: true,
           title: '',
@@ -3890,6 +3913,8 @@ duplicate Telegram loop completely stopped.
       expect(vm.urlAt(0, 3), isNull);
       // Non-HTTP schemes strictly rejected.
       expect(vm.urlsInRow(1), isEmpty);
+      // A wide last character is part of the link on both its cells.
+      expect(vm.urlAt(2, 20)?.url, equals('https://ja.example/本'));
     },
   );
 
@@ -4953,7 +4978,7 @@ duplicate Telegram loop completely stopped.
       vm.applySnapshot(
         const TerminalSnapshot(
           cols: 24,
-          rows: 4,
+          rows: 6,
           defaultFgArgb: 0xFFE6EAF0,
           defaultBgArgb: 0xFF0C0E12,
           cursor: CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
@@ -5017,6 +5042,35 @@ duplicate Telegram loop completely stopped.
                 ),
               ],
             ),
+            // A list of links: the first ends exactly in the last column
+            DirtyRow(
+              y: 4,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 24,
+                  text: 'https://a.example/aaaaaa',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+            DirtyRow(
+              y: 5,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: 19,
+                  text: 'https://b.example/b',
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
           ],
           fullRedraw: true,
           title: '',
@@ -5036,6 +5090,8 @@ duplicate Telegram loop completely stopped.
       expect(row3.length, equals(1));
       expect(row3.first.startCol, equals(2));
       expect(row3.first.url, equals('https://a.co/x'));
+      expect(vm.urlAt(4, 3)?.url, equals('https://a.example/aaaaaa'));
+      expect(vm.urlAt(5, 3)?.url, equals('https://b.example/b'));
     },
   );
 
