@@ -515,6 +515,8 @@ mod tests {
         // The phone has the key with its label, the host has it without.
         let bare = derive_pairing_sas(&secret, "nonce-123", "ssh-ed25519 AAAAC3Nza").unwrap();
         assert_eq!(sas1, bare);
+        // Installed hosts show this code for this key.
+        assert_eq!(bare, "351-205");
 
         // Multi-byte UTF-8 truncation must never split a codepoint.
         let s = "hello 日本語 🚀 world";
