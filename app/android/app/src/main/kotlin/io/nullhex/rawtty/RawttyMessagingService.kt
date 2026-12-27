@@ -32,6 +32,7 @@ class RawttyMessagingService : FirebaseMessagingService() {
         var body = FALLBACK_BODY
         var status = "blocked"
         var terminalId: String? = null
+        var hostId = ""
         var decrypted = false
 
         if (!ct.isNullOrBlank()) {
@@ -47,6 +48,7 @@ class RawttyMessagingService : FirebaseMessagingService() {
                     body = alert.body.ifBlank { FALLBACK_BODY }
                     status = alert.status.ifBlank { "blocked" }
                     terminalId = alert.terminalId.ifBlank { null }
+                    hostId = alert.hostId
                     decrypted = true
                 }
             } catch (_: GeneralSecurityException) {
@@ -56,7 +58,19 @@ class RawttyMessagingService : FirebaseMessagingService() {
             }
         }
 
-        showNotification(title = title, body = body, status = status, terminalId = terminalId)
+        // With details off, the alert itself must not say more than the capsule does.
+        val showDetails = RawttyLiveActivityManager.isShowDetails(applicationContext)
+        showNotification(
+            title = if (showDetails) title else FALLBACK_TITLE,
+            body = when {
+                showDetails -> body
+                status.lowercase().trim() == "done" -> "Turn finished"
+                else -> FALLBACK_BODY
+            },
+            status = status,
+            terminalId = terminalId,
+            hostId = hostId,
+        )
         if (decrypted) {
             RawttyLiveActivityManager.updateFromPushAlert(
                 context = applicationContext,
@@ -64,11 +78,18 @@ class RawttyMessagingService : FirebaseMessagingService() {
                 body = body,
                 status = status,
                 terminalId = terminalId,
+                hostId = hostId,
             )
         }
     }
 
-    private fun showNotification(title: String, body: String, status: String, terminalId: String?) {
+    private fun showNotification(
+        title: String,
+        body: String,
+        status: String,
+        terminalId: String?,
+        hostId: String,
+    ) {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
@@ -85,11 +106,14 @@ class RawttyMessagingService : FirebaseMessagingService() {
             if (!terminalId.isNullOrBlank()) {
                 data = Uri.parse("rawtty://terminal/${Uri.encode(terminalId)}")
                 putExtra("terminal_id", terminalId)
+                if (hostId.isNotEmpty()) putExtra("host_id", hostId)
             }
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
-        val reqCode = (terminalId?.hashCode() ?: 0) and 0x7fffffff
+        // Two hosts' sessions can share an id, and must not share an alert or its tap.
+        val alertKey = if (hostId.isEmpty()) terminalId else "$hostId/$terminalId"
+        val reqCode = (alertKey?.hashCode() ?: 0) and 0x7fffffff
         val pendingIntent = PendingIntent.getActivity(
             this,
             reqCode,

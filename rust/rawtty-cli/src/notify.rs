@@ -192,7 +192,7 @@ pub fn should_schedule_alert(state: &str, turn: u64, seen_turn: u64) -> Option<D
     }
 }
 
-fn build_alert_payload(term: &LiveTermState) -> PushAlertPayload {
+fn build_alert_payload(term: &LiveTermState, host_id: &str) -> PushAlertPayload {
     let label = truncate_utf8_bytes(&term.name, 48);
     let title = match term.status_state.as_str() {
         "blocked" => format!("rawtty - {label} needs input"),
@@ -218,6 +218,7 @@ fn build_alert_payload(term: &LiveTermState) -> PushAlertPayload {
         body: truncate_utf8_bytes(detail, 240),
         status: term.status_state.clone(),
         ts: now_unix_secs(),
+        host_id: Some(host_id.to_string()),
     }
 }
 
@@ -524,7 +525,7 @@ fn dispatch_alert_to_devices(
     let Ok(df) = load_devices() else {
         return;
     };
-    let payload = build_alert_payload(term);
+    let payload = build_alert_payload(term, &df.host_id);
     let collapse_id = format!("rawtty-{}", term.address.replace('/', "-"));
     let mut ledger_dirty = false;
 

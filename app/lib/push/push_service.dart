@@ -52,10 +52,7 @@ class PushService extends ChangeNotifier {
           lastStatus = 'Push registration error: ${call.arguments}';
           notifyListeners();
         case 'onTerminalDeepLink':
-          final tid = call.arguments as String? ?? '';
-          if (tid.isNotEmpty) {
-            deepLinkRouter.emitTerminalId(tid);
-          }
+          deepLinkRouter.emitNativeLink(call.arguments);
       }
     });
 

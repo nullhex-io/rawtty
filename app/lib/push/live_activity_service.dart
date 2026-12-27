@@ -22,6 +22,8 @@ class LiveActivitySummary {
     required this.shortChipText,
     this.scope = 'needs_input',
     this.showDetails = true,
+    this.blockedIds = const [],
+    this.unreadIds = const [],
   });
 
   final bool active;
@@ -40,6 +42,11 @@ class LiveActivitySummary {
   final String shortChipText;
   final String scope;
   final bool showDetails;
+
+  /// The sessions behind the two counts, so that a background push can tell a session
+  /// it has counted from a new one.
+  final List<String> blockedIds;
+  final List<String> unreadIds;
 
   static const LiveActivitySummary inactive = LiveActivitySummary(
     active: false,
@@ -117,7 +124,9 @@ class LiveActivitySummary {
       } else if (SessionClassifier.isBusy(t)) {
         working.add(t);
       }
-      if (SessionClassifier.isUnread(t)) {
+      // The alerts scope hides running agents, so one would show here as finished.
+      if (SessionClassifier.isUnread(t) &&
+          !(scope == 'alerts' && SessionClassifier.isBusy(t))) {
         unread.add(t);
       }
       if (pinnedIds.contains(t.address)) {
@@ -229,6 +238,10 @@ class LiveActivitySummary {
       shortChipText: _clip(chip, 7),
       scope: scope,
       showDetails: showDetails,
+      blockedIds: [for (final t in blocked) t.address],
+      unreadIds: scope == 'needs_input'
+          ? const []
+          : [for (final t in unread) t.address],
     );
   }
 
@@ -277,11 +290,13 @@ class LiveActivitySummary {
     'short_chip_text': shortChipText,
     'scope': scope,
     'show_details': showDetails,
+    'blocked_ids': blockedIds,
+    'unread_ids': unreadIds,
   };
 
   /// Stable equality signature used to deduplicate native channel calls.
   String get dedupeKey =>
-      '$active|$hostId|$hostName|$workingCount|$blockedCount|$unreadCount|$headlineTitle|$headlineStatus|$headlineDetail|$targetTerminalId|$shortChipText|$scope|$showDetails';
+      '$active|$hostId|$hostName|$workingCount|$blockedCount|$unreadCount|$headlineTitle|$headlineStatus|$headlineDetail|$targetTerminalId|$shortChipText|$scope|$showDetails|$blockedIds|$unreadIds';
 }
 
 /// Bridges [LiveActivitySummary] updates to native iOS ActivityKit Dynamic Island
@@ -295,8 +310,28 @@ class LiveActivityService {
   String? _lastSyncedPrefKey;
   bool _wasActive = false;
   bool _wasDisabled = false;
+  Future<void>? _tail;
 
-  Future<void> sync(LiveActivitySummary summary) async {
+  /// Runs native calls one at a time, so each one is decided from what the previous one
+  /// left behind.
+  Future<void> _serialised(Future<void> Function() call) {
+    final prev = _tail;
+    return _tail = prev == null ? call() : prev.then((_) => call());
+  }
+
+  Future<void> sync(LiveActivitySummary summary) =>
+      _serialised(() => _sync(summary));
+
+  Future<void> end({
+    bool disabled = false,
+    String? scope,
+    bool? showDetails,
+  }) =>
+      _serialised(
+        () => _end(disabled: disabled, scope: scope, showDetails: showDetails),
+      );
+
+  Future<void> _sync(LiveActivitySummary summary) async {
     final key = summary.dedupeKey;
     final prefKey = '${summary.scope}|${summary.showDetails}';
     final prefsChanged = _lastSyncedPrefKey != prefKey;
@@ -346,10 +381,10 @@ class LiveActivityService {
     }
   }
 
-  Future<void> end({
-    bool disabled = false,
-    String? scope,
-    bool? showDetails,
+  Future<void> _end({
+    required bool disabled,
+    required String? scope,
+    required bool? showDetails,
   }) async {
     final prefKey = (scope != null && showDetails != null)
         ? '$scope|$showDetails'

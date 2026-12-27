@@ -13,6 +13,9 @@ import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+  /// The session a tap names: `terminal_id`, and `host_id` when it is known.
+  typealias TerminalLink = [String: String]
+
   private static let pushChannelName = "io.nullhex.rawtty/push"
   private static let vaultChannelName = "io.nullhex.rawtty/vault"
   private static let pushKeychainService = "io.nullhex.rawtty.push"
@@ -24,7 +27,7 @@ import UserNotifications
   private var pushChannel: FlutterMethodChannel?
   private var vaultChannel: FlutterMethodChannel?
   private var apnsTokenHex: String?
-  private var pendingTerminalId: String?
+  private var pendingLink: TerminalLink?
   private var dartPushReady = false
   private var activePhotoPickerDelegate: RawttyPhotoPickerDelegate?
   private var activeFilePickerDelegate: RawttyFilePickerDelegate?
@@ -70,9 +73,9 @@ import UserNotifications
         self.requestPushPermission(result: result)
       case "getInitialTerminalId":
         self.dartPushReady = true
-        let tid = self.pendingTerminalId
-        self.pendingTerminalId = nil
-        result(tid)
+        let link = self.pendingLink
+        self.pendingLink = nil
+        result(link)
       case "updateLiveActivity":
         let args = call.arguments as? [String: Any] ?? [:]
         self.handleUpdateLiveActivity(args: args, result: result)
@@ -562,14 +565,20 @@ import UserNotifications
 
   // MARK: - Live Activities (Dynamic Island & Lock Screen)
 
+  /// Kept on every iOS version: the notification extension reads it for the alert itself.
+  private func storeShowDetails(_ args: [String: Any]) {
+    if let showDetails = args["show_details"] as? Bool {
+      RawttyLockScreenPrivacy.setShowDetailsEnabled(showDetails)
+    }
+  }
+
   private func handleUpdateLiveActivity(args: [String: Any], result: @escaping FlutterResult) {
+    storeShowDetails(args)
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       RawttyActivityAttributes.setUserEnabled(true)
       let scope = (args["scope"] as? String) ?? "needs_input"
       RawttyActivityAttributes.setScope(scope)
-      let showDetails = (args["show_details"] as? Bool) ?? true
-      RawttyActivityAttributes.setShowDetailsEnabled(showDetails)
       guard ActivityAuthorizationInfo().areActivitiesEnabled else {
         result(false)
         return
@@ -595,7 +604,10 @@ import UserNotifications
         headlineDetail: headlineDetail,
         targetTerminalId: targetTerminalId,
         shortChipText: shortChipText,
-        updatedAt: Date()
+        updatedAt: Date(),
+        hostId: hostId,
+        blockedIds: args["blocked_ids"] as? [String],
+        unreadIds: args["unread_ids"] as? [String]
       )
       let content = ActivityContent(
         state: state,
@@ -634,14 +646,12 @@ import UserNotifications
   }
 
   private func handleEndLiveActivity(args: [String: Any], result: @escaping FlutterResult) {
+    storeShowDetails(args)
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       let disabled = (args["disabled"] as? Bool) ?? false
       if let scope = args["scope"] as? String {
         RawttyActivityAttributes.setScope(scope)
-      }
-      if let showDetails = args["show_details"] as? Bool {
-        RawttyActivityAttributes.setShowDetailsEnabled(showDetails)
       }
       RawttyActivityAttributes.setUserEnabled(!disabled)
       let existing = Activity<RawttyActivityAttributes>.activities
@@ -686,8 +696,8 @@ import UserNotifications
     open url: URL,
     options: [UIApplication.OpenURLOptionsKey: Any] = [:]
   ) -> Bool {
-    if let tid = Self.parseTerminalDeepLink(url: url) {
-      deliverTerminalDeepLink(tid)
+    if let link = Self.parseTerminalDeepLink(url: url) {
+      deliverTerminalDeepLink(link)
       return true
     }
     return super.application(app, open: url, options: options)
@@ -708,26 +718,36 @@ import UserNotifications
   ) {
     let userInfo = response.notification.request.content.userInfo
     if let tid = userInfo["terminal_id"] as? String, !tid.isEmpty {
-      deliverTerminalDeepLink(tid)
+      var link = ["terminal_id": tid]
+      if let host = userInfo["host_id"] as? String, !host.isEmpty {
+        link["host_id"] = host
+      }
+      deliverTerminalDeepLink(link)
     }
     completionHandler()
   }
 
-  func deliverTerminalDeepLink(_ terminalId: String) {
+  func deliverTerminalDeepLink(_ link: TerminalLink) {
     if dartPushReady, let channel = pushChannel {
-      channel.invokeMethod("onTerminalDeepLink", arguments: terminalId)
+      channel.invokeMethod("onTerminalDeepLink", arguments: link)
     } else {
-      pendingTerminalId = terminalId
+      pendingLink = link
     }
   }
 
-  static func parseTerminalDeepLink(url: URL) -> String? {
+  static func parseTerminalDeepLink(url: URL) -> TerminalLink? {
     guard url.scheme?.lowercased() == "rawtty",
           url.host?.lowercased() == "terminal" else {
       return nil
     }
     let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-    return path.isEmpty ? nil : path
+    guard !path.isEmpty else { return nil }
+    var link = ["terminal_id": path]
+    let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+    if let host = query?.first(where: { $0.name == "host" })?.value, !host.isEmpty {
+      link["host_id"] = host
+    }
+    return link
   }
 
   private func requestPushPermission(result: @escaping FlutterResult) {

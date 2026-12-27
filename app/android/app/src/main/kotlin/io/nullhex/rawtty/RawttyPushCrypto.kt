@@ -15,6 +15,8 @@ data class PushAlertPayload(
     val body: String,
     val status: String,
     val ts: Long,
+    /** Empty from a host too old to send it. */
+    val hostId: String,
 )
 
 data class DeviceKeypair(
@@ -112,6 +114,7 @@ object RawttyPushCrypto {
             body = obj.getString("body"),
             status = obj.getString("status"),
             ts = obj.getLong("ts"),
+            hostId = obj.optString("host_id"),
         )
     }
 }

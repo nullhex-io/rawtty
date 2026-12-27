@@ -67,43 +67,77 @@ final class NotificationService: UNNotificationServiceExtension {
                 deviceId: deviceId,
                 ciphertextB64: ct
             )
-            mutable.title = alert.title.isEmpty ? Self.fallbackTitle : alert.title
-            mutable.body = alert.body.isEmpty ? Self.fallbackBody : alert.body
+            let normStatus = alert.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            // With details off, the alert itself must not say more than the Live Activity does.
+            let showDetails = RawttyLockScreenPrivacy.isShowDetailsEnabled()
+            if showDetails {
+                mutable.title = alert.title.isEmpty ? Self.fallbackTitle : alert.title
+                mutable.body = alert.body.isEmpty ? Self.fallbackBody : alert.body
+            } else {
+                mutable.title = Self.fallbackTitle
+                mutable.body = normStatus == "done" ? "Turn finished" : Self.fallbackBody
+            }
             var userInfo = mutable.userInfo
             userInfo["terminal_id"] = alert.terminal_id
             userInfo["status"] = alert.status
+            if let host = alert.host_id {
+                userInfo["host_id"] = host
+            }
             mutable.userInfo = userInfo
 
             #if canImport(ActivityKit)
             if #available(iOS 16.2, *), RawttyActivityAttributes.isUserEnabled() {
                 let scope = RawttyActivityAttributes.scope()
-                let normStatus = alert.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
                 let isBlocked = normStatus == "blocked" || normStatus == "error"
-                let allowUpdate = (scope != "needs_input" || isBlocked) && scope != "pinned"
+                let allowUpdate = scope != "pinned"
                 let activities = allowUpdate ? Activity<RawttyActivityAttributes>.activities : []
                 if !activities.isEmpty {
-                    let showDetails = RawttyActivityAttributes.isShowDetailsEnabled()
                     Task {
+                        // The same rules as `afterPush` in Android's RawttyLiveActivityManager.
                         for act in activities {
                             let prev = act.content.state
-                            let nextBlocked = isBlocked ? (prev.blockedCount + 1) : prev.blockedCount
+                            let prevHost = prev.hostId ?? act.attributes.hostId
+                            let pushHost = alert.host_id ?? ""
+                            let otherHost = !pushHost.isEmpty && !prevHost.isEmpty && pushHost != prevHost
+                            // Another host's finished turn must not take a wait off the screen.
+                            if otherHost && !isBlocked && prev.blockedCount > 0 {
+                                continue
+                            }
+                            var blocked = Set<String>(otherHost ? [] : (prev.blockedIds ?? []))
+                            var unread = Set<String>(otherHost ? [] : (prev.unreadIds ?? []))
+                            // In needs_input a finished turn matters only when it ends a wait.
+                            if scope == "needs_input" && !isBlocked && !blocked.contains(alert.terminal_id) {
+                                continue
+                            }
+                            if isBlocked {
+                                blocked.insert(alert.terminal_id)
+                            } else {
+                                blocked.remove(alert.terminal_id)
+                            }
+                            if normStatus == "done" && scope != "needs_input" {
+                                unread.insert(alert.terminal_id)
+                            }
+                            let prevWorking = otherHost ? 0 : prev.workingCount
                             let nextWorking: Int
                             if scope == "needs_input" || scope == "alerts" {
                                 nextWorking = 0
                             } else if normStatus == "done" {
-                                nextWorking = max(0, prev.workingCount - 1)
+                                nextWorking = max(0, prevWorking - 1)
                             } else {
-                                nextWorking = prev.workingCount
+                                nextWorking = prevWorking
                             }
-                            let nextUnread = scope == "needs_input" ? 0 : (prev.unreadCount + 1)
+                            // A turn that finished while another session waits leaves the wait shown.
+                            // With nothing left, the activity stays as done rather than ending, because
+                            // this extension could not start another for the next wait.
+                            let stillWaiting = !isBlocked && !blocked.isEmpty
                             let chip: String
-                            if isBlocked {
-                                if normStatus == "error" && nextBlocked == 1 {
+                            if !blocked.isEmpty {
+                                if normStatus == "error" && blocked.count == 1 {
                                     chip = "Error"
-                                } else if nextBlocked > 99 {
+                                } else if blocked.count > 99 {
                                     chip = "99+!"
                                 } else {
-                                    chip = nextBlocked > 1 ? "\(nextBlocked) wait" : "Action"
+                                    chip = blocked.count > 1 ? "\(blocked.count) wait" : "Action"
                                 }
                             } else if nextWorking > 0 {
                                 if nextWorking > 99 {
@@ -112,29 +146,41 @@ final class NotificationService: UNNotificationServiceExtension {
                                     chip = nextWorking > 1 ? "\(nextWorking) live" : "Active"
                                 }
                             } else {
-                                if nextUnread > 99 {
+                                if unread.count > 99 {
                                     chip = "99+ ok"
                                 } else {
-                                    chip = nextUnread > 1 ? "\(nextUnread) done" : "Done"
+                                    chip = unread.count > 1 ? "\(unread.count) done" : "Done"
                                 }
                             }
-                            let safeTitle = showDetails
-                                ? (alert.title.isEmpty ? prev.headlineTitle : alert.title)
-                                : "Active Agents"
-                            let safeDetail = showDetails
-                                ? (alert.body.isEmpty ? prev.headlineDetail : alert.body)
-                                : (isBlocked ? "Waiting for your confirmation" : "Turn finished")
+                            let safeTitle = showDetails && !stillWaiting ? mutable.title : "Active Agents"
+                            let safeDetail: String
+                            if stillWaiting {
+                                safeDetail = "Waiting for your confirmation"
+                            } else if showDetails {
+                                safeDetail = mutable.body
+                            } else {
+                                safeDetail = isBlocked ? "Waiting for your confirmation" : "Turn finished"
+                            }
+                            let headlineStatus: String
+                            if stillWaiting {
+                                headlineStatus = "blocked"
+                            } else {
+                                headlineStatus = normStatus.isEmpty ? "done" : normStatus
+                            }
                             let updated = RawttyActivityAttributes.ContentState(
-                                hostName: showDetails ? prev.hostName : "rawtty",
+                                hostName: showDetails && !otherHost ? prev.hostName : "rawtty",
                                 workingCount: nextWorking,
-                                blockedCount: nextBlocked,
-                                unreadCount: nextUnread,
+                                blockedCount: blocked.count,
+                                unreadCount: unread.count,
                                 headlineTitle: safeTitle,
-                                headlineStatus: normStatus.isEmpty ? "done" : normStatus,
+                                headlineStatus: headlineStatus,
                                 headlineDetail: safeDetail,
-                                targetTerminalId: alert.terminal_id.isEmpty ? prev.targetTerminalId : alert.terminal_id,
+                                targetTerminalId: stillWaiting ? (blocked.min() ?? "") : alert.terminal_id,
                                 shortChipText: String(chip.prefix(7)),
-                                updatedAt: Date()
+                                updatedAt: Date(),
+                                hostId: pushHost.isEmpty ? prevHost : pushHost,
+                                blockedIds: Array(blocked),
+                                unreadIds: Array(unread)
                             )
                             await act.update(
                                 ActivityContent(

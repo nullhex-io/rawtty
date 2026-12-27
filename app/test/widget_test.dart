@@ -2791,6 +2791,27 @@ duplicate Telegram loop completely stopped.
       expect(alertsBlocked.active, isTrue);
       expect(alertsBlocked.workingCount, equals(0));
       expect(alertsBlocked.shortChipText, equals('Action'));
+      expect(alertsBlocked.toChannelMap()['blocked_ids'], ['t1']);
+
+      // An unseen turn of an agent that is working again is not a finished one.
+      final alertsBusyAgain = LiveActivitySummary.fromHost(
+        enabled: true,
+        connectionState: 'connected',
+        hostId: 'h1',
+        hostName: 'dex',
+        terminals: [
+          _term(
+            address: 't5',
+            reported: true,
+            statusState: 'working',
+            turn: 5,
+            seenTurn: 4,
+          ),
+        ],
+        pinnedIds: const {},
+        scope: 'alerts',
+      );
+      expect(alertsBusyAgain.active, isFalse);
 
       // Scope = 'pinned' ignores unpinned blocked agents.
       final pinnedOnly = LiveActivitySummary.fromHost(
@@ -3193,6 +3214,94 @@ duplicate Telegram loop completely stopped.
       expect(callArgs.last.containsKey('show_details'), isFalse);
     },
   );
+
+  testWidgets('A notification tap opens its session on the host that sent it', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_host_link_test_');
+    addTearDown(() {
+      deleteTemp(tmp);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() async {
+      await store.load();
+      // Without keys, selecting a host stops before it dials.
+      for (final id in ['h1', 'h2']) {
+        await store.upsertHost(
+          SavedHost(
+            id: id,
+            name: id,
+            routes: const ['192.0.2.10:22'],
+            username: 'user',
+            hostKeyPins: const ['SHA256:abc'],
+            remoteCommand: 'connect',
+            sshKeyRef: id,
+          ),
+        );
+      }
+    });
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RawttyShell(
+          store: store,
+          controller: controller,
+          pushService: push,
+          deepLinkRouter: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.activeHost?.id, 'h1');
+
+    router.emitNativeLink({'terminal_id': 't7', 'host_id': 'h2'});
+    await tester.pumpAndSettle();
+    expect(controller.activeHost?.id, 'h2');
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
+  testWidgets('LiveActivityService ends an activity whose start is still in flight', (tester) async {
+    const ch = MethodChannel('io.nullhex.rawtty/test_live_activity_order');
+    final calls = <String>[];
+    final started = Completer<bool>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, (call) async {
+      calls.add(call.method);
+      return call.method == 'updateLiveActivity' ? await started.future : true;
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(ch, null);
+    });
+    final svc = LiveActivityService(channel: ch);
+    await svc.sync(LiveActivitySummary.inactive);
+
+    final update = svc.sync(
+      const LiveActivitySummary(
+        active: true,
+        hostId: 'h1',
+        hostName: 'dex',
+        workingCount: 0,
+        blockedCount: 1,
+        unreadCount: 0,
+        headlineTitle: 'claude',
+        headlineStatus: 'blocked',
+        headlineDetail: 'Allow Bash command?',
+        targetTerminalId: 't1',
+        shortChipText: 'Action',
+      ),
+    );
+    // The prompt was answered elsewhere before the native side replied.
+    final end = svc.sync(LiveActivitySummary.inactive);
+    await tester.pump();
+    started.complete(true);
+    await update;
+    await end;
+
+    expect(calls, ['endLiveActivity', 'updateLiveActivity', 'endLiveActivity']);
+  });
 
   test('Raw VT draws box-drawing characters on the cell grid, not as text', () {
     TerminalRun run(String text) => TerminalRun(

@@ -2,6 +2,7 @@ package io.nullhex.rawtty
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -77,14 +78,14 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private var pendingTerminalId: String? = null
+    private var pendingLink: Map<String, String>? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingImagePickResult: MethodChannel.Result? = null
     private var pendingFilePickResult: MethodChannel.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        extractTerminalId(intent)?.let { pendingTerminalId = it }
+        extractLink(intent)?.let { pendingLink = it }
         // Not when the system only recreates the screen, perhaps under an open share sheet.
         if (savedInstanceState == null) ShareFileProvider.clear(applicationContext)
     }
@@ -102,12 +103,12 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractTerminalId(intent)?.let { tid ->
+        extractLink(intent)?.let { link ->
             val channel = activeChannel
             if (channel != null) {
-                channel.invokeMethod("onTerminalDeepLink", tid)
+                channel.invokeMethod("onTerminalDeepLink", link)
             } else {
-                pendingTerminalId = tid
+                pendingLink = link
             }
         }
     }
@@ -239,11 +240,12 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "getInitialTerminalId" -> {
-                    val tid = pendingTerminalId
-                    pendingTerminalId = null
-                    result.success(tid)
+                    val link = pendingLink
+                    pendingLink = null
+                    result.success(link)
                 }
                 "updateLiveActivity" -> {
+                    val hostId = call.argument<String>("host_id") ?: ""
                     val hostName = call.argument<String>("host_name") ?: "rawtty"
                     val workingCount = (call.argument<Number>("working_count")?.toInt()) ?: 0
                     val blockedCount = (call.argument<Number>("blocked_count")?.toInt()) ?: 0
@@ -255,8 +257,11 @@ class MainActivity : FlutterActivity() {
                     val shortChipText = call.argument<String>("short_chip_text") ?: ""
                     val scope = call.argument<String>("scope") ?: "needs_input"
                     val showDetails = call.argument<Boolean>("show_details") ?: true
+                    val blockedIds = call.argument<List<String>>("blocked_ids").orEmpty().toSet()
+                    val unreadIds = call.argument<List<String>>("unread_ids").orEmpty().toSet()
                     RawttyLiveActivityManager.update(
                         context = applicationContext,
+                        hostId = hostId,
                         hostName = hostName,
                         workingCount = workingCount,
                         blockedCount = blockedCount,
@@ -268,8 +273,14 @@ class MainActivity : FlutterActivity() {
                         shortChipText = shortChipText,
                         scope = scope,
                         showDetails = showDetails,
+                        blockedIds = blockedIds,
+                        unreadIds = unreadIds,
                     )
-                    result.success(true)
+                    // Without the permission the post is dropped silently. Answering false
+                    // makes the app try again.
+                    result.success(
+                        getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+                    )
                 }
                 "endLiveActivity" -> {
                     val disabled = call.argument<Boolean>("disabled") ?: false
@@ -714,6 +725,17 @@ class MainActivity : FlutterActivity() {
                 }
         } catch (_: Exception) {
             callback(null)
+        }
+    }
+
+    /** The session a tap names, and its host when the alert said which. */
+    private fun extractLink(intent: Intent?): Map<String, String>? {
+        val terminalId = extractTerminalId(intent) ?: return null
+        val hostId = intent?.getStringExtra("host_id").orEmpty()
+        return if (hostId.isEmpty()) {
+            mapOf("terminal_id" to terminalId)
+        } else {
+            mapOf("terminal_id" to terminalId, "host_id" to hostId)
         }
     }
 
