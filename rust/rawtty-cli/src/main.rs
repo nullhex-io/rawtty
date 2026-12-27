@@ -686,12 +686,32 @@ fn cmd_usage(args: &[String]) -> ExitCode {
     }
 }
 
+/// With `StrictModes`, its default, sshd ignores a key file that others could rewrite.
+fn print_key_file_modes() {
+    let keys = authorized_keys_path();
+    for path in keys.ancestors().take(3) {
+        let Ok(meta) = fs::metadata(path) else {
+            println!("  mode:         {} (not found)", path.display());
+            continue;
+        };
+        let mode = meta.permissions().mode() & 0o777;
+        println!("  mode:         {mode:03o} {}", path.display());
+        if mode & 0o022 != 0 {
+            println!(
+                "  WARNING: sshd may ignore authorized_keys; run `chmod go-w {}`",
+                path.display()
+            );
+        }
+    }
+}
+
 fn cmd_doctor() -> ExitCode {
     println!("rawtty doctor:");
     println!("  herdr socket: {} (exists={})", notify::herdr_socket_path().display(), notify::herdr_socket_path().exists());
     println!("  rawtty-gate:  {:?}", resolve_gate_path());
     println!("  routes:       {:?}", detect_host_routes(22));
     println!("  host key fps: {}", read_local_ssh_host_fingerprints());
+    print_key_file_modes();
     let relay = load_relay_config(None, None);
     println!("  relay url:    {}", if relay.relay_url.is_empty() { "(not configured)" } else { &relay.relay_url });
     println!("  seal token:   {}", if relay.seal_token.is_empty() { "(not configured)" } else { "(configured)" });
