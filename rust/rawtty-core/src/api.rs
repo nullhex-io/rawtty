@@ -220,7 +220,8 @@ pub fn enroll_via_qr_ssh(
             &cfg,
             &format!("enroll {nonce}"),
             enroll_json.as_bytes(),
-            Duration::from_secs(125),
+            // Longer than `rawtty-gate` waits for the host's answer (at most 151 s).
+            Duration::from_secs(160),
         ))
         .map_err(|e| e.to_string())
 }
