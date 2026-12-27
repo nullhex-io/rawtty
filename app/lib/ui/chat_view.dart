@@ -109,6 +109,9 @@ class _ChatActivityViewState extends State<ChatActivityView> {
   int _lastContentSignature = 0;
   double _lastViewportHeight = 0;
   final Set<String> _expandedTools = <String>{};
+  // Per unconfirmed send: the prompts with its text the feed held when it was first shown, or
+  // -1 once one more appeared. Static, to outlive a visit to Raw VT.
+  static final Map<String, int> _sameTextAtSend = <String, int>{};
 
   // Memoized parse result keyed on exact content identity so cursor-only ticks never re-parse.
   (String?, String, int, int)? _memoKey;
@@ -124,6 +127,14 @@ class _ChatActivityViewState extends State<ChatActivityView> {
     _lastSeenContentVersion = vm.contentVersion;
     _feedContentVersion.value = vm.contentVersion;
     vm.addListener(_onTerminalVmChanged);
+    _showLiveScreen();
+  }
+
+  /// Raw VT can be left scrolled back, and Chat reads the grid as the live screen.
+  void _showLiveScreen() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.controller.showLiveScreen();
+    });
   }
 
   @override
@@ -430,6 +441,8 @@ class _ChatActivityViewState extends State<ChatActivityView> {
         final showSlimStatus = !isLive || isWorking || blockedOrAlt || isError;
 
         _scheduleTerminalSync(tid, term, isLive, isWorking);
+        // The blocked-prompt bar's page keys scroll too.
+        if (ctrl.viewScrolled && !blockedOrAlt) _showLiveScreen();
 
         // Clean proportional body size (slightly larger & easier to scan than fixed monospace grid).
         final bodyFontSize = (prefs.fontSize + 1.8).clamp(11.5, 19.0);
@@ -564,8 +577,10 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                   for (var i = activities.length - 1; i >= 0; i--) {
                     final a = activities[i];
                     if (a.kind == 'user_prompt') {
+                      // Unknown stays too: the composer has let go of the text.
                       if (a.deliveryState == PromptDeliveryState.sending ||
-                          a.deliveryState == PromptDeliveryState.waitingForDraft) {
+                          a.deliveryState == PromptDeliveryState.waitingForDraft ||
+                          a.deliveryState == PromptDeliveryState.unknown) {
                         latestPending = a;
                       }
                       break;
@@ -574,17 +589,18 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                   if (latestPending != null) {
                     final normPending =
                         ChatTranscriptParser.normalizeWhitespace(latestPending.text);
-                    final tailStart = blocks.length > 6 ? blocks.length - 6 : 0;
-                    var alreadyEchoed = false;
-                    for (var i = blocks.length - 1; i >= tailStart; i--) {
-                      if (blocks[i].kind == ChatBlockKind.user &&
-                          ChatTranscriptParser.normalizeWhitespace(blocks[i].text) ==
-                              normPending) {
-                        alreadyEchoed = true;
-                        break;
-                      }
-                    }
-                    if (!alreadyEchoed) {
+                    final same = blocks
+                        .where(
+                          (b) =>
+                              b.kind == ChatBlockKind.user &&
+                              ChatTranscriptParser.normalizeWhitespace(b.text) == normPending,
+                        )
+                        .length;
+                    // Its echo is one prompt more than before; an older one is not it.
+                    final before = _sameTextAtSend[latestPending.id] ??= same;
+                    if (before < 0 || same > before) {
+                      _sameTextAtSend[latestPending.id] = -1;
+                    } else {
                       blocks.add(
                         ChatBlock(
                           id: 'pending:${latestPending.id}',

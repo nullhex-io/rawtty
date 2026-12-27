@@ -4597,6 +4597,114 @@ duplicate Telegram loop completely stopped.
     store.dispose();
   });
 
+  testWidgets('Chat keeps an unconfirmed prompt in view and never reads scrollback as live', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('rawtty_chat_pending_');
+    addTearDown(() {
+      deleteTemp(tmp);
+    });
+    final store = AppStateStore(vault: InMemoryNativeVault(tmp.path));
+    await tester.runAsync(() => store.load());
+    final router = DeepLinkRouter();
+    final push = PushService(deepLinkRouter: router);
+    final controller = HostController(store: store, pushService: push);
+    controller.debugSeedSession(
+      connectionState: 'connected',
+      activeHost: const SavedHost(
+        id: 'h1',
+        name: 'devbox',
+        routes: ['192.0.2.10:22'],
+        username: 'dev',
+        hostKeyPins: ['SHA256:abc'],
+        remoteCommand: 'herdr-core connect',
+        sshKeyRef: 'k1',
+      ),
+      selectedTerminalId: 't1',
+      terminals: [_term(address: 't1', name: 'claude', statusState: 'idle')],
+    );
+    void screen(List<String> lines) => controller.terminalViewModel.applySnapshot(
+      TerminalSnapshot(
+        cols: 60,
+        rows: 12,
+        defaultFgArgb: 0xFFE6EAF0,
+        defaultBgArgb: 0xFF0C0E12,
+        cursor: const CursorSnapshot(x: 0, y: 0, visible: true, style: 1),
+        dirtyRows: [
+          for (var i = 0; i < lines.length; i++)
+            DirtyRow(
+              y: i,
+              runs: [
+                TerminalRun(
+                  startCol: 0,
+                  colSpan: lines[i].length,
+                  text: lines[i],
+                  fgArgb: 0xFFE6EAF0,
+                  bgArgb: 0xFF0C0E12,
+                  flags: 0,
+                  isWide: false,
+                ),
+              ],
+            ),
+        ],
+        fullRedraw: true,
+        title: '',
+        altScreen: false,
+        bracketedPaste: false,
+        appCursorKeys: false,
+      ),
+    );
+    final older = ['> continue', '', 'short reply'];
+    screen(older);
+    controller.scrollHistory(-5);
+    expect(controller.viewScrolled, isTrue);
+    final reply = Completer<PromptSendOutcome>();
+    controller.sendPromptOverride = (tid, text) => reply.future;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ChatActivityView(
+            store: store,
+            controller: controller,
+            onSwitchToVt: () {},
+            onBackToSessions: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.viewScrolled, isFalse);
+
+    // The same words as an earlier prompt are still a new send.
+    unawaited(controller.sendChatPrompt('continue'));
+    await tester.pump();
+    expect(find.text('Sending…'), findsOneWidget);
+    reply.complete(
+      PromptSendOutcome(
+        delivered: false,
+        status: 'delivery_unknown',
+        turn: BigInt.zero,
+        detail: '',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Check Raw VT'), findsOneWidget);
+
+    screen([...older, '', '> continue']);
+    await tester.pumpAndSettle();
+    expect(find.text('Check Raw VT'), findsNothing);
+    // Seen once, it stays gone, also after the echo has left the screen.
+    screen(['much later output']);
+    await tester.pumpAndSettle();
+    expect(find.text('Check Raw VT'), findsNothing);
+
+    controller.dispose();
+    push.dispose();
+    router.dispose();
+    store.dispose();
+  });
+
   testWidgets(
     'ChatActivityView opens anchored immediately at latest bottom message without scrolling from top',
     (tester) async {
