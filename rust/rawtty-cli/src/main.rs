@@ -591,6 +591,10 @@ fn cmd_revoke(device_id: &str) -> ExitCode {
         }
     };
     let killed = terminate_device_sessions(device_id);
+    if !had_error && removed_rec.is_none() && removed_keys == 0 && killed == 0 {
+        eprintln!("ERROR: no paired device '{device_id}'; nothing was revoked (see `rawtty devices`)");
+        return ExitCode::from(1);
+    }
     println!(
         "Revoked '{device_id}': removed {removed_keys} authorized_keys entry(s), terminated {killed} live session(s)."
     );
