@@ -56,7 +56,18 @@ class RawttyMessagingService : FirebaseMessagingService() {
             }
         }
 
-        showNotification(title = title, body = body, status = status, terminalId = terminalId)
+        // With details off, the alert itself must not say more than the capsule does.
+        val showDetails = RawttyLiveActivityManager.isShowDetails(applicationContext)
+        showNotification(
+            title = if (showDetails) title else FALLBACK_TITLE,
+            body = when {
+                showDetails -> body
+                status.lowercase().trim() == "done" -> "Turn finished"
+                else -> FALLBACK_BODY
+            },
+            status = status,
+            terminalId = terminalId,
+        )
         if (decrypted) {
             RawttyLiveActivityManager.updateFromPushAlert(
                 context = applicationContext,

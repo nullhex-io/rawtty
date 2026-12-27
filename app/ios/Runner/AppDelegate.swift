@@ -558,14 +558,20 @@ import UserNotifications
 
   // MARK: - Live Activities (Dynamic Island & Lock Screen)
 
+  /// Kept on every iOS version: the notification extension reads it for the alert itself.
+  private func storeShowDetails(_ args: [String: Any]) {
+    if let showDetails = args["show_details"] as? Bool {
+      RawttyLockScreenPrivacy.setShowDetailsEnabled(showDetails)
+    }
+  }
+
   private func handleUpdateLiveActivity(args: [String: Any], result: @escaping FlutterResult) {
+    storeShowDetails(args)
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       RawttyActivityAttributes.setUserEnabled(true)
       let scope = (args["scope"] as? String) ?? "needs_input"
       RawttyActivityAttributes.setScope(scope)
-      let showDetails = (args["show_details"] as? Bool) ?? true
-      RawttyActivityAttributes.setShowDetailsEnabled(showDetails)
       guard ActivityAuthorizationInfo().areActivitiesEnabled else {
         result(false)
         return
@@ -630,14 +636,12 @@ import UserNotifications
   }
 
   private func handleEndLiveActivity(args: [String: Any], result: @escaping FlutterResult) {
+    storeShowDetails(args)
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
       let disabled = (args["disabled"] as? Bool) ?? false
       if let scope = args["scope"] as? String {
         RawttyActivityAttributes.setScope(scope)
-      }
-      if let showDetails = args["show_details"] as? Bool {
-        RawttyActivityAttributes.setShowDetailsEnabled(showDetails)
       }
       RawttyActivityAttributes.setUserEnabled(!disabled)
       let existing = Activity<RawttyActivityAttributes>.activities

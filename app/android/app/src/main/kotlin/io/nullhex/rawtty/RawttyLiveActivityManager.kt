@@ -61,7 +61,7 @@ object RawttyLiveActivityManager {
 
     fun isShowDetails(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean(KEY_SHOW_DETAILS, true)
+        return prefs.getBoolean(KEY_SHOW_DETAILS, false)
     }
 
     fun setShowDetails(context: Context, showDetails: Boolean) {

@@ -67,8 +67,16 @@ final class NotificationService: UNNotificationServiceExtension {
                 deviceId: deviceId,
                 ciphertextB64: ct
             )
-            mutable.title = alert.title.isEmpty ? Self.fallbackTitle : alert.title
-            mutable.body = alert.body.isEmpty ? Self.fallbackBody : alert.body
+            let normStatus = alert.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            // With details off, the alert itself must not say more than the Live Activity does.
+            let showDetails = RawttyLockScreenPrivacy.isShowDetailsEnabled()
+            if showDetails {
+                mutable.title = alert.title.isEmpty ? Self.fallbackTitle : alert.title
+                mutable.body = alert.body.isEmpty ? Self.fallbackBody : alert.body
+            } else {
+                mutable.title = Self.fallbackTitle
+                mutable.body = normStatus == "done" ? "Turn finished" : Self.fallbackBody
+            }
             var userInfo = mutable.userInfo
             userInfo["terminal_id"] = alert.terminal_id
             userInfo["status"] = alert.status
@@ -77,12 +85,10 @@ final class NotificationService: UNNotificationServiceExtension {
             #if canImport(ActivityKit)
             if #available(iOS 16.2, *), RawttyActivityAttributes.isUserEnabled() {
                 let scope = RawttyActivityAttributes.scope()
-                let normStatus = alert.status.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
                 let isBlocked = normStatus == "blocked" || normStatus == "error"
                 let allowUpdate = (scope != "needs_input" || isBlocked) && scope != "pinned"
                 let activities = allowUpdate ? Activity<RawttyActivityAttributes>.activities : []
                 if !activities.isEmpty {
-                    let showDetails = RawttyActivityAttributes.isShowDetailsEnabled()
                     Task {
                         for act in activities {
                             let prev = act.content.state
