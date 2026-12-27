@@ -67,11 +67,11 @@ class ChatTranscriptParser {
     r'^(?:'
     r'\?\s*for shortcuts\b.*|'
     r'.*\?\s*for shortcuts.*|'
-    r'(?:.*·\s*)?esc to interrupt(?:\s*·.*)?|'
+    r'(?:.*(?:·|\||\s{2})\s*)?esc to interrupt(?:(?:\s*[·|]|\s{2}).*)?|'
     r'.*\([^)]*\besc to interrupt\b[^)]*\)(?:\s*·.*)?|'
     r'.*\(ctrl\+o to expand\)|'
     r'.*\(shift\+tab to cycle\).*|'
-    r'(?:.*·\s*)?\d+%\s+context left(?:\s*·.*)?|'
+    r'(?:.*(?:·|\||\s{2})\s*)?\d+%\s+context left(?:(?:\s*[·|]|\s{2}).*)?|'
     r'⏵⏵.*|'
     r'[╭╰]─.*|'
     r'(?:Gemini|Claude|GPT|Codex|Antigravity)[^.\n]*·\s*(?:low|medium|high|xhigh|max)\s*$'
@@ -463,9 +463,9 @@ class ChatTranscriptParser {
     // The same overlap with the backfill's last line since edited in place.
     final last = backTrim.length - 1;
     for (var k = last < liveTrim.length - 1 ? last : liveTrim.length - 1; k >= 0; k--) {
-      if (!liveTrim[k].startsWith(backTrim[last]) || !isStrongMatch(last - k, k + 1)) {
-        continue;
-      }
+      // Longer now, or another text (a progress counter) after lines that place it by themselves.
+      final grown = liveTrim[k].startsWith(backTrim[last]) && isStrongMatch(last - k, k + 1);
+      if (!grown && !isStrongMatch(last - k, k)) continue;
       var match = true;
       for (var i = 0; i < k; i++) {
         if (backTrim[last - k + i] != liveTrim[i]) {

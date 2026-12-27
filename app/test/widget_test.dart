@@ -1491,7 +1491,7 @@ duplicate Telegram loop completely stopped.
       shape(['Press esc to interrupt if it hangs', '', '> what does bypass permissions do']),
       'agent: Press esc to interrupt if it hangs / user: what does bypass permissions do',
     );
-    for (final footer in ['esc to interrupt', '(12s · esc to interrupt)', '97% context left']) {
+    for (final footer in ['esc to interrupt', '(12s · esc to interrupt)', '⏎ send   97% context left']) {
       expect(shape(['Done.', '', footer]), 'agent: Done.', reason: footer);
     }
 
@@ -1502,6 +1502,13 @@ duplicate Telegram loop completely stopped.
         liveLines: ['\$ make', 'compiling', 'linking...'],
       ),
       ['\$ make', 'compiling', 'linking...'],
+    );
+    expect(
+      ChatTranscriptParser.mergeHistoryAndLive(
+        backfillText: '\$ make\ncompiling\n[ 40%] Building',
+        liveLines: ['\$ make', 'compiling', '[ 80%] Building'],
+      ),
+      ['\$ make', 'compiling', '[ 80%] Building'],
     );
     // A repeated line anchors where the following lines match, not at its last copy.
     const call = '⏺ Bash(cargo test --workspace)';

@@ -690,7 +690,9 @@ class _ChatActivityViewState extends State<ChatActivityView> {
                                   onRefresh: () async {
                                     if (tid == null) return;
                                     final ok = await ctrl.refreshBackfill(tid, lines: 300);
+                                    // The offline bar already tells of a lost connection.
                                     if (ok || !context.mounted) return;
+                                    if (ctrl.connectionState != 'connected') return;
                                     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                                       const SnackBar(
                                         content: Text('Could not refresh the history'),
