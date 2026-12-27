@@ -60,6 +60,8 @@ object PushKeyStore {
         val file = File(context.filesDir, FILE_NAME)
         if (!file.exists()) return null
         return try {
+            // Decrypting would create a missing key, and ensureIdentity would then never rotate.
+            if (!hasMasterKey()) return null
             decryptIdentityFile(file)
         } catch (_: GeneralSecurityException) {
             null
