@@ -49,12 +49,15 @@ pub fn derive_pairing_sas(
     if secret.len() < 16 {
         return Err(CryptoError::InvalidKeyLength);
     }
-    let mut info = Vec::with_capacity(PAIRING_SAS_INFO.len() + nonce.len() + ssh_pubkey.len() + 2);
+    // Algorithm and key only: the phone also has the key's comment here, the host does not.
+    let key: Vec<&str> = ssh_pubkey.split_whitespace().take(2).collect();
+    let key = key.join(" ");
+    let mut info = Vec::with_capacity(PAIRING_SAS_INFO.len() + nonce.len() + key.len() + 2);
     info.extend_from_slice(PAIRING_SAS_INFO);
     info.push(b':');
     info.extend_from_slice(nonce.trim().as_bytes());
     info.push(b':');
-    info.extend_from_slice(ssh_pubkey.trim().as_bytes());
+    info.extend_from_slice(key.as_bytes());
 
     let hk = Hkdf::<Sha256>::new(None, &secret);
     let mut okm = [0u8; 4];
@@ -502,6 +505,9 @@ mod tests {
         assert_eq!(sas1.len(), 7);
         assert_eq!(sas1.as_bytes()[3], b'-');
         assert_ne!(sas1, sas3);
+        // The phone has the key with its label, the host has it without.
+        let bare = derive_pairing_sas(&secret, "nonce-123", "ssh-ed25519 AAAAC3Nza").unwrap();
+        assert_eq!(sas1, bare);
 
         // Multi-byte UTF-8 truncation must never split a codepoint.
         let s = "hello 日本語 🚀 world";
