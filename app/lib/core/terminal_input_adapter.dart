@@ -355,9 +355,12 @@ class FlutterTextInputAdapter
       _resetSentinel();
     }
     // Strip bracketed-paste markers to prevent paste-escape command injection.
-    final sanitized = text
-        .replaceAll('\x1b[201~', '')
-        .replaceAll('\x1b[200~', '');
+    // Repeated, because taking one out can join the text around it into another.
+    final marker = RegExp('\x1b\\[20[01]~');
+    var sanitized = text;
+    while (marker.hasMatch(sanitized)) {
+      sanitized = sanitized.replaceAll(marker, '');
+    }
     final normalized = sanitized.replaceAll('\r\n', '\r').replaceAll('\n', '\r');
     final body = utf8.encode(normalized);
     if (_isBracketedPaste()) {
@@ -571,6 +574,10 @@ class FlutterTextInputAdapter
       }
     }
     if (ch != null && ch.isNotEmpty) {
+      if (_ctrlActive) {
+        _ctrlActive = false;
+        _onStateChanged?.call();
+      }
       if (hwAlt) {
         sendRawBytes(<int>[0x1b, ...utf8.encode(ch)]);
       } else {
@@ -884,8 +891,7 @@ class FlutterTextInputAdapter
     }
 
     if (_ctrlActive && cleaned.isNotEmpty) {
-      final lastChar = String.fromCharCode(cleaned.runes.last);
-      sendRawBytes(encodeTypedText(lastChar));
+      sendRawBytes(encodeTypedText(cleaned));
       _resetSentinel(refreshGeometry: true);
       return true;
     }

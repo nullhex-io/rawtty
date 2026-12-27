@@ -208,6 +208,7 @@ class _SessionPaneState extends State<SessionPane> {
     if (tid != _lastInputTerminalId) {
       _lastInputTerminalId = tid;
       _input.resetInputState();
+      if (_input.ctrlActive) _input.toggleStickyCtrl();
     }
     if (widget.controller.watching) {
       _wasWatching = true;
@@ -249,10 +250,20 @@ class _SessionPaneState extends State<SessionPane> {
     super.dispose();
   }
 
+  /// Whether the session that is open now still is when the returned function is called.
+  bool Function() _sameSession() {
+    final ctrl = widget.controller;
+    final host = ctrl.activeHost?.id;
+    final tid = ctrl.selectedTerminalId;
+    return () => mounted && ctrl.activeHost?.id == host && ctrl.selectedTerminalId == tid;
+  }
+
   Future<void> _pasteFromClipboard() async {
+    final same = _sameSession();
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       final img = await widget.store.vault.getClipboardImage();
+      if (!same()) return;
       if (img != null) {
         await _uploadAndPaste(img);
         return;
@@ -266,7 +277,7 @@ class _SessionPaneState extends State<SessionPane> {
     }
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text;
-    if (text != null && text.isNotEmpty) {
+    if (text != null && text.isNotEmpty && same()) {
       _input.sendPasteText(text);
     }
   }
@@ -275,9 +286,11 @@ class _SessionPaneState extends State<SessionPane> {
     if (_picking || widget.controller.uploadingImage) return;
     _picking = true;
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final same = _sameSession();
     try {
       final file = await pick();
       if (file == null || !mounted) return;
+      if (!same()) throw 'another session was opened';
       await _uploadAndPaste(file);
     } catch (e) {
       if (!mounted) return;
@@ -292,6 +305,7 @@ class _SessionPaneState extends State<SessionPane> {
   Future<void> _uploadAndPaste(NativeImagePayload img) async {
     final targetTid = widget.controller.selectedTerminalId;
     if (targetTid == null) return;
+    final same = _sameSession();
     final messenger = ScaffoldMessenger.maybeOf(context);
     // Pasting is typing: take over now, so the session is ready when the upload is done.
     widget.controller.takeOver();
@@ -301,7 +315,7 @@ class _SessionPaneState extends State<SessionPane> {
         bytes: img.bytes,
       );
       if (!mounted) return;
-      if (widget.controller.selectedTerminalId != targetTid) {
+      if (!same()) {
         messenger?.showSnackBar(
           SnackBar(
             duration: const Duration(seconds: 3),
@@ -1155,10 +1169,13 @@ class _SessionPaneState extends State<SessionPane> {
                                         child: GestureDetector(
                                           onPanUpdate: (d) {
                                             setState(() {
-                                              _navRight = (clampedRight - d.delta.dx)
-                                                  .clamp(6.0, maxRight);
-                                              _navBottom = (clampedBottom - d.delta.dy)
-                                                  .clamp(6.0, maxBottom);
+                                              // Several moves can come before the next build.
+                                              _navRight =
+                                                  (_navRight.clamp(6.0, maxRight) - d.delta.dx)
+                                                      .clamp(6.0, maxRight);
+                                              _navBottom =
+                                                  (_navBottom.clamp(6.0, maxBottom) - d.delta.dy)
+                                                      .clamp(6.0, maxBottom);
                                             });
                                           },
                                           child: _TerminalNavOverlay(
