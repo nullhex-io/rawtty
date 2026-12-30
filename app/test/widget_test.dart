@@ -25,6 +25,7 @@ import 'package:rawtty/theme/rawtty_theme.dart';
 import 'package:rawtty/ui/keybar_keys.dart';
 import 'package:rawtty/ui/chat_transcript_parser.dart';
 import 'package:rawtty/ui/chat_view.dart';
+import 'package:rawtty/ui/duo_rail.dart';
 import 'package:rawtty/ui/layout_traits.dart';
 import 'package:rawtty/ui/open_link.dart';
 import 'package:rawtty/ui/session_sidebar.dart';
@@ -593,8 +594,8 @@ void main() {
     expect(unfolded.isWideSplit, isTrue);
     expect(unfolded.clampSidebarWidth(305), lessThanOrEqualTo(288.0));
 
-    // iPhone Duo cover screen: right padding 68pt, top 0pt -> rail starts at y=200pt, below the
-    // status cluster and its recording pill, and keeps four buttons above the keyboard.
+    // iPhone Duo cover screen: right padding 68pt, top 0pt -> rail starts at y=232pt, below the
+    // status cluster as a Live Activity pushes it down, and keeps four buttons above the keyboard.
     final duoClosedKb = LayoutTraits.compute(
       windowSize: const Size(466, 678),
       viewPadding: const EdgeInsets.only(right: 68, bottom: 20),
@@ -604,7 +605,7 @@ void main() {
     );
     expect(duoClosedKb.hasDuoRail, isTrue);
     expect(duoClosedKb.duoRailAxis, equals(DuoRailAxis.verticalRight));
-    expect(duoClosedKb.duoRailRect!.top, equals(200.0));
+    expect(duoClosedKb.duoRailRect!.top, equals(232.0));
     expect(duoClosedKb.duoRailMaxSlots, equals(5));
 
     // Keyboard open on the cover screen (304pt, measured on the device).
@@ -615,7 +616,7 @@ void main() {
       displayFeatures: const [],
       wasWideSplit: false,
     );
-    expect(duoOpenKb.duoRailRect!.height, equals(166.0));
+    expect(duoOpenKb.duoRailRect!.height, equals(140.0));
     expect(duoOpenKb.duoRailMaxSlots, equals(4));
     // No rail when not even one button fits.
     expect(
@@ -650,7 +651,7 @@ void main() {
       displayFeatures: const [],
       wasWideSplit: false,
     );
-    expect(duoUnfoldedKb.duoRailRect!.top, equals(147.0));
+    expect(duoUnfoldedKb.duoRailRect!.top, equals(179.0));
     expect(duoUnfoldedKb.duoRailMaxSlots, equals(4));
 
     // Unfolded vertical Duo (2007x2853 = 669x951pt): wide split EVEN when opened straight into vertical,
@@ -1752,8 +1753,13 @@ duplicate Telegram loop completely stopped.
       await tester.pumpAndSettle();
       expect(find.text('Last'), findsNothing);
       for (final label in ['Tabs', 'Next !', '83%', 'New +']) {
-        final box = tester.getRect(find.text(label).last);
-        expect(box.top, greaterThanOrEqualTo(200.0), reason: label);
+        final box = tester.getRect(find.ancestor(
+          of: find.text(label).last,
+          matching: find.byType(DuoRailButton),
+        ));
+        // A Live Activity in the Dynamic Island pushes the status cluster down to 222pt.
+        expect(box.top, greaterThanOrEqualTo(232.0), reason: label);
+        expect(box.height, greaterThanOrEqualTo(28.0), reason: label);
         expect(box.bottom, lessThanOrEqualTo(678.0 - 304.0), reason: label);
       }
 

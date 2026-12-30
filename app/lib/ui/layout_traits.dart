@@ -16,7 +16,7 @@ enum DuoRailAxis { verticalRight, verticalLeft, horizontalTop }
 ///   while folded cover screens (`~390-440pt`) stay compact.
 /// - Unfolded resizable sidebar snaps clear of physical hinge `displayFeatures`.
 /// - iPhone Duo Quick Rail populates the otherwise-empty system status strip cleanly:
-///   - Folded cover & unfolded horizontal: vertical rail strictly below Wi-Fi/battery (`top >= 200pt` folded, `147pt` unfolded)
+///   - Folded cover & unfolded horizontal: vertical rail strictly below Wi-Fi/battery (`top >= 232pt` folded, `179pt` unfolded)
 ///     and above `viewInsets.bottom`.
 ///   - Unfolded vertical: horizontal rail strictly in the empty top-left strip (`x = 10..width-224pt`)
 ///     beside the top-right clock/Wi-Fi/Dynamic Island cluster.
@@ -74,13 +74,13 @@ class LayoutTraits {
       if (w >= 72.0) return 1;
       return 0;
     }
-    // A button is 44pt with a 6pt gap and shrinks to 30pt before one is dropped. With the
+    // A button is 44pt with a 6pt gap and shrinks to 28pt before one is dropped. With the
     // keyboard open there are four at most, so Last, which needs five, is left out.
     return (rect.height / duoRailMinPitch).floor().clamp(0, viewInsets.bottom > 0 ? 4 : 5);
   }
 
   /// Least height of one vertical rail button plus its gap.
-  static const double duoRailMinPitch = 36.0;
+  static const double duoRailMinPitch = 34.0;
 
   /// Clamps a persisted or dragged sidebar width so it stays usable and never sits on a hinge.
   double clampSidebarWidth(double desired) {
@@ -133,10 +133,12 @@ class LayoutTraits {
     Rect? duoRailRect;
     DuoRailAxis? duoRailAxis;
     // Measured on the device: the clock, Focus and battery cluster ends at 157pt on the folded
-    // cover and at 104pt unfolded, and the system draws a dark backdrop 10pt past it. While
-    // the microphone records, a pill above pushes the cluster 25pt further down; the app is
-    // not told, so that room is always kept.
-    final statusClusterClearance = isWideSplit ? 147.0 : 200.0;
+    // cover and at 104pt unfolded, and the system draws a dark backdrop 10pt past it. A Live
+    // Activity or timer in the Dynamic Island pushes the cluster 65pt further down (measured
+    // folded; a recording pill, 25pt). The app is not told, so that room is always kept.
+    final statusClusterClearance = isWideSplit ? 179.0 : 232.0;
+    // Above the keyboard every point goes to the buttons, which end in a 6pt gap already.
+    final railBottomGap = viewInsets.bottom > 0 ? 2.0 : 8.0;
     const topRightClusterClearance = 224.0;
 
     if (viewPadding.right >= 60.0 &&
@@ -148,7 +150,7 @@ class LayoutTraits {
       // excludes symmetric landscape phones (e.g. iPhone Pro `852x393pt` with left == right == 59-62pt).
       final bottomInset = math.max(viewInsets.bottom, viewPadding.bottom);
       final top = statusClusterClearance;
-      final bottom = windowSize.height - bottomInset - 8.0;
+      final bottom = windowSize.height - bottomInset - railBottomGap;
       if (bottom > top) {
         duoRailRect = Rect.fromLTRB(
           windowSize.width - viewPadding.right + 4.0,
@@ -165,7 +167,7 @@ class LayoutTraits {
       // Rotated 180° with strictly asymmetric status/Island column on the left edge.
       final bottomInset = math.max(viewInsets.bottom, viewPadding.bottom);
       final top = statusClusterClearance;
-      final bottom = windowSize.height - bottomInset - 8.0;
+      final bottom = windowSize.height - bottomInset - railBottomGap;
       if (bottom > top) {
         duoRailRect = Rect.fromLTRB(
           4.0,

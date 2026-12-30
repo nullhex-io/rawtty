@@ -25,7 +25,7 @@ import 'settings_sheet.dart';
 /// - Hoists [SessionPane] under a stable [GlobalKey] across folded <-> unfolded transitions so
 ///   active session, scrollback, IME focus, and composer drafts survive fold/unfold intact.
 /// - Renders the non-focusable [DuoQuickRail] strictly inside the unused right-edge column
-///   below Wi-Fi/battery (`top >= 200pt`) and above `viewInsets.bottom` on folded iPhone Duo.
+///   below Wi-Fi/battery (`top >= 232pt`) and above `viewInsets.bottom` on folded iPhone Duo.
 class RawttyShell extends StatefulWidget {
   const RawttyShell({
     super.key,
